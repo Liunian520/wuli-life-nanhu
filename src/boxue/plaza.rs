@@ -440,7 +440,7 @@ fn plaza_inlays_share_one_depth_layer() {
     let panels: Vec<_> = scene
         .parts
         .iter()
-        .flat_map(|m| m.vertices.chunks_exact(4))
+        .flat_map(|m| m.vertices.as_chunks::<4>().0)
         .map(|q| {
             assert!(
                 q.iter()

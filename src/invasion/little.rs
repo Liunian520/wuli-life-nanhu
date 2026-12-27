@@ -39,7 +39,9 @@ pub(super) fn parts(lod: usize) -> &'static [Part] {
                     continue;
                 }
                 let vertices = vs
-                    .chunks_exact(12)
+                    .as_chunks::<12>()
+                    .0
+                    .iter()
                     .map(|v| {
                         let f = |i: usize| i16::from_le_bytes([v[i], v[i + 1]]) as f32 / 15000.;
                         let p = vec3(f(0), f(2), f(4));
@@ -57,7 +59,12 @@ pub(super) fn parts(lod: usize) -> &'static [Part] {
                         }
                     })
                     .collect();
-                let indices = ix.chunks_exact(2).map(|v| read(v) as u16).collect();
+                let indices = ix
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|v| read(v) as u16)
+                    .collect();
                 parts.push(Part {
                     vertices,
                     indices,

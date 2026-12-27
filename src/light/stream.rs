@@ -464,9 +464,9 @@ mod tests {
         for part in scene.parts.iter().chain(&moving.parts) {
             assert!(part.vertices.len().is_multiple_of(4));
             assert_eq!(part.vertices.len() / 4 * 6, part.indices.len());
-            for (i, indices) in part.indices.chunks_exact(6).enumerate() {
+            for (i, indices) in part.indices.as_chunks::<6>().0.iter().enumerate() {
                 let n = (4 * i) as u16;
-                assert_eq!(indices, [n, n + 1, n + 2, n, n + 2, n + 3]);
+                assert_eq!(*indices, [n, n + 1, n + 2, n, n + 2, n + 3]);
             }
         }
         moving.parts[0].indices.pop();

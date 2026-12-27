@@ -4434,8 +4434,8 @@ impl Raid {
         }
     }
     fn hit_section_at(&self, p: Vec3) -> Option<usize> {
-        for i in 0..6 {
-            if self.buildings[i].broken {
+        for (i, building) in self.buildings.iter().enumerate().take(6) {
+            if building.broken {
                 continue;
             }
             let (c2, half, h) = section_bounds(i);
@@ -4454,8 +4454,13 @@ impl Raid {
         if let Some(sid) = self.hit_section_at(p) {
             return Some(sid);
         }
-        for i in 6..CAMPUS_BUILDING_COUNT {
-            let b = self.buildings[i];
+        for (i, b) in self
+            .buildings
+            .iter()
+            .enumerate()
+            .take(CAMPUS_BUILDING_COUNT)
+            .skip(6)
+        {
             if b.broken {
                 continue;
             }

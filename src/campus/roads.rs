@@ -715,7 +715,7 @@ mod tests {
         marking(&mut s, pt(EAST, 311.), pt(EAST, 305.), 0.125, LINE);
         let vertices = &s.parts[0].vertices;
         assert_eq!(vertices.len(), 8);
-        for quad in vertices.chunks_exact(4) {
+        for quad in vertices.as_chunks::<4>().0 {
             let middle = (quad[0].position + quad[2].position) * 0.5;
             assert!((middle.y - lift(middle.z) - 0.043).abs() < 1e-5);
         }

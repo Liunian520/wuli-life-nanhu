@@ -30,7 +30,9 @@ fn base_parts() -> &'static [Part] {
             let (data, rest) = bytes[4..].split_at(vc * 14);
             let (ix, rest) = rest.split_at(ic * 2);
             let vertices: Vec<_> = data
-                .chunks_exact(14)
+                .as_chunks::<14>()
+                .0
+                .iter()
                 .map(|v| {
                     let f = |i: usize| i16::from_le_bytes([v[i], v[i + 1]]) as f32 * 0.001;
                     let uv = |i: usize| u16::from_le_bytes([v[i], v[i + 1]]) as f32 / 65535.;
@@ -45,7 +47,9 @@ fn base_parts() -> &'static [Part] {
                 })
                 .collect();
             let indices = ix
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|v| u16::from_le_bytes([v[0], v[1]]))
                 .collect();
             result.push(Part {
@@ -92,7 +96,7 @@ fn refine(part: &Part, out: &mut Vec<Part>) {
                 id
             })
         };
-        for tri in group.chunks_exact(3) {
+        for tri in group.as_chunks::<3>().0 {
             let mut ids = [tri[0], tri[1], tri[2]];
             let high = |i: u16| {
                 let v = part.vertices[i as usize];
@@ -301,7 +305,7 @@ impl Targets {
         ]);
         for (side, group) in [-1., 1.]
             .into_iter()
-            .zip(spheres[5..25].chunks_exact_mut(10))
+            .zip(spheres[5..25].as_chunks_mut::<10>().0)
         {
             let arm = Arm::new(&rig, side);
             let (hip, knee, ankle) = rig.leg_joints(side);
@@ -366,7 +370,7 @@ mod tests {
             let mut head = 0;
             for part in parts(detail) {
                 assert!(part.indices.len() <= 12000 && part.vertices.len() <= 6000);
-                for tri in part.indices.chunks_exact(3) {
+                for tri in part.indices.as_chunks::<3>().0 {
                     let is_head = tri.iter().all(|&i| part.vertices[i as usize].p.y > 19.6);
                     total += 1;
                     head += usize::from(is_head);
