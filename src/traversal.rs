@@ -2,7 +2,7 @@
 //! The broad 2D footprints are still used for routing and pedestrian AI.
 use super::*;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Solid {
     pub p: Vec2,
     pub radius: Vec2,
@@ -23,7 +23,7 @@ impl Solid {
     pub fn rotate(&mut self, angle: f32) {
         self.axis = Vec2::from_angle(angle).rotate(self.axis);
     }
-    fn gap(self, p: Vec2) -> f32 {
+    pub(crate) fn gap(self, p: Vec2) -> f32 {
         let d = p - self.p;
         let q = pt(d.dot(self.axis), d.dot(self.axis.perp())).abs() - self.radius;
         q.max(Vec2::ZERO).length() + q.max_element().min(0.)
@@ -51,7 +51,52 @@ impl Solid {
         self.top > feet + 0.004 && self.base < head - 0.004 && self.gap(p) < r
     }
 }
+// Index immutable fixtures once, after all building rotations. A query covers
+// the player neighbourhood (16 m) and a crowd patch (23 m). The original
+// insertion order matters at overlapping steps, ledges and doorways.
+const CONTACT_TILE: f32 = 16.;
+const CONTACT_MARGIN: f32 = 24.;
+pub(crate) struct ContactGrid {
+    count: usize,
+    tiles: std::collections::HashMap<(i32, i32), Vec<u32>>,
+}
+impl ContactGrid {
+    fn key(p: Vec2) -> (i32, i32) {
+        let tile = (p / CONTACT_TILE).floor();
+        (tile.x as i32, tile.y as i32)
+    }
+    pub(crate) fn new(solids: &[Solid]) -> Self {
+        let mut grid = Self {
+            count: solids.len(),
+            tiles: Default::default(),
+        };
+        for (i, s) in solids.iter().enumerate() {
+            let half = Vec2::splat(s.radius.x + s.radius.y + CONTACT_MARGIN);
+            let (x0, y0) = Self::key(s.p - half);
+            let (x1, y1) = Self::key(s.p + half);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    grid.tiles.entry((x, y)).or_default().push(i as u32);
+                }
+            }
+        }
+        grid
+    }
+}
 impl Scene {
+    pub(crate) fn contact_candidates(&self, p: Vec2) -> impl Iterator<Item = Solid> + '_ {
+        let solids = self.solids.as_deref().unwrap_or_default();
+        let grid = self
+            .contacts_grid
+            .as_ref()
+            .filter(|grid| grid.count == solids.len());
+        let ids = grid.and_then(|g| g.tiles.get(&ContactGrid::key(p)));
+        let fallback = if grid.is_none() { solids } else { &[] };
+        ids.into_iter()
+            .flatten()
+            .map(|&id| solids[id as usize])
+            .chain(fallback.iter().copied())
+    }
     pub fn stage() -> Self {
         Self {
             solids: Some(Vec::new()),
@@ -210,6 +255,11 @@ impl Motion {
     pub fn eye(&self) -> f32 {
         1.02 - 0.84 * self.water - self.crouch * 0.45 - self.crawl * 0.747 - self.landing * 0.09
     }
+    pub fn head_height(&self) -> f32 {
+        let dry = 1.66 - 0.59 * self.crouch - 1.29 * self.crawl - 0.12 * self.landing;
+        let swim = 0.24 + 0.028 * self.fx.pace * (self.fx.stroke * 2.).sin();
+        dry + (swim - dry) * self.water
+    }
     pub fn camera_hit(&self, p: Vec2, level: f32) -> bool {
         lake::camera_hit(p, level)
             || level < boxue::grade(p) + 0.13
@@ -290,20 +340,33 @@ impl Game {
     pub fn nearby_solids(&mut self, s: &Scene) {
         let local = &mut self.motion.solids;
         local.clear();
-        if let Some(boxes) = &s.solids {
-            local.extend(boxes.iter().copied().filter(|b| {
-                if b.base > self.h + 21. {
-                    return false;
-                }
-                let delta = (b.p - self.p).abs();
-                delta.max_element() <= b.radius.x + b.radius.y + 16. && b.gap(self.p) < 16.
-            }));
-        }
+        local.extend(s.contact_candidates(self.p).filter(|b| {
+            if b.base > self.h + 21. {
+                return false;
+            }
+            let delta = (b.p - self.p).abs();
+            delta.max_element() <= b.radius.x + b.radius.y + 16. && b.gap(self.p) < 16.
+        }));
         if !self.bike && !self.driving {
+            let fixtures = local.len();
             self.props.contacts_near(self.p, local);
+            // A sightseeing vehicle can stop directly over a cone or bench.
+            // Leave room to step off it. Never remove a building collider.
+            if self.mode == PlayMode::Sightseeing {
+                for i in (fixtures..local.len()).rev() {
+                    if local[i].overlaps(self.p, R, self.h, self.h + Stance::Stand.height()) {
+                        local.swap_remove(i);
+                    }
+                }
+            }
         }
         self.library.contacts(local);
-        if let Some(car) = self.pursuit.as_ref().and_then(|p| p.parked_car()) {
+        for car in self
+            .pursuit
+            .iter()
+            .flat_map(incident::Pursuit::team)
+            .filter_map(|p| p.parked_car())
+        {
             local.push(car);
         }
     }
@@ -483,7 +546,12 @@ impl Game {
         let side = self.dodge_dir
             * 1.85
             * (ease(before / DODGE_TIME) - ease(self.dodge_timer / DODGE_TIME));
-        let travel = self.velocity * dt + side;
+        let recoil = if self.mode == PlayMode::Invasion {
+            self.raid.recoil_step(dt)
+        } else {
+            Vec2::ZERO
+        };
+        let travel = self.velocity * dt + side + recoil;
         let steps = (travel.length() / 0.085).ceil().max(1.);
         let delta = travel / steps;
         for _ in 0..steps as usize {
@@ -530,7 +598,7 @@ impl Game {
         if dt > 0. {
             let moved = self.p - old;
             m.step_speed = moved.length() / dt;
-            if before > 0. {
+            if before > 0. || recoil != Vec2::ZERO {
                 if (travel.x - moved.x).abs() > 0.001 {
                     self.velocity.x = 0.;
                 }
@@ -576,11 +644,11 @@ impl Game {
         }
         self.phase += old.distance(self.p)
             * match m.stance {
-                Stance::Stand if self.velocity.length() > 5. => 1.85,
-                Stance::Stand => 3.,
+                Stance::Stand => crate::models::gait::cadence(self.velocity.length()),
                 Stance::Squat => 5.2,
                 Stance::Crawl => 7.8,
             };
+        self.raid.stride = self.phase;
         if self.p.abs().max_element() > 1599. {
             self.p = START;
             self.reset_motion();
@@ -589,6 +657,7 @@ impl Game {
     }
     pub fn reset_motion(&mut self) {
         self.chase.reset();
+        self.head_pitch = 0.;
         self.attack_timer = 0.;
         self.attack_cooldown = 0.;
         self.thrown = None;
@@ -674,12 +743,10 @@ impl Game {
         }
         let x = screen_width() * 0.5;
         let y = screen_height() * 0.68;
-        panel(
-            x - 121.,
-            y,
-            242.,
-            39.,
-            Color::new(0.025, 0.055, 0.084, 0.87),
+        overlay::rounded(
+            Rect::new(x - 121., y, 242., 39.),
+            12.,
+            overlay::tint(overlay::NIGHT, 0.94),
         );
         label(font, msg, x, y + 26., 18, c(0xffdb98), true);
         true
@@ -689,12 +756,15 @@ impl Game {
             return Ride::Action(pose);
         }
         let m = &self.motion;
+        let armed_firearm = self.has_firearm_rig();
         if m.crouch + m.crawl + m.landing + m.water == 0.
             && self.vy == 0.
             && !m.climbing()
             && !self.event_active()
             && self.attack_timer <= 0.
             && self.dodge_timer <= 0.
+            && !armed_firearm
+            && !(self.mode == PlayMode::Invasion && self.raid.cast_pose().is_some())
         {
             if self.pursuit.is_none()
                 && (self.nearby().is_some()
@@ -705,11 +775,15 @@ impl Game {
                 return Ride::Walk;
             }
             return match self.weapon {
-                incident::Weapon::Stick => Ride::Ready(self.weapon),
-                incident::Weapon::Stone if self.stones > 0 => Ride::Ready(self.weapon),
+                incident::Weapon::Stick | incident::Weapon::Stone => Ride::Ready(self.weapon),
                 _ => Ride::Walk,
             };
         }
+        let (cast_kind, cast) = if self.mode == PlayMode::Invasion {
+            self.raid.cast_pose().unwrap_or((CastKind::None, 0.))
+        } else {
+            (CastKind::None, 0.)
+        };
         let mut pose = Pose {
             swim: ease((m.water - 0.31) / 0.62),
             stroke: m.fx.stroke,
@@ -732,13 +806,34 @@ impl Game {
             weapon: self.weapon,
             inset: self.attack_inset,
             ready: self.dodge_timer > 0.
-                && (self.stones > 0 || self.weapon == incident::Weapon::Stick),
+                && matches!(
+                    self.weapon,
+                    incident::Weapon::Stick | incident::Weapon::Stone
+                ),
             sidestep: (PI * self.dodge_timer / DODGE_TIME).sin().max(0.)
                 * self.dodge_dir.dot(dir(self.face).perp()),
             brace: self
                 .pursuit
                 .as_ref()
                 .map_or(0., |p| (p.caught * 4.).min(1.) * 0.46),
+            cast_kind,
+            cast,
+            firearm: armed_firearm,
+            aim_pitch: if armed_firearm {
+                (if self.eye_view() {
+                    self.head_pitch
+                } else {
+                    self.pitch
+                })
+                .clamp(-0.95, 0.95)
+            } else {
+                0.
+            },
+            recoil: if armed_firearm {
+                self.raid.recoil_norm()
+            } else {
+                0.
+            },
             ..Default::default()
         };
         if let Some(c) = m.current {
@@ -749,8 +844,24 @@ impl Game {
             pose.grab = vec3(0., h + 0.017, -(c.edge - self.p).dot(dir(self.face)) - 0.04);
             pose.jump = ease((0.57 - k) * 4.);
         }
+        if self.mode == PlayMode::Invasion
+            && let Some(hit) = self.raid.recoil_pose(self.face)
+        {
+            pose.flinch = hit.flinch;
+            pose.away = hit.away;
+            pose.crouch = pose.crouch.max(hit.crouch);
+        }
         Ride::Action(pose)
     }
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum CastKind {
+    #[default]
+    None,
+    Fire,
+    Skill,
+    Support,
+    Ultimate,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Pose {
@@ -764,6 +875,8 @@ pub struct Pose {
     receive: f32,
     glance: f32,
     crouch: f32,
+    mount: f32,
+    mount_step: f32,
     crawl: f32,
     jump: f32,
     land: f32,
@@ -776,6 +889,11 @@ pub struct Pose {
     weapon: incident::Weapon,
     flinch: f32,
     away: Vec2,
+    pub cast_kind: CastKind,
+    pub cast: f32,
+    pub firearm: bool,
+    pub aim_pitch: f32,
+    pub recoil: f32,
 }
 impl Pose {
     pub fn recoil(brace: f32, crouch: f32) -> Self {
@@ -791,7 +909,11 @@ impl Pose {
         self
     }
     pub fn held(self) -> Option<(incident::Weapon, f32)> {
-        (self.ready || self.attack > 0.).then_some((self.weapon, self.attack))
+        (self.weapon != incident::Weapon::Fist && (self.ready || self.attack > 0.))
+            .then_some((self.weapon, self.attack))
+    }
+    pub fn punching(self) -> bool {
+        self.weapon == incident::Weapon::Fist && self.attack > 0.
     }
     #[must_use]
     pub fn alarmed(
@@ -815,14 +937,12 @@ impl Pose {
     pub fn vehicle_mount(phase: f32, entering: bool) -> Self {
         let p = phase.clamp(0., 1.);
         let q = if entering { p } else { 1. - p };
-        let crouch = ease(q / 0.31) * ease((1. - q) / 0.48);
-        let reach = ease((q - 0.06) / 0.26) * ease((1. - q) / 0.34);
+        // Smooth bell envelope: starts and finishes cleanly at 0 with zero snap.
+        let env = ease(q / 0.28) * ease((1. - q) / 0.30);
+        let step = (PI * q).sin().max(0.);
         Self {
-            crouch: 0.38 * crouch,
-            pull: 0.42 * reach,
-            brace: 0.34 * reach,
-            sidestep: (PI * q).sin() * 0.22,
-            jump: ease((0.15 - q) / 0.18) * 0.08,
+            mount: env,
+            mount_step: step,
             ..Default::default()
         }
     }
@@ -849,6 +969,16 @@ impl Pose {
             ease(self.attack / 0.18) * ease((1. - self.attack) / 0.23)
         } else if self.flinch > 0. {
             ease(self.flinch / 0.55)
+        } else if self.mount > 0.
+            && self.crouch + self.crawl + self.jump + self.land + self.swim + self.sidestep.abs()
+                == 0.
+        {
+            self.mount
+        } else if self.cast > 0.
+            && self.crouch + self.crawl + self.jump + self.land + self.swim + self.sidestep.abs()
+                == 0.
+        {
+            ease(self.cast / 0.16) * ease((1. - self.cast) / 0.22)
         } else {
             1.
         }
@@ -861,10 +991,33 @@ impl Pose {
     }
     fn follow(self) -> f32 {
         let u = self.attack - self.weapon.impact();
-        ease((u + 0.17) / 0.29) * ease((1. - self.attack) / 0.33)
+        if self.punching() {
+            // A straight punch reaches full extension at contact.
+            ease(1. + u / 0.20) * ease(1. - u / 0.36)
+        } else {
+            ease((u + 0.17) / 0.29) * ease((1. - self.attack) / 0.33)
+        }
     }
     fn twist(self) -> f32 {
-        -0.54 * self.load() + 0.70 * self.follow() + 0.28 * self.flinch * self.away.x
+        let mut t = -0.54 * self.load()
+            + 0.70 * self.follow()
+            + 0.28 * self.flinch * self.away.x
+            + 0.20 * self.mount_step;
+        if self.cast > 0. && self.cast_kind != CastKind::None {
+            let u = self.cast.clamp(0., 1.);
+            t += match self.cast_kind {
+                CastKind::Fire => 0.22 * (u * PI).sin(),
+                CastKind::Skill => {
+                    let wind = ease(u / 0.30) * (1. - ease((u - 0.28) / 0.14));
+                    let thrust = ease((u - 0.28) / 0.20) * (1. - ease((u - 0.65) / 0.35));
+                    -0.36 * wind + 0.42 * thrust
+                }
+                CastKind::Support => 0.16 * (u * PI).sin(),
+                CastKind::Ultimate => 0.28 * ((u - 0.44) * 3.0).clamp(0., 1.).sin(),
+                CastKind::None => 0.,
+            };
+        }
+        t
     }
     pub fn stick_direction(phase: f32) -> Vec3 {
         let lift = ease(phase / 0.28);
@@ -916,23 +1069,30 @@ impl Pose {
     fn hip(self) -> Vec3 {
         vec3(
             0.054 * self.sidestep + 0.065 * self.load() - 0.052 * self.follow()
-                + self.flinch * self.away.x * 0.09,
+                + self.flinch * self.away.x * 0.09
+                + 0.065 * self.mount_step,
             0.878
                 - 0.146 * self.sidestep.abs()
                 - 0.065 * self.load()
                 - 0.074 * self.follow()
                 - 0.413 * self.crouch
+                - 0.085 * self.mount
                 - 0.739 * self.crawl
                 - 0.102 * self.jump
                 - 0.451 * self.pull
                 - 0.143 * self.land,
-            0.134 * self.crouch + 0.103 * self.pull + 0.061 * self.land + 0.064 * self.load()
+            0.134 * self.crouch
+                + 0.045 * self.mount
+                + 0.103 * self.pull
+                + 0.061 * self.land
+                + 0.064 * self.load()
                 - 0.12 * self.follow()
                 + 0.11 * self.flinch * self.away.y,
         )
     }
     fn lean(self) -> f32 {
-        -0.67 * self.crouch
+        let mut l = -0.67 * self.crouch
+            - 0.16 * self.mount
             - 1.442 * self.crawl
             - 0.94 * self.pull
             - 0.15 * self.jump
@@ -942,7 +1102,26 @@ impl Pose {
             + self.load() * 0.07
             - self.follow() * 0.24
             + self.flinch * (0.11 + 0.37 * self.away.y)
-            - self.catch * 0.31
+            - self.catch * 0.31;
+        if self.cast > 0. && self.cast_kind != CastKind::None {
+            let u = self.cast.clamp(0., 1.);
+            l += match self.cast_kind {
+                CastKind::Fire => 0.09 * (u * PI).sin(),
+                CastKind::Skill => {
+                    let wind = ease(u / 0.30) * (1. - ease((u - 0.28) / 0.14));
+                    let lunge = ease((u - 0.28) / 0.18) * (1. - ease((u - 0.62) / 0.38));
+                    0.18 * wind - 0.34 * lunge
+                }
+                CastKind::Support => 0.14 * (u * PI).sin(),
+                CastKind::Ultimate => {
+                    let arch = ease(u / 0.42) * (1. - ease((u - 0.44) / 0.18));
+                    let surge = ease((u - 0.44) / 0.22) * (1. - ease((u - 0.72) / 0.28));
+                    0.32 * arch - 0.38 * surge
+                }
+                CastKind::None => 0.,
+            };
+        }
+        l
     }
     fn rotation(self) -> Quat {
         let roll = 0.32 * self.swim * self.pace * self.stroke.sin() + self.twist();
@@ -980,7 +1159,23 @@ impl Pose {
         );
     }
     // Bend toward a pole while keeping both segments the same length.
-    fn joint(hip: Vec3, end: Vec3, pole: Vec3, length: f32) -> Vec3 {
+    pub(crate) fn walking_armed(self) -> bool {
+        self.firearm
+            && self.crouch
+                + self.crawl
+                + self.jump
+                + self.land
+                + self.swim
+                + self.cast
+                + self.grip
+                + self.mount
+                + self.attack
+                + self.flinch
+                + self.brace
+                + self.sidestep.abs()
+                == 0.
+    }
+    pub(crate) fn joint(hip: Vec3, end: Vec3, pole: Vec3, length: f32) -> Vec3 {
         let axis = end - hip;
         let unit = axis.normalize_or_zero();
         let bend = (pole - unit * unit.dot(pole)).normalize_or_zero();
@@ -1032,6 +1227,17 @@ impl Pose {
         ankle.x += 0.19 * side * self.sidestep.abs();
         ankle.y += 0.105 * lead;
         ankle.z -= 0.09 * self.sidestep * side;
+        if self.mount > 0. {
+            // Natural step-over: right leg swings smoothly over saddle/sill while left foot plants.
+            if side > 0. {
+                ankle.x += 0.16 * self.mount_step;
+                ankle.y += 0.24 * self.mount_step;
+                ankle.z -= 0.08 * self.mount_step;
+            } else {
+                ankle.x -= 0.04 * self.mount;
+                ankle.z += 0.04 * self.mount;
+            }
+        }
         if self.attack > 0. {
             let step = ease(self.attack / 0.39) * ease((1. - self.attack) / 0.34);
             let lift = if side < 0. {
@@ -1069,6 +1275,48 @@ impl Pose {
         );
         [hip, knee, ankle]
     }
+    fn attack_wrist(self, side: f32, shoulder: Vec3, wrist: Vec3) -> Vec3 {
+        let (windup, arc, finish) = match self.weapon {
+            incident::Weapon::Fist => {
+                // Keep the off hand up as the right fist extends and retracts.
+                let guard = shoulder + vec3(-0.06 * side, 0.03, -0.25);
+                let raised = wrist.lerp(guard, self.blend());
+                if side < 0. {
+                    return raised;
+                }
+                let t = self.attack - self.weapon.impact();
+                let reach = ease(1. + t / 0.22) * ease(1. - t / 0.28);
+                return raised.lerp(shoulder + vec3(-0.12, 0.10, -0.59), reach);
+            }
+            _ if side < 0. => {
+                let counter = shoulder + vec3(-0.17, -0.12, -0.49);
+                let tuck = shoulder + vec3(-0.22, -0.32, 0.065);
+                return wrist.lerp(counter, self.load()).lerp(tuck, self.follow());
+            }
+            incident::Weapon::Stick => (
+                vec3(0.54, 1.42, 0.17),
+                vec3(0.32, 1.36, -1.45 + self.inset * 1.36),
+                vec3(-0.32, 0.97, -0.42),
+            ),
+            incident::Weapon::Stone => (
+                vec3(0.36, 1.69, 0.22),
+                vec3(0.41, 1.86, -1.45),
+                vec3(-0.12, 0.85, -0.54),
+            ),
+        };
+        let split = self.weapon.impact() - 0.19;
+        let through = self.weapon.impact() + 0.18;
+        if self.attack < split {
+            wrist.lerp(windup, ease(self.attack / split))
+        } else if self.attack < through {
+            // A continuous quadratic curve carries momentum past the
+            // contact frame instead of stopping and reversing there.
+            let u = ease((self.attack - split) / (through - split));
+            windup.lerp(arc, u).lerp(arc.lerp(finish, u), u)
+        } else {
+            finish.lerp(wrist, ease((self.attack - through) / (1. - through)))
+        }
+    }
     pub fn arm(self, side: f32, wave: f32, weight: f32) -> [Vec3; 3] {
         let shoulder = self.body(vec3(0.193 * side, 1.363, -0.028));
         let w = wave.sin() * weight;
@@ -1098,6 +1346,12 @@ impl Pose {
             shoulder + vec3(side * 0.32, -0.20, -0.34),
             self.sidestep.abs(),
         );
+        if self.mount > 0. {
+            wrist = wrist.lerp(
+                shoulder + vec3(side * 0.13, -0.20 + 0.04 * self.mount_step, -0.34),
+                self.mount,
+            );
+        }
         wrist = wrist.lerp(shoulder + vec3(-side * 0.06, -0.09, -0.59), self.catch);
         if side > 0. && self.wave > 0. {
             wrist = wrist.lerp(shoulder + vec3(0.19 + self.glance, 0.44, -0.22), self.wave);
@@ -1106,35 +1360,55 @@ impl Pose {
             wrist = wrist.lerp(vec3(side * 0.21, 1.04, -0.41), self.receive);
         }
         wrist = wrist.lerp(shoulder + vec3(side * 0.26, 0.01, -0.38), self.flinch);
-        if self.attack > 0. && side < 0. {
-            let counter = shoulder + vec3(-0.17, -0.12, -0.49);
-            let tuck = shoulder + vec3(-0.22, -0.32, 0.065);
-            wrist = wrist.lerp(counter, self.load()).lerp(tuck, self.follow());
-        } else if self.attack > 0. {
-            let (windup, arc, finish) = match self.weapon {
-                incident::Weapon::Stick => (
-                    vec3(0.54, 1.42, 0.17),
-                    vec3(0.32, 1.36, -1.45 + self.inset * 1.36),
-                    vec3(-0.32, 0.97, -0.42),
-                ),
-                incident::Weapon::Stone => (
-                    vec3(0.36, 1.69, 0.22),
-                    vec3(0.41, 1.86, -1.45),
-                    vec3(-0.12, 0.85, -0.54),
-                ),
-            };
-            let split = self.weapon.impact() - 0.19;
-            let through = self.weapon.impact() + 0.18;
-            wrist = if self.attack < split {
-                wrist.lerp(windup, ease(self.attack / split))
-            } else if self.attack < through {
-                // A continuous quadratic curve carries momentum past the
-                // contact frame instead of stopping and reversing there.
-                let u = ease((self.attack - split) / (through - split));
-                windup.lerp(arc, u).lerp(arc.lerp(finish, u), u)
+        if self.attack > 0. {
+            wrist = self.attack_wrist(side, shoulder, wrist);
+        }
+        if self.firearm && self.swim < 0.15 && self.crawl < 0.15 && self.grip < 0.15 {
+            // Align both wrists directly onto the third-person weapon's shoulder-mounted grips.
+            let rot_pitch = Quat::from_rotation_x(-self.aim_pitch);
+            let gun_origin = vec3(
+                0.24,
+                1.392 - self.aim_pitch.sin() * 0.10,
+                -0.44 + 0.05 * self.recoil,
+            );
+            wrist = if side > 0. {
+                gun_origin + rot_pitch * vec3(0.0, -0.08, 0.16)
             } else {
-                finish.lerp(wrist, ease((self.attack - through) / (1. - through)))
+                gun_origin + rot_pitch * vec3(-0.02, -0.02, -0.14)
             };
+        }
+        if self.cast > 0. && self.cast_kind != CastKind::None {
+            let u = self.cast.clamp(0., 1.);
+            let k = ease(u / 0.16) * ease((1. - u) / 0.22);
+            let target = match self.cast_kind {
+                CastKind::None => wrist,
+                CastKind::Fire => {
+                    if side > 0. {
+                        let recoil = (u * PI).sin();
+                        shoulder + vec3(-0.07, 0.08 + 0.07 * recoil, -0.60 + 0.18 * recoil)
+                    } else {
+                        shoulder + vec3(0.08, -0.02 + 0.03 * (u * PI).sin(), -0.32)
+                    }
+                }
+                CastKind::Skill => {
+                    let gather = shoulder + vec3(-side * 0.14, -0.06, -0.26);
+                    let thrust = shoulder + vec3(side * 0.16, 0.10, -0.62);
+                    gather.lerp(thrust, ease((u - 0.28) / 0.22))
+                }
+                CastKind::Support => {
+                    if side > 0. {
+                        shoulder + vec3(0.11, 0.54, -0.22)
+                    } else {
+                        shoulder + vec3(0.06, -0.04, -0.30)
+                    }
+                }
+                CastKind::Ultimate => {
+                    let raise = shoulder + vec3(side * 0.20, 0.56, -0.14);
+                    let slam = shoulder + vec3(-side * 0.06, 0.04, -0.62);
+                    raise.lerp(slam, ease((u - 0.44) / 0.22))
+                }
+            };
+            wrist = wrist.lerp(target, k);
         }
         let hand = shoulder + (wrist - shoulder).clamp_length_max(0.615);
         let elbow = Self::joint(
@@ -1165,12 +1439,31 @@ impl Pose {
 }
 
 impl Game {
-    // A vehicle may follow a continuous ramp, but a curb or a stair riser
-    // must be treated as an obstacle. The limit is deliberately independent
-    // of speed. Increasing speed changes how far the vehicle travels before
-    // the next sample, and must not turn a kerb into a jump ramp.
-    fn vehicle_rise_allowed(_run: f32, car: bool) -> f32 {
-        if car { 0.14 } else { 0.085 }
+    // Equivalent lift from tyre compliance, motor work over the contact
+    // arc and a fraction of the incoming kinetic energy. Use the component
+    // across the edge, never the length of a frame or sideways steering.
+    fn vehicle_rise_allowed(&self, across: Vec2) -> f32 {
+        let radius = street::tyre_radius(self.driving, self.scooter);
+        let normal_speed = self.velocity.dot(across).max(0.);
+        let thrust = self.suspension.drive.dot(across).max(0.);
+        let resting = radius * 0.38;
+        let work = radius * 0.92 * thrust / 9.81;
+        let momentum = 0.24 * normal_speed.powi(2) / (2. * 9.81);
+        (resting + work + momentum).min(radius * 0.8).min(0.185)
+    }
+
+    fn blocked_rise(&self, from: Vec2, to: Vec2, rise: f32) -> bool {
+        if rise <= 0.06 {
+            return false;
+        }
+        if rise > 0.185 {
+            return true;
+        }
+        let mid = (from + to) * 0.5;
+        let slope =
+            |axis: Vec2| vehicle_ground(mid + axis * 0.06) - vehicle_ground(mid - axis * 0.06);
+        let normal = pt(slope(Vec2::X), slope(Vec2::Y)).normalize_or_zero();
+        rise > self.vehicle_rise_allowed(normal)
     }
 
     fn vehicle_shape(car: bool) -> (f32, f32, f32) {
@@ -1196,13 +1489,13 @@ impl Game {
                 let a = self.p + dir(angle) * arm;
                 let b = self.p + dir(next) * arm;
                 let level = vehicle_ground(b);
-                level - vehicle_ground(a) > Self::vehicle_rise_allowed(a.distance(b), self.driving)
+                self.blocked_rise(a, b, level - vehicle_ground(a))
                     || self.motion.solids.iter().any(|s| {
                         s.overlaps(b, r, level + 0.095, level + head) && s.gap(b) < s.gap(a) - 1e-6
                     })
             });
             if blocked {
-                if self.driving {
+                if self.driving || (self.bike && self.eye_view()) {
                     self.velocity = dir(angle) * self.velocity.dot(dir(self.face));
                 }
                 self.face = angle;
@@ -1220,6 +1513,7 @@ impl Game {
         let steps = (delta.length() / 0.1).ceil().max(1.);
         let mut contact = None;
         let mut force = 0.;
+        let mut climbed = 0.;
         for _ in 0..steps as usize {
             for d in [pt(delta.x / steps, 0.), pt(0., delta.y / steps)] {
                 if d == Vec2::ZERO {
@@ -1228,14 +1522,21 @@ impl Game {
                 let next = self.p + d;
                 let h = vehicle_ground(next);
                 let mut blocked = false;
+                let mut trailing_rise = 0.;
+                let trailing = if axis.dot(d) >= 0. { -axis } else { axis };
                 for offset in [-axis, -axis * 0.5, Vec2::ZERO, axis * 0.5, axis] {
                     let q = next + offset;
                     let level = vehicle_ground(q);
                     let previous = vehicle_ground(self.p + offset);
                     let rise = level - previous;
-                    if rise > Self::vehicle_rise_allowed(d.length(), self.driving) {
-                        let normal = -d.normalize_or_zero();
-                        let incoming = self.velocity.dot(d.normalize_or_zero());
+                    if offset == trailing && rise > 0.06 {
+                        trailing_rise = rise;
+                    }
+                    if self.blocked_rise(self.p + offset, q, rise) {
+                        // d is axis-aligned; keep a stopped wheel at exactly
+                        // zero speed even with a fractional simulation step.
+                        let normal = -d / d.abs().max_element();
+                        let incoming = -self.velocity.dot(normal);
                         if incoming > force {
                             force = incoming;
                             contact = Some((xyz(q, level + 0.52), normal));
@@ -1262,6 +1563,9 @@ impl Game {
                     }
                 }
                 if !blocked {
+                    // Account for the step once at the trailing probe. Slowing
+                    // at the centre can strand the rear wheel on the same lip.
+                    climbed += trailing_rise;
                     self.p = next;
                     self.h = h;
                 }
@@ -1273,23 +1577,34 @@ impl Game {
             self.velocity = tangent * 0.86 + n * (force * bounce);
             self.motion.fx.hit(at, n, force);
         }
+        if climbed > 0. {
+            let radius = street::tyre_radius(self.driving, self.scooter);
+            self.velocity *= (-0.22 * climbed / radius).exp();
+        }
         self.wet_vehicle(dt);
     }
     pub fn vehicle_room(&self, scene: &Scene, car: bool) -> bool {
         if self.attack_timer > 0.
             || self.thrown.is_some()
             || self.dodge_timer > 0.
-            || (self.h - surface_height(self.p, self.h + 0.01)).abs() > 0.01
-            || self.vy != 0.
+            || (self.h - surface_height(self.p, self.h + 0.08)).abs() > 0.12
+            || self.vy.abs() > 0.35
             || !self.motion.can_ride()
         {
             return false;
         }
         let (half, radius, head) = Self::vehicle_shape(car);
-        let axis = dir(if car { self.yaw } else { self.face }) * half;
+        let axis = dir(if car || self.eye_view() {
+            self.yaw
+        } else {
+            self.face
+        }) * half;
         let mut moving = Vec::new();
-        self.props.contacts_near(self.p, &mut moving);
+        if !self.sightseeing() {
+            self.props.contacts_near(self.p, &mut moving);
+        }
         self.library.contacts(&mut moving);
+        moving.extend(self.pursuit.as_ref().and_then(|p| p.parked_car()));
         [-axis, -axis * 0.5, Vec2::ZERO, axis * 0.5, axis]
             .into_iter()
             .all(|offset| {
@@ -1309,6 +1624,34 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contact_tiles_preserve_nearby_fixtures_and_their_order() {
+        let mut scene = world();
+        let solids = scene.solids.as_deref().unwrap();
+        assert!(scene.contacts_grid.is_some());
+        for i in -40..=40 {
+            let edge = pt(i as f32, ((i * 37) % 49) as f32) * CONTACT_TILE;
+            for delta in [-0.001, 0., 0.001] {
+                let p = edge + pt(delta, -delta);
+                let near = |s: &Solid| s.gap(p) < 23.;
+                assert!(
+                    scene
+                        .contact_candidates(p)
+                        .filter(near)
+                        .eq(solids.iter().copied().filter(near)),
+                    "{p:?}"
+                );
+            }
+        }
+        // A modified scene must fall back to the complete ordered list.
+        scene.collider(Vec3::Y, Vec3::ONE);
+        assert!(
+            scene
+                .contact_candidates(Vec2::ZERO)
+                .eq(scene.solids.as_ref().unwrap().iter().copied())
+        );
+    }
+
     fn advance(g: &mut Game, frames: usize, speed: f32, jump: bool) {
         for frame in 0..frames {
             g.velocity = dir(g.face) * speed;
@@ -1338,6 +1681,27 @@ mod tests {
         advance(&mut g, 90, 4., true);
         assert!(g.p.y > -2. && g.h == 0.);
     }
+    #[test]
+    fn sightseeing_dismount_inside_a_barrier_leaves_a_way_out() {
+        let mut stage = Scene::stage();
+        let p = pt(-392.6, 63.);
+        stage.cube(p.x - 1., 2., p.y, 0.2, 4., 4., 0x666666);
+        let mut g = Game {
+            mode: PlayMode::Sightseeing,
+            driving: true,
+            p,
+            ..Default::default()
+        };
+        g.request_vehicle(VehicleKind::Car, &stage);
+        g.step_vehicle_action(1.);
+        g.nearby_solids(&stage);
+        assert!(fits(&g.motion.solids, p, 0., Stance::Stand, 0.));
+        assert!(!fits(&g.motion.solids, p - Vec2::X, 0., Stance::Stand, 0.));
+        g.p += Vec2::Y;
+        g.nearby_solids(&stage);
+        assert!(!fits(&g.motion.solids, p, 0., Stance::Stand, 0.));
+    }
+
     #[test]
     fn mounting_checks_takeoff_and_both_ends_of_the_vehicle() {
         let s = Scene::stage();
@@ -1724,14 +2088,24 @@ mod tests {
     }
 
     #[test]
-    fn vehicle_rise_limit_accepts_ramps_and_rejects_stair_risers() {
-        let bike_slow = Game::vehicle_rise_allowed(0.1, false);
-        let bike_fast = Game::vehicle_rise_allowed(1.0, false);
-        let car = Game::vehicle_rise_allowed(0.1, true);
-        assert!((0.08..0.09).contains(&bike_slow));
-        assert_eq!(bike_slow, bike_fast);
-        assert!((0.13..0.15).contains(&car));
-        assert!(bike_slow < 0.145);
+    fn wheel_radius_drive_and_normal_speed_control_kerb_clearance() {
+        let mut g = Game {
+            bike: true,
+            ..Game::default()
+        };
+        let slow = g.vehicle_rise_allowed(Vec2::X);
+        assert!(slow > 0.08 && slow < 0.10);
+        g.velocity = Vec2::Y * 12.;
+        assert_eq!(slow, g.vehicle_rise_allowed(Vec2::X));
+        g.suspension.drive = Vec2::X * 4.;
+        assert!(g.vehicle_rise_allowed(Vec2::X) > 0.152);
+        g.suspension.drive = Vec2::ZERO;
+        g.velocity = Vec2::X * 10.;
+        assert!(g.vehicle_rise_allowed(Vec2::X) > 0.152);
+        g.scooter = true;
+        assert!(g.vehicle_rise_allowed(Vec2::X) < 0.145);
+        g.driving = true;
+        assert!(g.vehicle_rise_allowed(Vec2::X) < 0.20);
     }
 
     #[test]
@@ -2185,34 +2559,99 @@ mod tests {
     }
 
     #[test]
-    fn high_speed_vehicles_stop_at_raised_road_edges_and_cross_dropped_kerbs() {
-        for car in [true, false] {
-            for fps in [20., 60., 144.] {
+    fn kerb_crossings_respect_wheel_size_power_and_frame_rate() {
+        for fps in [13., 20., 60., 91., 144.] {
+            for (car, scooter, speed, thrust, crosses) in [
+                (true, false, 12., 0., true),
+                (false, false, 6., 0., true),
+                (false, false, 1., 0., false),
+                (false, false, 1., 4., true),
+                (false, true, 9., 0., false),
+            ] {
                 for z in [242., 322.5] {
                     let mut g = Game {
-                        p: pt(82., z),
+                        p: pt(85.6, z),
                         face: PI * 0.5,
                         driving: car,
                         bike: !car,
-                        velocity: pt(if car { 23. } else { 16.5 }, 0.),
+                        scooter,
+                        velocity: pt(speed, 0.),
                         ..Game::default()
                     };
-                    for _ in 0..(fps * 0.45) as usize {
+                    g.h = vehicle_ground(g.p);
+                    g.suspension.drive = Vec2::X * thrust;
+                    for _ in 0..(fps * 3.6 / speed).ceil() as usize {
                         g.vehicle_step(1. / fps);
                     }
-                    if z < 300. {
+                    if z > 300. || crosses {
+                        assert!(g.p.x > 88.3, "{car} {scooter} {fps} {speed} {z} {:?}", g.p);
+                        if z < 300. {
+                            let ratio = g.velocity.x / speed;
+                            assert!((0.82..0.94).contains(&ratio), "{ratio}");
+                        }
+                    } else {
                         assert!(
                             g.p.x < 87.3 && g.velocity.x <= 0.,
-                            "car {car}, fps {fps}, {:?}",
-                            g.p
+                            "{car} {scooter} {speed} {fps} {:?} {:?}",
+                            g.p,
+                            g.velocity
                         );
-                    } else {
-                        assert!(g.p.x > 88.);
                     }
                 }
             }
         }
     }
+
+    #[test]
+    fn powered_restart_at_a_kerb_and_axle_support_are_continuous() {
+        let scene = world();
+        for fps in [13., 60., 144.] {
+            for first in [false, true] {
+                let mut g = Game {
+                    p: pt(86.78, 242.),
+                    bike: true,
+                    first_person: first,
+                    face: PI * 0.5,
+                    mode: PlayMode::Sightseeing,
+                    ..Game::default()
+                };
+                g.h = vehicle_ground(g.p);
+                g.nearby_solids(&scene);
+                let dt = 1. / fps;
+                for _ in 0..(fps * 2.) as usize {
+                    if first {
+                        g.steer_bike(Vec2::Y, street::Drive::Normal, false, true, dt);
+                    } else {
+                        g.ride(Vec2::X, street::Drive::Normal, false, true, dt);
+                    }
+                    let old = g.p;
+                    g.vehicle_step(dt);
+                    g.road_step(old, dt, &scene.walls);
+                    if g.p.x > 88.3 {
+                        break;
+                    }
+                }
+                assert!(g.p.x > 88.3, "{fps} {first} {:?}", g.p);
+            }
+        }
+        let mut s = street::Suspension::default();
+        let mut previous = vehicle_ground(pt(86., 242.));
+        let mut peak_pitch = 0f32;
+        for i in 0..=260 {
+            let p = pt(86. + i as f32 * 0.01, 242.);
+            let h = vehicle_ground(p);
+            s.follow_grade([p - Vec2::X * 0.01, p], Vec2::X, h, false, false, 0.01);
+            let hub = h + s.road_lift;
+            assert!(
+                (hub - previous).abs() < 0.02 && hub >= previous - 0.001,
+                "{i} {hub} {previous}"
+            );
+            peak_pitch = peak_pitch.max(s.road_pitch.unwrap());
+            previous = hub;
+        }
+        assert!(peak_pitch > 0.10 && s.road_pitch.unwrap().abs() < 0.001);
+    }
+
     #[test]
     fn stadium_fence_blocks_fast_riders_but_its_opening_is_passable() {
         let scene = world();
@@ -2251,7 +2690,11 @@ mod tests {
     }
     #[test]
     fn attacks_blend_at_both_ends_and_move_continuously_through_contact() {
-        for weapon in [incident::Weapon::Stick, incident::Weapon::Stone] {
+        for weapon in [
+            incident::Weapon::Fist,
+            incident::Weapon::Stick,
+            incident::Weapon::Stone,
+        ] {
             let at = |attack| Pose {
                 attack,
                 weapon,
@@ -2259,8 +2702,14 @@ mod tests {
             };
             let hand = |k| at(k).arm(1., 0., 0.)[2];
             assert!(at(0.001).blend() < 0.01 && at(0.999).blend() < 0.01);
-            assert!(hand(weapon.impact() - 0.02).distance(hand(weapon.impact() + 0.02)) > 0.06);
-            assert!(at(0.24).twist() < -0.3 && at(0.61).twist() > 0.5);
+            if weapon == incident::Weapon::Fist {
+                let hit = hand(weapon.impact());
+                assert!(at(0.20).twist() < -0.3 && at(weapon.impact()).twist() > 0.5);
+                assert!(hit.z < hand(0.18).z - 0.3 && hit.z < hand(0.68).z - 0.3);
+            } else {
+                assert!(hand(weapon.impact() - 0.02).distance(hand(weapon.impact() + 0.02)) > 0.06);
+                assert!(at(0.24).twist() < -0.3 && at(0.61).twist() > 0.5);
+            }
             for i in 1..=180 {
                 let t = i as f32 / 180.;
                 let prev = (i - 1) as f32 / 180.;
@@ -2276,6 +2725,28 @@ mod tests {
                 assert!(
                     (dir.length() - 1.).abs() < 0.0001
                         && dir.distance(Pose::stick_direction(prev)) < 0.14
+                );
+            }
+        }
+    }
+    #[test]
+    fn firearm_pose_keeps_two_handed_arm_lengths_across_pitch() {
+        for pitch in [-0.8f32, -0.4, 0.0, 0.3, 0.6] {
+            let pose = Pose {
+                firearm: true,
+                aim_pitch: pitch,
+                recoil: 0.3,
+                ..Pose::default()
+            };
+            for side in [-1., 1.] {
+                let [a, b, c] = pose.arm(side, 0., 0.);
+                assert!(
+                    (a.distance(b) - 0.312).abs() < 0.001,
+                    "pitch {pitch} side {side}"
+                );
+                assert!(
+                    (b.distance(c) - 0.312).abs() < 0.001,
+                    "pitch {pitch} side {side}"
                 );
             }
         }

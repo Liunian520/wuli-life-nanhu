@@ -1,0 +1,173 @@
+#stage {
+  position:fixed; inset:0; width:100%; height:100%;
+  --left:env(safe-area-inset-left,0px); --right:env(safe-area-inset-right,0px);
+  --top:env(safe-area-inset-top,0px); --bottom:env(safe-area-inset-bottom,0px);
+}
+html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none}
+.touch #stage {touch-action:none; height:100dvh; overflow:hidden; contain:layout paint; transform-origin:0 0}
+.touch body {-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.touch #glcanvas {transform-origin:0 0}
+@media (orientation:portrait) {
+  .touch #stage {
+    inset:0 auto auto 100%; width:100vh; height:100vw; width:100dvh; height:100dvw;
+    transform-origin:0 0; transform:rotate(90deg);
+    --left:env(safe-area-inset-top,0px); --right:env(safe-area-inset-bottom,0px);
+    --top:env(safe-area-inset-right,0px); --bottom:env(safe-area-inset-left,0px);
+  }
+}
+#pad {
+  position:absolute; inset:var(--top) var(--right) var(--bottom) var(--left);
+  pointer-events:none; color:white; font:500 14px/1.5 system-ui,sans-serif;
+  --unit:clamp(36px,10vmin,50px); --ring:clamp(92px,29vmin,154px);
+  --ink:rgba(10,33,49,.78);
+}
+#pad [hidden], #pad:not([data-mode="5"]) #menu-tools, #pad:not([data-mode="1"]) #play,
+#pad:is([data-mode="1"],[data-mode="5"]) #panels,
+#pad:not([data-mode="2"]) #panels [data-code="KeyL"],
+#pad[data-mode="6"] #panels,
+#pad:not([data-mode="4"]) #panels [data-code="Backspace"],
+#pad.title #menu-tools [data-code="Escape"] {display:none}
+#pad button, #stick, #guide, #extras {pointer-events:auto; touch-action:none}
+#pad button, #stick, #toast {
+  border:1px solid #e0f6ff63; background:var(--ink); color:#f5fbff;
+  box-shadow:0 2px 7px #001e3033,inset 0 1px #fff1;
+  box-sizing:border-box; -webkit-tap-highlight-color:transparent; border-radius:50px;
+}
+#pad button {
+  display:grid; place-items:center; min-width:var(--unit); min-height:var(--unit);
+  padding:0 clamp(8px,2.8vmin,16px); font:600 clamp(12px,3.5vmin,16px) system-ui,sans-serif;
+}
+#pad button.active, #pad button:active, #pad button[aria-expanded=true], #pad #dismiss {
+  background:#ffdb8b; color:#132f3c; border-color:#fff3ce;
+}
+#pad svg {width:17px; fill:none; stroke:currentColor; stroke-width:4; stroke-linecap:round}
+#pad .row, #extras {display:flex; gap:clamp(4px,1.6vmin,10px); position:absolute}
+#menu-tools {right:4%; bottom:3%}
+#pad .top, #pad .bottom, #extras, #toast {left:50%; transform:translateX(-50%)}
+#pad .top {top:8px}
+#pad:is([data-mode="2"],[data-mode="3"]) #panels {left:2%; transform:none}
+#pad .bottom {bottom:10px}
+#pad.trial .top {top:16%}
+#extras {
+  display:grid; grid-template-columns:repeat(4,1fr); padding:10px;
+  background:#082635ed; border:1px solid #89cdd985; border-radius:20px;
+  top:calc(18px + var(--unit)); width:min(360px,67%); box-sizing:border-box;
+}
+#pad.trial #extras {top:calc(16% + var(--unit) + 6px)}
+#extras button {padding:0 3px; background-color:#284656}
+@media (max-height:330px), (max-width:330px) {
+  #extras {gap:4px; padding:6px; top:calc(12px + var(--unit))}
+  #extras button {min-height:32px}
+  #guide>div {font-size:12px; line-height:1.4; padding:10px 16px}
+  #guide p {margin:6px 0}
+}
+#stick {
+  position:absolute; width:var(--ring); height:var(--ring); left:5%; bottom:7%;
+  border-radius:50%; background:radial-gradient(circle,#07203636 47%,#06213488 49%);
+  border:2px solid #fff9; display:grid; place-items:center;
+}
+#stick:before {content:""; position:absolute; top:5%; border:6px solid transparent; border-bottom:8px solid #fff9; border-top:0}
+#stick div {width:44%; aspect-ratio:1; border-radius:50%; background:#e9f5ffb3; border:2px solid white; box-shadow:0 2px 10px #1235}
+#stick.active div {background:#ffda89}
+#pad .round {position:absolute; border-radius:50%; padding:0; aspect-ratio:1; width:calc(var(--ring)*.53)}
+#pad #jump {right:4%; bottom:8%; background-color:#0e524ee0; border:2px solid #abffeb}
+#pad #jump.active {background:#ffdb8b}
+#action {right:calc(4% + var(--ring)*.57); bottom:18%}
+#guide {position:absolute; inset:0; display:grid; place-items:center; background:#061521a8}
+#guide>div {width:min(420px,80%); max-height:85%; overflow:auto; overscroll-behavior:contain; touch-action:pan-y; padding:16px 22px; background:#112f40; border-radius:18px; border:1px solid #ffffff40}
+#guide strong {font-size:18px; color:#ffdb8b}
+#guide p {margin:9px 0}
+#dismiss {margin-left:auto}
+#toast {position:absolute; bottom:22%; padding:7px 16px; text-align:center}
+#toast:empty {display:none}
+#raid-load:not([hidden]) {position:absolute; inset:0; background:#06182785; display:grid; place-content:center; gap:14px; color:white; font:600 16px system-ui; text-align:center}
+#raid-load button {margin:auto; padding:12px 22px; background:#ffda89; border:0; border-radius:24px; color:#102336; font:inherit}
+@media (max-aspect-ratio: 3/2) and (orientation:landscape), (min-aspect-ratio: 2/3) and (orientation:portrait) {
+  #pad {--ring:clamp(82px,20vmax,134px); --unit:clamp(34px,7vmax,44px)}
+  #pad button {padding:0 7px; font-size:13px}
+  #stick {left:2%}
+  #pad #jump {right:2%}
+  #action {right:calc(2% + var(--ring)*.55)}
+}
+
+/* Keep the center of the invasion HUD free for the boss and status bars. */
+#pad:not(.raid) :is(#skills,#spells,#raid-controls,.raid-only),
+#pad:not(.ended) #raid-result,
+#pad.ended #play > :not(#raid-result),
+#pad.raid :is(#action, #play > .top button[data-code^="Key"], #play > .top button[data-code="F2"]),
+#pad.raid:not(.mounted) #play > .bottom:not(#raid-result),
+#pad.mounted #raid-controls,
+#pad.raid #extras button:not(.raid-only):is([data-code="KeyL"],[data-code="KeyK"],[data-code="KeyT"],[data-code="KeyR"],[data-code="Enter"],[data-code="KeyI"],[data-code="F3"],[data-code="F4"]) {display:none}
+#pad.raid #play .top {top:37%; left:2%; transform:none; gap:4px}
+#pad.raid #play .top button {padding:0 8px}
+#pad.raid #stick {bottom:6%; left:4%}
+#pad.raid #jump {right:3%; bottom:4%; width:calc(var(--ring)*.44)}
+#pad #fire {
+  right:4%; bottom:calc(6% + var(--ring)*.47); width:calc(var(--ring)*.62);
+  background:#812e22de; border:2px solid #ffcca3; box-shadow:0 0 0 4px #46120d55,inset 0 0 10px #ff8a5040;
+  font-size:clamp(15px,4.2vmin,21px);
+}
+#pad #scope {right:calc(4% + var(--ring)*.66); bottom:calc(8% + var(--ring)*.8); width:calc(var(--ring)*.47)}
+#pad #scope[aria-pressed=true], #pad #fire.active {background:#ffda89; color:#27180c}
+#pad #arsenal {align-items:stretch; bottom:4%; gap:5px}
+#weapon {background:#0c2438e0; border:1px solid #9cd5e987; border-radius:12px; display:grid; place-items:center; padding:3px 10px; min-width:72px; line-height:1.18; font-size:12px}
+#weapon span {color:#91ffe2;font:700 14px/1.1 system-ui; font-variant-numeric:tabular-nums}
+#pad #reload:disabled {color:#c3d0da; background:#182837ba}
+#pad #reload.busy {background:#805119; color:#ffe5aa}
+#pad.raid #extras, #spells {
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:2;
+  width:clamp(212px,calc(100% - 300px),360px); box-sizing:border-box; display:grid; grid-template-columns:repeat(4,1fr);
+  background:#082635f2; border:1px solid #89cdd985; padding:8px; gap:5px; border-radius:18px; pointer-events:auto;
+}
+#spells button {padding:0 3px}
+#pad.raid #extras[hidden], #pad.raid #spells[hidden] {display:none}
+@media(max-width:600px) and (orientation:landscape), (max-height:600px) and (orientation:portrait) {
+  #pad #arsenal button {font-size:12px; padding:0 7px}
+  #weapon {min-width:65px; padding:2px 5px}
+  #pad.raid #play .top {top:37%}
+  #pad.raid #extras button {font-size:12px;padding:0 1px}
+}
+
+#access:not([hidden]) {
+  position:absolute; inset:0; background:#102336ee; display:grid; place-content:center;
+  gap:16px; color:white; font:500 16px system-ui; text-align:center; padding:0 12%;
+}
+#access:not([hidden])::before {content:"武理人生 · 南湖";color:#ffda89;font:600 32px KaiTi,STKaiti,serif}
+#access button {padding:12px 24px; margin:auto; border:none; border-radius:32px; background:#ffda89; color:#142e3b}
+#preload {
+  position:absolute; bottom:calc(4% + var(--bottom)); left:50%; transform:translateX(-50%);
+  background:#092438dc; border:1px solid #8bd3ed44; padding:6px 12px; pointer-events:none;
+  font:500 12px system-ui; color:#b9e9ef; border-radius:18px;
+}
+#stage:has(#glcanvas:not([data-mode="menu"])) #preload {display:none}
+@media(max-height:420px),(max-width:420px) {
+  #preload {bottom:auto;top:calc(3% + var(--top));font-size:11px; padding:4px 9px}
+}
+
+#name-panel:not([hidden]) {
+  position:fixed; inset:0; z-index:20; background:#04101cc9; display:flex;
+  padding:10px; box-sizing:border-box; overflow:auto; color:#f2f7ff;
+  font:500 15px/1.45 system-ui,sans-serif; overscroll-behavior:contain;
+}
+#name-form {
+  width:min(370px,100%); margin:auto; padding:18px; box-sizing:border-box;
+  background:#112938; border:1px solid #96ded977; border-radius:18px;
+}
+#name-heading {font-size:18px; font-weight:700}
+#nickname {
+  display:block; width:100%; box-sizing:border-box; margin-top:10px;
+  padding:10px; background:#071b27; color:white; border:1px solid #7ce5d8;
+  border-radius:8px; font:normal 18px/1.3 system-ui,sans-serif; outline-offset:2px;
+  -webkit-user-select:text; user-select:text; -webkit-touch-callout:default;
+}
+#name-hint {font-size:13px; color:#b9d8dc; margin:8px 0 14px}
+#name-hint.error {color:#ffc1a8}
+#name-form div {display:flex; justify-content:flex-end; gap:10px}
+#name-form button {font:inherit; font-weight:600; border-radius:20px; padding:9px 18px; border:0; color:white; background:#335366; touch-action:manipulation}
+#name-form button[type=submit] {color:#0b2731; background:#79f1c6}
+@media (max-height:280px) {
+  #name-form {padding:10px 14px}
+  #name-heading {font-size:15px}
+  #nickname {padding:6px; margin-top:4px}
+  #name-hint {margin:4px 0 6px}
+}

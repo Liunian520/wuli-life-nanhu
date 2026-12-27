@@ -2,18 +2,67 @@
 const { readFileSync } = require('node:fs');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+require('./test_webgl_buffers.cjs');
+const {position, viewport, movement, raidState, sampleScale} = require('../web/touch.js');
+const rect = {top:8, left:12, right:402};
+assert.deepEqual(position(72,108,rect,false), {x:60,y:100});
+assert.deepEqual(position(302,68,rect,true), {x:60,y:100});
+assert.deepEqual(position(402,8,rect,true), {x:0,y:0});
+assert.deepEqual(position(12,852,rect,true), {x:844,y:390});
+const zoom = viewport({scale:5,width:78,height:168.8,offsetLeft:36,offsetTop:95},390,844);
+assert.deepEqual(zoom,{scale:5,rotated:true,width:844,height:390,x:114,y:95});
+assert.deepEqual(position(100,115,{top:95,right:114},true,zoom.scale),{x:100,y:70});
+assert.equal(viewport(null,844,390).rotated,false);
+assert.deepEqual(movement(0,0,40).keys, []);
+assert.deepEqual(movement(4,-5,40).keys, []);
+assert.deepEqual(movement(-22,0,40).keys, ['KeyA']);
+assert.deepEqual(movement(24,24,40).keys, ['KeyS','KeyD']);
+assert.deepEqual(movement(0,-120,40), {keys:['KeyW','ShiftLeft'],x:0,y:-40});
+console.log('Passed: landscape rotation, touch alignment, dead zone, diagonal and sprint');
+assert.deepEqual(raidState(64 | 128 | (1 << 10) | (27 << 14) | (60 << 22)), {
+  kind:1, loaded:27, reserve:60, ads:true, ended:false, loading:false, intro:false
+});
+assert.equal(raidState(64 | 512 | (1 << 30)).loading, true);
+assert.equal(raidState(64 | 256).ended, true);
+assert.equal(sampleScale(1,16.7,11),1);
+assert.equal(sampleScale(1,38,11),.85);
+assert.equal(sampleScale(.7,48,11),.7);
+assert.equal(sampleScale(.8,13,11),.8500000000000001);
+console.log('Passed: raid HUD fields and frame pressure thresholds');
 class Bus {
   constructor(){ this.events = {}; }
   addEventListener(name,fn){ this.events[name]=fn; }
   send(name,event={}){ this.events[name](event); }
 }
 const window=new Bus();
+const wasm_memory={buffer:new Float32Array([0,0.25,-0.125]).buffer};
+const hits=[];
+const motors=[];
+const param=()=>({setTargetAtTime(value){this.value=value;}});
+window.AudioContext=class {
+  state='running';
+  createBuffer(channels,count,rate){
+    assert.equal(channels,1);
+    assert.equal(rate,24000);
+    return {copyToChannel(samples,channel){
+      assert.equal(channel,0);
+      assert.equal(samples.length,count);
+      this.data=Array.from(samples);
+    }};
+  }
+  createGain(){return {connect(){},gain:param()};}
+  createBufferSource(){return {
+    playbackRate:param(),connect(node){this.node=node;},
+    start(){if(this.loop) motors.push(this); else hits.push(this.buffer.data);},
+    stop(){this.stopped=true;}
+  };}
+};
 const data=new Map();
 window.localStorage={getItem:key=>data.get(key)??null,setItem:(key,v)=>data.set(key,v)};
 const document=new Bus();
 const canvas=Object.assign(new Bus(), {focus(){},style:{},dataset:{},setAttribute(k,v){this[k]=v;}});
-const message={};
-const music=Object.assign(new Bus(),{paused:true,volume:1,currentTime:0,plays:0,play(){this.paused=false;this.plays++;this.send('playing');},pause(){this.paused=true;this.send('pause');}});
+const message=new Bus();
+const music=Object.assign(new Bus(),{paused:true,volume:1,currentTime:0,plays:0,load(){},play(){this.paused=false;this.plays++;this.send('playing');},pause(){this.paused=true;this.send('pause');}});
 const env={};
 document.hasFocus=()=>true;
 document.getElementById=id=>id==='glcanvas'?canvas:id==='song'?music:message;
@@ -22,47 +71,128 @@ const grant=()=>{document.pointerLockElement=canvas; document.send('pointerlockc
 const deny=()=>document.send('pointerlockerror');
 canvas.requestPointerLock=grant;
 vm.runInNewContext(readFileSync(require.resolve('../web/controls.js'),'utf8'),{
-  window,document,location:{protocol:'http:'},load(){},setTimeout(){},
+  window,document,wasm_memory,location:{protocol:'http:'},load(){},setTimeout(){},
   miniquad_add_plugin:plugin=>plugin.register_plugin({env}),
 });
+for (const fps of [91,78,67,13]) {
+  env.nanhu_fps(fps);
+  for (const refresh of [60,144]) {
+    env.nanhu_fps(fps);
+    let frames = 0;
+    for (let i=0; i<refresh*10; i++) {
+      if (window.nanhuFrameDue(i*1000/refresh)) frames++;
+    }
+    assert.equal(frames, 10*Math.min(refresh,fps));
+    assert.equal(window.nanhuFrameDue(50000),true);
+    assert.equal(window.nanhuFrameDue(50001),false);
+  }
+}
 const sample=()=>[env.nanhu_dx(),env.nanhu_dy()];
 const click=(x=0,y=0)=>canvas.send('mousedown',{button:0,clientX:x,clientY:y});
 const move=(x,y,buttons=0)=>window.send('mousemove',{clientX:x,clientY:y,movementX:x,movementY:y,buttons});
 const key=code=>canvas.send('keydown',{code,preventDefault(){}});
+env.nanhu_mode(5);
+assert.equal(canvas.dataset.mode, 'menu');
+click(60,220);
+key('Enter');
+assert.equal(env.nanhu_status(),0);
+assert.equal(music.plays,0);
 env.nanhu_mode(0);
 assert.equal(typeof env.nanhu_record,'function');
 assert.equal(env.nanhu_record(0),0);
-env.nanhu_store(12,3417,6510);
+assert.equal(env.nanhu_store(12,3417,6510),1);
 assert.deepEqual([0,1,2].map(i=>env.nanhu_record(i)),[12,3417,6510]);
-data.set([...data.keys()][0],'{');
+assert.equal(env.nanhu_preferences(-1),0);
+assert.equal(env.nanhu_preferences(328),1);
+assert.equal(env.nanhu_preferences(-1),328);
+const put=window.localStorage.setItem;
+window.localStorage.setItem=()=>{throw new Error('quota');};
+assert.equal(env.nanhu_store(8,3417,6510),0);
+assert.equal(env.nanhu_preferences(65864),0);
+assert.equal(env.nanhu_record(0),12);
+assert.equal(env.nanhu_preferences(-1),328);
+window.localStorage.setItem=put;
+assert.equal(env.nanhu_store(8,3417,6510),1);
+assert.equal(env.nanhu_preferences(65864),1);
+// A stale tab with only badge 8 cannot remove the existing badge 4.
+assert.equal(env.nanhu_record(0),12);
+assert.equal(env.nanhu_preferences(-1),65864);
+data.set('nanhu.records.v1','{');
 assert.equal(env.nanhu_record(0),0);
+for (const [raw,expected] of [
+  ['[1,null,9750]',[1,0,9750]], ['[64,6123,8640001]',[0,6123,0]],
+  ['[63,8640000,1]',[63,8640000,1]], ['[2,-1,0.5]',[2,0,0]],
+  ['[4,"5",true]',[4,0,0]], ['[1,2]',[0,0,0]], ['[1,2,3,4]',[0,0,0]]
+]) {
+  data.set('nanhu.records.v1',raw);
+  assert.deepEqual([0,1,2].map(i=>env.nanhu_record(i)),expected,raw);
+  assert.equal(data.get('nanhu.records.v1'),raw);
+}
+for (const raw of ['4295033160','328.9','-1','1e3','0x148','65537']) {
+  data.set('nanhu.settings.v1',raw);
+  assert.equal(env.nanhu_preferences(-1),0,raw);
+}
+const get=window.localStorage.getItem;
+data.set('nanhu.records.v1','[1,6123,9750]');
+data.set('nanhu.settings.v1','360');
+window.localStorage.getItem=()=>{throw new Error('read denied');};
+assert.equal(env.nanhu_record(0),0);
+assert.equal(env.nanhu_preferences(-1),0);
+assert.equal(env.nanhu_store(8,0,8000),0);
+assert.equal(env.nanhu_preferences(328),0);
+window.localStorage.getItem=get;
+assert.equal(env.nanhu_store(8,0,8000),1);
+assert.equal(env.nanhu_store(10,7000,8000),1);
+assert.equal(data.get('nanhu.records.v1'),'[11,6123,8000]');
+assert.equal(env.nanhu_preferences(328),1);
+assert.equal(data.get('nanhu.settings.v1'),'360');
+assert.equal(env.nanhu_preferences(330),1);
+assert.equal(data.get('nanhu.settings.v1'),'362');
+console.log('Passed: independent record fields, old settings, blocked reads and subsequent saves');
 Object.defineProperty(window,'localStorage',{get(){throw new Error("disabled");}});
-assert.doesNotThrow(()=>env.nanhu_store(1,2,3));
+assert.equal(env.nanhu_store(1,2,3),0);
+assert.equal(env.nanhu_preferences(328),0);
 assert.equal(env.nanhu_record(1),0);
 assert.equal(env.nanhu_music(0, 0),0);
 assert.equal(music.src,undefined);
 assert.equal(env.nanhu_music(0, 1),1);
+assert.equal(music.src,'./bgm_nanhu.mp3');
+assert.equal(env.nanhu_music(0, 1, 1),1);
 assert.equal(music.src,'./zhuoyue.mp3');
 assert.equal(music.plays,0);
-click();
+env.nanhu_mode(5);
+env.nanhu_resume();
 assert.equal(music.volume,0);
 assert.equal(music.paused,false);
 assert.match(canvas['aria-label'],/播放中/);
 assert.equal(env.nanhu_status(),1);
 env.nanhu_mode(1);
+env.nanhu_thump(4,2,24000);
+assert.deepEqual(hits,[[0.25,-0.125]]);
+env.nanhu_motor(4,2,24000,0.05,0.6);
+env.nanhu_motor(4,2,24000,0.08,1.2);
+assert.equal(motors.length,1);
+assert.equal(motors[0].playbackRate.value,1.2);
+assert.equal(motors[0].node.gain.value,0.08);
 assert.equal(env.nanhu_music(0.08),1);
 assert.equal(music.volume,0.08);
 music.currentTime=17;
-for (const code of ['KeyI','KeyJ','KeyN','KeyK','KeyP','BracketRight','BracketLeft','KeyL','KeyG','Digit1','Digit7','Digit8','KeyF','KeyX','KeyC','KeyZ','Space','Enter','Tab','KeyU','F2']) {
+for (const code of ['KeyI','KeyJ','KeyN','KeyK','KeyP','BracketRight','BracketLeft','KeyL','KeyG','Digit1','Digit7','Digit8','KeyF','KeyX','KeyC','KeyZ','Space','Enter','Tab','KeyU','F1','F2','F3','F4','F6']) {
   let taken=false;
   canvas.send('keydown',{code,preventDefault(){taken=true;}});
   assert.equal(taken,true,code);
 }
+move(325,-20); move(900,0);
+assert.deepEqual(sample(),[325,-20]);
+key('KeyU'); assert.equal(env.nanhu_status(),1);
 move(11,-3); move(8,7); move(1400,400);
 assert.deepEqual(sample(),[19,4]);
 assert.deepEqual(sample(),[0,0]);
 move(8,9);
 env.nanhu_mode(2);
+assert.equal(motors[0].stopped,true);
+env.nanhu_thump(4,2,24000);
+assert.equal(hits.length,1);
 env.nanhu_music(0.04);
 assert.equal(music.plays,1);
 assert.equal(music.volume,0.04);
@@ -87,11 +217,13 @@ assert.equal(message.textContent,'');
 env.nanhu_event(0);
 assert.ok(message.textContent);
 move(50,200); assert.deepEqual(sample(),[0,0]);
-click(840,650); move(854,640,1); window.send('mouseup');
+click(840,650); move(854,640,1); window.send('mouseup',{button:0});
 move(100,200);
 assert.deepEqual(sample(),[14,-10]);
 key('KeyV'); assert.equal(env.nanhu_status(),1);
+env.nanhu_motor(4,2,24000,0.08,1.2);
 window.send('blur'); assert.equal(env.nanhu_status(),0);
+assert.equal(motors[1].stopped,true);
 assert.equal(music.paused,true);
 assert.match(canvas['aria-label'],/已暂停/);
 assert.equal(music.volume,0);
@@ -99,6 +231,22 @@ env.nanhu_mode(0);
 canvas.requestPointerLock=deny;click();env.nanhu_mode(1);
 assert.equal(env.nanhu_status(),2);
 click(5,10); move(9,32,1); window.send('resize');
+assert.deepEqual(sample(),[0,0]);
+// Keep the left-button gesture, but never turn from pre-resize coordinates.
+move(490,310,1);
+assert.deepEqual(sample(),[0,0]);
+window.send('mouseup',{button:2});
+move(610,300,1);
+assert.deepEqual(sample(),[120,-10]);
+window.send('resize');
+window.send('mouseup',{button:0});
+assert.equal(canvas.style.cursor,'grab');
+move(100,130,1);
+assert.deepEqual(sample(),[0,0]);
+click(20,10); move(28,15,1);
+assert.deepEqual(sample(),[8,5]);
+move(50,30,0); move(65,50,1);
+assert.equal(canvas.style.cursor,'grab');
 assert.deepEqual(sample(),[0,0]);
 document.hidden=true;document.send('visibilitychange');
 env.nanhu_music(0.08);

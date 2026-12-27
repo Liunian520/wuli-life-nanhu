@@ -574,9 +574,48 @@ fn court_yard(s: &mut Scene, i: usize, e: Entry, width: f32, depth: f32, len: f3
     reset(s);
 }
 
+// Local frontage road shared by the access walks and the commute planner.
+pub const YUE_ROAD: [(f32, f32); 3] = [(350., 413.), (365., 310.), (388., 94.)];
+
+fn east_road_at(z: f32) -> Vec2 {
+    let [a, b, c] = YUE_ROAD.map(Vec2::from);
+    let (from, to) = if z > b.y { (a, b) } else { (b, c) };
+    from.lerp(to, (z - from.y) / (to.y - from.y))
+}
+
+// The west courtyard mouths remain the primary arrivals. The east-end
+// approaches are estimated from the seven corresponding wut-jianhu pins.
+fn yue_east_access(s: &mut Scene) {
+    for dorm in &PLACES[20..=26] {
+        let front = dorm.center + Vec2::X * (dorm.width * 0.5);
+        campus::road(s, front + Vec2::X * 2., east_road_at(front.y), 3.6);
+        s.origin = xyz(front, 0.);
+        s.yaw = -FRAC_PI_2;
+        let jade = sign_color(20);
+        s.floor(0., 1.6, 6.5, 3.2, 0.032, 0xd5d7cc);
+        s.cube(0., 1.49, 0.17, 4.3, 2.98, 0.49, 0x364b58);
+        for side in [-1., 1.] {
+            s.cube(side * 0.96, 1.45, 0.43, 1.83, 2.74, 0.09, GLASS);
+            s.cube(side * 0.2, 1.34, 0.54, 0.07, 0.83, 0.08, 0xe7e7db);
+            s.cube(side * 2.33, 1.54, 0.31, 0.4, 3.08, 0.82, 0xddd8c9);
+        }
+        s.cube(0., 3.13, 1.13, 6.7, 0.23, 2.83, 0xece5d6);
+        s.cube(0., 3.27, 2.5, 6.7, 0.13, 0.14, jade);
+        s.cube(0., 3.91, 0.41, 5.56, 1.14, 0.55, jade);
+        s.board(dorm.name, vec3(0., 3.91, 0.71), 5.35, 1.05, jade);
+        reset(s);
+    }
+    // Access from the east road into the open axes of all four courts.
+    for i in [20, 22, 24, 25] {
+        let gate = entry(i);
+        campus::road(s, gate.point(0., -28.), east_road_at(gate.center.y), 4.4);
+    }
+}
+
 // Connect the centre of each actual opening to the front walk. The long
 // axes of the bars are not arrival lanes.
 fn walks(s: &mut Scene) {
+    yue_east_access(s);
     for (i, x) in [
         (2, -505.),
         (4, -468.),

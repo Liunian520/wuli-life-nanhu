@@ -1,5 +1,9 @@
 use super::*;
 #[cfg(target_os = "windows")]
+mod focus;
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_keys;
+#[cfg(target_os = "windows")]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetActiveWindow() -> isize;
@@ -16,9 +20,19 @@ unsafe extern "C" {
     fn nanhu_dx() -> f32;
     fn nanhu_dy() -> f32;
     fn nanhu_mode(mode: i32);
+    fn nanhu_resume();
     fn nanhu_event(active: i32);
+    pub(crate) safe fn nanhu_touch(state: i32) -> i32;
 }
-fn focused() -> bool {
+// Negative states distinguish the title (-1), submenus (-2) and a read-only
+// query (-3). Non-negative values carry HUD flags to the browser.
+pub(crate) fn touch_screen() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return nanhu_touch(-3) != 0;
+    #[cfg(not(target_arch = "wasm32"))]
+    false
+}
+pub(crate) fn focused() -> bool {
     #[cfg(target_os = "windows")]
     // Both handles must refer to this thread's active game window.
     unsafe {
@@ -85,16 +99,24 @@ impl Look {
         -mouse_delta_position() * pt(screen_width(), screen_height()) * 0.5
     }
     fn filter(&mut self, raw: Vec2, dt: f32) -> Vec2 {
-        if !raw.is_finite() || raw.length_squared() > 320. * 320. || dt > 0.15 {
+        // Mouse deltas are distances, not rates. Never discard a real flick
+        // just because several events arrived in one render frame.
+        if !raw.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.
+            || dt > 0.15
+            || raw.length_squared() > 800. * 800.
+        {
             self.smooth = Vec2::ZERO;
             return Vec2::ZERO;
         }
-        let step = dt.clamp(0.004, 0.04);
-        let bounded = raw.clamp_length_max((5600. * step).min(132.));
-        self.smooth += bounded;
-        let turn = self.smooth * (1. - (-step * 95.).exp());
-        self.smooth -= turn;
-        if self.smooth.length_squared() < 0.0001 {
+        let step = dt.min(0.05);
+        self.smooth += raw;
+        // Sub-frame damping for fine adjustments, with a short spillover
+        // budget for isolated spikes. No long tail after the mouse stops.
+        let turn = (self.smooth * (1. - (-step * 180.).exp())).clamp_length_max(13000. * step);
+        self.smooth = (self.smooth - turn).clamp_length_max(180.);
+        if self.smooth.length_squared() < 0.000001 {
             self.smooth = Vec2::ZERO;
         }
         turn
@@ -111,8 +133,24 @@ fn look_discards_warps_and_keeps_short_motion() {
     for delta in [pt(800., 510.), pt(0., -9000.), Vec2::NAN] {
         assert_eq!(filter.filter(delta, 0.016), Vec2::ZERO);
     }
-    assert!(filter.filter(pt(300., 0.), 0.016).length() < 90.);
+    assert!(filter.filter(pt(300., 0.), 0.016).length() < 210.);
     assert_eq!(filter.filter(pt(15., 0.), 0.5), Vec2::ZERO);
+}
+#[test]
+fn mouse_turns_preserve_distance_across_frame_rates() {
+    for fps in [30, 60, 144, 240] {
+        let dt = 1. / fps as f32;
+        let mut look = Look::default();
+        let mut sum = Vec2::ZERO;
+        for _ in 0..fps {
+            sum += look.filter(pt(7200., -900.) * dt, dt);
+        }
+        for _ in 0..20 {
+            sum += look.filter(Vec2::ZERO, dt);
+        }
+        assert!(sum.distance(pt(7200., -900.)) < 0.1);
+        assert_eq!(look.filter(Vec2::ZERO, dt), Vec2::ZERO);
+    }
 }
 fn pointer_locked() -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -130,17 +168,22 @@ enum Mode {
     Map,
     Directory,
     Journal,
+    Lesson(usize),
     Paused,
 }
 pub struct Controls {
     mode: Mode,
+    #[cfg(target_os = "windows")]
+    focus: focus::Focus,
+    pub(crate) paused_for_focus: bool,
+    block_held_fire: bool,
     click_start: Option<Vec2>,
     ignore: std::collections::HashSet<KeyCode>,
     pub mouse: Vec2,
     settling: u8,
     look: Look,
     size: Vec2,
-    sensitivity: f32,
+    pub(crate) sensitivity: f32,
     #[cfg(not(target_arch = "wasm32"))]
     drag: bool,
     #[cfg(target_arch = "wasm32")]
@@ -152,6 +195,10 @@ impl Controls {
         macroquad::miniquad::window::set_ime_enabled(false);
         let mut c = Self {
             mode: Mode::Paused,
+            #[cfg(target_os = "windows")]
+            focus: Default::default(),
+            paused_for_focus: false,
+            block_held_fire: false,
             click_start: None,
             ignore: Default::default(),
             mouse: Vec2::ZERO,
@@ -165,9 +212,6 @@ impl Controls {
             last_status: 0,
         };
         if !preview {
-            if !cfg!(target_arch = "wasm32") && focused() {
-                c.mode = Mode::Playing;
-            }
             c.apply();
         }
         c
@@ -185,6 +229,13 @@ impl Controls {
             self.drag
         }
     }
+    pub(crate) fn firing(&self) -> bool {
+        if self.dragging() {
+            self.attack_pressed()
+        } else {
+            !self.block_held_fire && is_mouse_button_down(MouseButton::Left)
+        }
+    }
     pub fn attack_pressed(&self) -> bool {
         if self.dragging() {
             self.click_start.is_some() && is_mouse_button_released(MouseButton::Left)
@@ -192,11 +243,39 @@ impl Controls {
             is_mouse_button_pressed(MouseButton::Left)
         }
     }
+    pub fn lesson(&self) -> Option<usize> {
+        if let Mode::Lesson(page) = self.mode {
+            Some(page)
+        } else {
+            None
+        }
+    }
     pub fn journal(&self) -> bool {
         self.mode == Mode::Journal
     }
     pub fn paused(&self) -> bool {
         self.mode == Mode::Paused
+    }
+    pub(crate) fn suspended(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        if self.focus.suspended() {
+            return true;
+        }
+        self.paused()
+    }
+    pub(crate) fn pause_now(&mut self) {
+        self.paused_for_focus = false;
+        self.mode = Mode::Paused;
+        self.apply();
+    }
+    pub(crate) fn resume(&mut self) {
+        self.paused_for_focus = false;
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            nanhu_resume();
+        }
+        self.mode = Mode::Playing;
+        self.apply();
     }
     fn apply(&mut self) {
         let grab = self.mode == Mode::Playing;
@@ -210,37 +289,55 @@ impl Controls {
         show_mouse(!grab);
         self.settling = 2;
         self.click_start = None;
+        // A click that closed a panel or activated the window isn't a shot.
+        self.block_held_fire = is_mouse_button_down(MouseButton::Left);
         self.ignore = get_keys_down();
         self.mouse = Vec2::ZERO;
         #[cfg(target_arch = "wasm32")]
         unsafe {
             nanhu_mode(match self.mode {
-                Mode::Paused => 0,
+                Mode::Paused => 5,
                 Mode::Playing => 1,
                 Mode::Map => 2,
                 Mode::Directory => 3,
                 Mode::Journal => 4,
+                Mode::Lesson(_) => 6,
             });
         }
         clear_input_queue();
     }
     pub fn update(&mut self, g: &mut Game, hide: &mut bool, scene: &Scene) {
         let prev = self.mode;
+        let active = focused();
+        #[cfg(target_os = "windows")]
+        let active = match self.focus.sample(prev, active, std::time::Instant::now()) {
+            focus::Action::Release => {
+                set_cursor_grab(false);
+                show_mouse(true);
+                return;
+            }
+            focus::Action::Wait => return,
+            focus::Action::Restore => {
+                self.apply();
+                return;
+            }
+            focus::Action::Pause => false,
+            focus::Action::Input => true,
+        };
         self.ignore
             .retain(|k| is_key_down(*k) && !is_key_pressed(*k));
         let click = is_mouse_button_pressed(MouseButton::Left);
+        self.block_held_fire &= is_mouse_button_down(MouseButton::Left) && !click;
         let esc = is_key_pressed(KeyCode::Escape);
         let m = is_key_pressed(KeyCode::M);
-        if !focused() {
+        if !active {
+            self.paused_for_focus = true;
             self.mode = Mode::Paused;
         } else {
             match self.mode {
-                Mode::Paused => {
-                    if pointer_locked()
-                        && (cfg!(target_arch = "wasm32") || click || is_key_pressed(KeyCode::Enter))
-                    {
-                        self.mode = Mode::Playing;
-                    }
+                Mode::Paused => {}
+                Mode::Lesson(page) => {
+                    self.mode = tutor::input(page, click).map_or(Mode::Playing, Mode::Lesson);
                 }
                 Mode::Journal => {
                     if esc || is_key_pressed(KeyCode::F2) || g.journal_input(click) {
@@ -248,7 +345,7 @@ impl Controls {
                     }
                 }
                 Mode::Map | Mode::Directory => {
-                    let mut close = m || esc;
+                    let mut close = m || esc || g.ride_shortcut(&scene.walls);
                     if is_key_pressed(KeyCode::L) {
                         if g.directory {
                             close = true;
@@ -297,7 +394,15 @@ impl Controls {
                     }
                 }
                 Mode::Playing => {
-                    if is_key_pressed(KeyCode::F2) && g.can_travel() && !g.trial {
+                    if !(esc
+                        || g.event_active()
+                        || g.wildlife.watching
+                        || g.mode == PlayMode::Invasion && g.raid.finished())
+                        && (is_key_pressed(KeyCode::F6)
+                            || (is_key_pressed(KeyCode::G) && g.can_ask_lecturer(scene)))
+                    {
+                        self.mode = Mode::Lesson(tutor::initial(g));
+                    } else if is_key_pressed(KeyCode::F2) && g.can_travel() && !g.trial {
                         self.mode = Mode::Journal;
                         *hide = false;
                     } else if (m || is_key_pressed(KeyCode::L)) && g.can_travel() {
@@ -389,7 +494,9 @@ impl Controls {
                             self.click_start = None;
                         }
                         let in_event = g.event_active();
-                        g.tick(get_frame_time().min(0.05), scene, self);
+                        // At 13 FPS an ordinary frame takes 77 ms (up to 100 ms
+                        // with display quantization). Keep timers in real time.
+                        g.tick(get_frame_time().min(0.1), scene, self);
                         if is_mouse_button_released(MouseButton::Left) {
                             self.click_start = None;
                         }
@@ -408,47 +515,8 @@ impl Controls {
             }
         }
         g.map = matches!(self.mode, Mode::Map | Mode::Directory);
-        if self.mode != prev {
+        if self.mode != prev && !matches!((prev, self.mode), (Mode::Lesson(_), Mode::Lesson(_))) {
             self.apply();
         }
     }
-}
-pub fn pause(font: &Font, music: &music::Music) {
-    let x = screen_width() / 2.;
-    let y = screen_height() / 2.;
-    draw_rectangle(
-        0.,
-        0.,
-        screen_width(),
-        screen_height(),
-        Color::new(0.02, 0.045, 0.08, 0.43),
-    );
-    panel(x - 193., y - 100., 386., 200., c(0x122336));
-    panel(x - 193., y - 100., 386., 3., c(0xfbc641));
-    label(
-        font,
-        "武理人生-南湖   /   暂停",
-        x,
-        y - 53.,
-        24,
-        WHITE,
-        true,
-    );
-    label(font, "点击画面继续游戏", x, y - 12., 21, c(0xffcd81), true);
-    label(
-        font,
-        "Y 自动视角    ·    Esc 释放鼠标",
-        x,
-        y + 24.,
-        16,
-        c(0xcbd6e1),
-        true,
-    );
-    panel(x - 165., y + 44., 330., 1., c(0x355169));
-    let hint = if cfg!(local_track) {
-        format!("卓越之歌  {}     P 静音    [ ] 音量", music.status())
-    } else {
-        "M 地图    ·    R 返回起点    ·    T 切换计时".to_owned()
-    };
-    label(font, &hint, x, y + 77., 15, c(0xdce7ee), true);
 }

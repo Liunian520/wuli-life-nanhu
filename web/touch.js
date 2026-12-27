@@ -1,0 +1,352 @@
+// The canvas and the controls share one landscape coordinate system.
+// Keep the geometry independent of the browser for the input contract tests.
+(() => {
+  function position(x, y, rect, rotated, scale = 1) {
+    return rotated ? {x:(y - rect.top)*scale, y:(rect.right - x)*scale} :
+      {x:(x - rect.left)*scale, y:(y - rect.top)*scale};
+  }
+
+  // An embedded browser can independently zoom or pan the visual viewport
+  // without firing window.resize. Keep touch units in unzoomed CSS pixels.
+  function viewport(v, w, h) {
+    const scale = v?.scale > 0 ? v.scale : 1;
+    const width = Math.round(v?.width > 0 ? v.width * scale : w);
+    const height = Math.round(v?.height > 0 ? v.height * scale : h);
+    const rotated = height > width;
+    return {scale, rotated, width:Math.max(width,height),height:Math.min(width,height),
+      x:(v?.offsetLeft || 0) + (rotated ? width / scale : 0), y:v?.offsetTop || 0};
+  }
+
+  function movement(x, y, radius) {
+    const length = Math.hypot(x, y);
+    const scale = radius / Math.max(radius, length);
+    const keys = [];
+    if (length > radius * .2) {
+      if (Math.abs(y) > length * .4) keys.push(y < 0 ? 'KeyW' : 'KeyS');
+      if (Math.abs(x) > length * .4) keys.push(x < 0 ? 'KeyA' : 'KeyD');
+      if (length >= radius * .94) keys.push('ShiftLeft');
+    }
+    return {keys, x:x * scale, y:y * scale};
+  }
+
+  function raidState(flags) {
+    return {
+      kind: (flags >>> 10) & 15, loaded: (flags >>> 14) & 255, reserve: (flags >>> 22) & 255,
+      ads: !!(flags & 128), ended: !!(flags & 256), loading: !!(flags & 512), intro: !!(flags & (1 << 30))
+    };
+  }
+  // Only trim supersampling after sustained missed frames. Keep the game's
+  // detail settings and UI, and recover gradually when there is headroom.
+  function sampleScale(scale, ms, target) {
+    if (ms > Math.max(22, target * 1.4)) return Math.max(.7, scale - .15);
+    if (ms < Math.max(17.6, target * 1.04)) return Math.min(1, scale + .05);
+    return scale;
+  }
+
+  if (typeof document === 'undefined') {
+    module.exports = {position, viewport, movement, raidState, sampleScale};
+    return;
+  }
+
+  const byId = id => document.getElementById(id);
+  const stage = byId('stage'), canvas = byId('glcanvas'), pad = byId('pad');
+  const stick = byId('stick'), more = byId('more'), extras = byId('extras');
+  const guide = byId('guide'), portrait = matchMedia('(orientation: portrait)');
+  const pointers = new Map(), held = new Set();
+  let view;
+  let enabled = false, mode = -1, state = null, addLook, clearLook, unlockSound;
+  let toastTimer, queued = 0, firing = false;
+  const skills = byId('skills'), spells = byId('spells');
+  const names = ['专业武装','突击步枪','战术冲锋枪','战术霰弹枪','重型狙击步枪','加特林机枪','榴弹发射器','火箭筒','火焰喷射器'];
+  function renderRaid(flags) {
+    const next = raidState(flags);
+    pad.classList.toggle('ended', next.ended);
+    pad.classList.toggle('mounted', !!(flags & 15));
+    const scope = byId('scope'), reload = byId('reload'), weapon = byId('weapon');
+    scope.setAttribute('aria-pressed', String(next.ads));
+    scope.textContent = next.ads ? '关镜' : '开镜';
+    reload.textContent = next.loading ? '装填中' : '换弹';
+    reload.disabled = next.loading || !next.kind || !next.reserve;
+    reload.classList.toggle('busy', next.loading);
+    weapon.firstElementChild.textContent = names[next.kind];
+    weapon.lastElementChild.textContent = next.intro ? '准备中' : next.kind ? next.loaded + ' / ' + next.reserve : '无限';
+    if (next.ended || flags & 15) {
+      queued = 0;
+      firing = false;
+    }
+  }
+
+  function notify(text) {
+    clearTimeout(toastTimer);
+    byId('toast').textContent = text;
+    toastTimer = setTimeout(() => { byId('toast').textContent = ''; }, 3000);
+  }
+  function showExtras(show) {
+    spells.hidden = true;
+    skills.setAttribute('aria-expanded', 'false');
+    extras.hidden = !show;
+    more.setAttribute('aria-expanded', String(show));
+  }
+  function updateFull() {
+    for (const button of pad.querySelectorAll('[data-full]')) {
+      button.textContent = document.fullscreenElement ? '退出全屏' : '全屏';
+    }
+  }
+  async function fullscreen() {
+    showExtras(false);
+    try {
+      if (document.fullscreenElement) {
+        window.screen.orientation?.unlock?.();
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen({navigationUI:'hide'});
+        await window.screen.orientation.lock('landscape');
+      }
+    } catch {
+      notify(portrait.matches ? '已横置画面，请将手机向左转' : '浏览器限制全屏或方向锁定，已保持横屏布局');
+    }
+  }
+  document.addEventListener('fullscreenchange', updateFull);
+  for (const button of pad.querySelectorAll('[data-full]')) button.addEventListener('click', fullscreen);
+  skills.addEventListener('click', () => {
+    const open = spells.hidden;
+    showExtras(false);
+    spells.hidden = !open;
+    skills.setAttribute('aria-expanded', String(open));
+  });
+  more.addEventListener('click', () => showExtras(extras.hidden));
+  byId('tips').addEventListener('click', () => { guide.hidden = false; });
+  byId('dismiss').addEventListener('click', () => { guide.hidden = true; canvas.focus(); });
+
+  // Multiple pointers can own a key. Releasing one must not cancel another.
+  function syncKeys() {
+    const next = new Set();
+    for (const p of pointers.values()) for (const key of p.keys) next.add(key);
+    function send(type, code) {
+      canvas.dispatchEvent(new KeyboardEvent(type, {code, bubbles:true, cancelable:true}));
+    }
+    for (const code of held) if (!next.has(code)) send('keyup', code);
+    for (const code of next) if (!held.has(code)) send('keydown', code);
+    held.clear();
+    for (const code of next) held.add(code);
+  }
+  function point(e, el = stage) {
+    return position(e.clientX, e.clientY, el.getBoundingClientRect(), view.rotated, view.scale);
+  }
+  function menuPointer(type, p) {
+    const x = Math.round(p.x * canvas.width / stage.clientWidth);
+    const y = Math.round(p.y * canvas.height / stage.clientHeight);
+    wasm_exports.mouse_move(x, y);
+    if (type === 'down') wasm_exports.mouse_down(x, y, 0);
+    if (type === 'up') wasm_exports.mouse_up(x, y, 0);
+  }
+  function steer(e, p) {
+    const at = point(e, stick);
+    const center = stick.offsetWidth / 2;
+    const move = movement(at.x - center, at.y - center, center * .7);
+    p.keys = move.keys;
+    stick.firstElementChild.style.transform = 'translate(' + move.x + 'px,' + move.y + 'px)';
+    syncKeys();
+  }
+  function release(id) {
+    const p = pointers.get(id);
+    if (!p) return;
+    pointers.delete(id);
+    if (p.kind === 'fire') firing = false;
+    if (p.kind === 'menu') menuPointer('up', p);
+    if (p.kind === 'stick') stick.firstElementChild.style.transform = '';
+    p.el.classList.remove('active');
+    syncKeys();
+  }
+  function cancel() {
+    for (const id of pointers.keys()) release(id);
+    queued = 0;
+    firing = false;
+    clearLook?.();
+    showExtras(false);
+  }
+  let scale = 1, since = 0, frames = 0, lastFrame = 0;
+  function trackFrame(now, target) {
+    if (!enabled || mode !== 1 || document.hidden || target >= 50) return;
+    if (!since || now - lastFrame > 350) { since = now; frames = 0; }
+    lastFrame = now;
+    if (now - since < 1800) { frames++; return; }
+    const next = sampleScale(scale, (now - since) / Math.max(1, frames), target);
+    since = now;
+    frames = 1;
+    if (next !== scale) {
+      scale = next;
+      fitCanvas();
+      // Only update the backing buffer. A synthetic viewport resize would
+      // cancel the joystick and other fingers currently on the screen.
+      window.onresize?.();
+    }
+  }
+  function resizePad() {
+    if (!enabled) return;
+    const next = viewport(window.visualViewport, innerWidth, innerHeight);
+    if (!next.height) return;
+    const resize = !view || next.width !== view.width || next.height !== view.height ||
+      next.rotated !== view.rotated;
+    view = next;
+    Object.assign(stage.style, {left:view.x+'px',top:view.y+'px',width:view.width+'px',
+      height:view.height+'px',transform:'scale('+(1/view.scale)+') rotate('+(view.rotated?90:0)+'deg)'});
+    if (!resize) return;
+    cancel();
+    since = 0;
+    fitCanvas();
+    if (mode >= 0) window.onresize?.();
+  }
+  function fitCanvas() {
+    const limit = Math.min(devicePixelRatio, 2, 720 / stage.clientHeight, 1560 / stage.clientWidth);
+    const ratio = Math.max(1, limit * (mode === 1 ? scale : 1));
+    canvas.style.width = (100 * ratio) + '%';
+    canvas.style.height = (100 * ratio) + '%';
+    canvas.style.transform = 'scale(' + (1 / ratio) + ')';
+  }
+  function enable() {
+    if (enabled) return;
+    enabled = true;
+    document.documentElement.classList.add('touch');
+    resizePad();
+    pad.hidden = mode < 1;
+    if (mode > 0) window.dispatchEvent(new Event('resize'));
+  }
+
+  function down(e) {
+    if (!enabled && e.pointerType === 'touch') enable();
+    if (!enabled || mode < 1 || e.button !== 0 || !guide.hidden) return;
+    const button = e.target.closest('button');
+    const el = button || e.target.closest('#stick, #glcanvas');
+    if (!el || (button && !button.dataset.code && !button.dataset.raid)) return;
+    e.preventDefault();
+    canvas.focus({preventScroll:true});
+    if (el === canvas && (!extras.hidden || !spells.hidden)) return showExtras(false);
+    const kind = el.id === 'fire' ? 'fire' : button ? 'key' : el === stick ? 'stick' : mode === 1 ? 'look' : 'menu';
+    const same = [...pointers.values()].filter(p => p.el === el);
+    if (same.length >= (kind === 'look' ? 2 : 1)) return;
+    const p = {...point(e), kind, el, keys:[]};
+    pointers.set(e.pointerId, p);
+    el.setPointerCapture(e.pointerId);
+    if (el.dataset.raid) {
+      el.classList.add('active');
+      if (kind === 'fire') firing = true;
+      if (el.id === 'reload' && !el.disabled) {
+        const info = raidState(state);
+        if (info.loaded >= [0,30,40,8,5,60,4,1,40][info.kind]) notify('弹匣已满');
+      }
+      queued |= Number(el.dataset.raid);
+    } else if (kind === 'menu') {
+      unlockSound();
+      menuPointer('down', p);
+    } else if (kind === 'stick') {
+      el.classList.add('active');
+      steer(e, p);
+    } else if (kind === 'key') {
+      el.classList.add('active');
+      p.keys = [el.dataset.code];
+      syncKeys();
+      if (extras.contains(el) || spells.contains(el)) showExtras(false);
+    }
+  }
+  function move(e) {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    if (p.kind === 'stick') return steer(e, p);
+    if (p.kind === 'key') return;
+    const at = point(e);
+    if (p.kind === 'look' || p.kind === 'fire') {
+      const other = p.kind === 'look' && pointers.size > 1 && [...pointers.values()].find(q => q !== p && q.kind === 'look');
+      if (other) {
+        const distance = a => Math.hypot(a.x - other.x, a.y - other.y);
+        const change = distance(at) - distance(p);
+        if (Math.abs(change) > .5) wasm_exports.mouse_wheel(0, Math.sign(change));
+      } else {
+        const gain = Math.min(3, 1600 / stage.clientWidth);
+        addLook((at.x - p.x) * gain, (at.y - p.y) * gain);
+      }
+    }
+    Object.assign(p, at);
+    if (p.kind === 'menu') menuPointer('move', p);
+  }
+  // Miniquad's native touch fallback would additionally emit an unrotated click.
+  for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
+    canvas.addEventListener(type, e => {
+      if (!enabled) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, {capture:true, passive:false});
+  }
+  stage.addEventListener('pointerdown', down);
+  stage.addEventListener('pointermove', move);
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+    window.addEventListener(type, e => release(e.pointerId), true);
+  }
+  for (const type of ['blur','pagehide']) window.addEventListener(type, cancel);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+  window.addEventListener('resize', resizePad);
+  window.addEventListener('pageshow', resizePad);
+  document.addEventListener('fullscreenchange', resizePad);
+  window.visualViewport?.addEventListener('resize', resizePad);
+  window.visualViewport?.addEventListener('scroll', resizePad);
+  // Prevent WebView double-tap and multi-touch page zoom on game controls.
+  // The native name form is a sibling and retains text selection and paste.
+  for (const event of ['gesturestart','gesturechange','dblclick']) {
+    stage.addEventListener(event, e => { if (enabled) e.preventDefault(); },{passive:false});
+  }
+  if (matchMedia('(pointer:coarse)').matches) enable();
+
+  window.nanhuTouch = {
+    trackFrame,
+    get enabled() { return enabled; },
+    connect(add, reset, sound) { addLook = add; clearLook = reset; unlockSound = sound; },
+    mode(value) {
+      if (value === mode) return;
+      mode = value;
+      pad.dataset.mode = value;
+      pad.hidden = !enabled || mode < 1;
+      guide.hidden = true;
+      // Avoid re-entering Rust input callbacks while it is changing scene.
+      since = 0;
+      if (enabled) queueMicrotask(() => {
+        cancel();
+        if (scale !== 1) { fitCanvas(); window.onresize?.(); }
+      });
+    },
+    state(flags) {
+      if (!enabled) return 0;
+      if (flags === -4) {
+        const result = queued | Number(firing);
+        queued = 0;
+        return result;
+      }
+      if (flags === -3 || flags === state) return 1;
+      const previous = state;
+      state = flags;
+      const raid = flags >= 0 && !!(flags & 64);
+      if (raid) {
+        renderRaid(flags);
+        if (previous >= 0 && (previous & 127) === (flags & 127)) return 1;
+      } else {
+        pad.classList.remove('ended','mounted');
+      }
+      pad.classList.toggle('raid', raid);
+      pad.classList.toggle('title', flags === -1);
+      pad.classList.toggle('trial', flags >= 0 && !!(flags & 16));
+      if (flags >= 0) {
+        // Bit layout matches overlay::campus. Use the current vehicle's own exit key.
+        const ride = byId('ride');
+        ride.dataset.code = flags & 4 ? 'KeyC' : flags & 2 ? 'KeyX' : 'KeyF';
+        ride.textContent = flags & 7 ? '下车' : '骑车';
+        byId('jump').textContent = flags & 7 ? '刹车' : '跳跃';
+        byId('bird').textContent = flags & 8 ? '落地' : '鸟瞰';
+        byId('pose').textContent = flags & 1 ? '低速' : '下蹲';
+        byId('trial').textContent = flags & 16 ? '结束计时' : '计时';
+        for (const code of ['F3','F4']) {
+          extras.querySelector('button:not(.raid-only)[data-code="' + code + '"]').hidden = !!(flags & 32);
+        }
+      }
+      return 1;
+    }
+  };
+})();

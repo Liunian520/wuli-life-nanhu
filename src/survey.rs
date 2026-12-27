@@ -1,11 +1,439 @@
 //! Repeatable native inspection cameras, omitted from WebAssembly.
 use super::*;
 use std::fmt::Write;
+pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
+    let Some(folder) = std::env::args().skip_while(|a| a != "--survey").nth(1) else {
+        return Vec::new();
+    };
+    std::fs::create_dir_all(&folder).unwrap();
+    g.start_invasion(0);
+    g.bird = false;
+    g.nearby_solids(scene);
+    const DT: f32 = 1. / 60.;
+    for _ in 0..300 {
+        g.time += DT;
+        g.invasion_survey_step(DT, scene, false);
+    }
+    g.raid.briefing_open = false;
+    if std::env::args().any(|a| a == "--gait") {
+        return (0..16)
+            .map(|i| {
+                (
+                    format!("{folder}/stride-{i:02}.png"),
+                    g.camera(&scene.walls),
+                )
+            })
+            .collect();
+    }
+    [
+        "fps-rifle-hip.png",
+        "fps-rifle-ads.png",
+        "fps-sniper-scope.png",
+        "fps-shotgun-hip.png",
+        "tp-ads-up.png",
+        "fps-ir-scope.png",
+        "fps-ir-3p.png",
+        "invasion-battle-hud.png",
+    ]
+    .into_iter()
+    .map(|name| (format!("{folder}/{name}"), g.camera(&scene.walls)))
+    .collect()
+}
+
+pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
+    use invasion::FirearmKind;
+    g.raid.briefing_open = false;
+    g.p = invasion::CENTER + pt(0., 34.);
+    g.h = campus::grade(g.p).max(boxue::grade(g.p));
+    g.yaw = 0.;
+    g.face = 0.;
+    g.velocity = Vec2::ZERO;
+    // Fixed profile camera for comparing the same eight contacts with and
+    // without a rifle. Run with --survey <dir> --fps --gait.
+    if std::env::args().any(|a| a == "--gait") {
+        g.first_person = false;
+        g.phase = (idx % 8) as f32 * TAU / 8.;
+        g.velocity = dir(g.face) * 4.2;
+        g.pitch = 0.;
+        g.raid
+            .set_fps_preview(FirearmKind::AssaultRifle, 0., 0., false, 0., false);
+        if idx < 8 {
+            g.raid.equipped_firearm = None;
+        }
+        g.raid.preview_stride(g.velocity.length(), g.phase);
+        let target = xyz(g.p, g.h + street::ground(g.p) + 0.93);
+        let position = target + vec3(3.65, 0.19, -1.45);
+        let cf = (target - position).normalize();
+        let cr = cf.cross(Vec3::Y).normalize();
+        g.raid
+            .sync_fps_camera_basis(position, cf, cr, cr.cross(cf), g.p, g.h);
+        return Camera3D {
+            position,
+            target,
+            up: Vec3::Y,
+            fovy: 0.70,
+            z_near: 0.08,
+            z_far: 1080.,
+            ..Default::default()
+        };
+    }
+    let (fp, kind, ads, pitch, pump, hit, showcase_ir, ir_zoom) = match idx {
+        0 => (
+            true,
+            FirearmKind::AssaultRifle,
+            0.0,
+            -0.34,
+            0.0,
+            false,
+            None,
+            2.2,
+        ),
+        1 => (
+            true,
+            FirearmKind::AssaultRifle,
+            1.0,
+            -0.36,
+            0.0,
+            true,
+            None,
+            2.2,
+        ),
+        2 => (
+            true,
+            FirearmKind::SniperRifle,
+            1.0,
+            -0.41,
+            0.0,
+            false,
+            None,
+            2.2,
+        ),
+        3 => (
+            true,
+            FirearmKind::Shotgun,
+            0.0,
+            -0.34,
+            0.5,
+            false,
+            None,
+            2.2,
+        ),
+        4 => (
+            false,
+            FirearmKind::AssaultRifle,
+            1.0,
+            -0.44,
+            0.0,
+            true,
+            None,
+            2.2,
+        ),
+        5 => (
+            true,
+            FirearmKind::AssaultRifle,
+            1.0,
+            -0.26,
+            0.0,
+            false,
+            Some(true),
+            1.5,
+        ),
+        6 => (
+            false,
+            FirearmKind::AssaultRifle,
+            1.0,
+            -0.25,
+            0.0,
+            false,
+            Some(true),
+            2.2,
+        ),
+        _ => (
+            false,
+            FirearmKind::AssaultRifle,
+            0.0,
+            -0.14,
+            0.0,
+            false,
+            Some(false),
+            2.2,
+        ),
+    };
+    g.raid.clear_ads();
+    if idx == 2 {
+        // Step back so the 4.5x sniper optical scope frames the Milk-Frog's face & torso cleanly.
+        g.p = invasion::CENTER + pt(0., 68.);
+        g.h = campus::grade(g.p).max(boxue::grade(g.p));
+    } else if let Some(ir) = showcase_ir {
+        g.raid.setup_battle_showcase(ir);
+        g.p = if ir && fp {
+            invasion::CENTER + pt(-8., 84.)
+        } else if ir {
+            invasion::CENTER + pt(-4., 90.)
+        } else {
+            invasion::CENTER + pt(6., 72.)
+        };
+        g.h = campus::grade(g.p).max(boxue::grade(g.p));
+        g.zoom = if ir { 6.2 } else { 8.4 };
+        let to_frog = g.raid.frog_pos() - g.p;
+        let aim_yaw = to_frog.x.atan2(-to_frog.y);
+        g.yaw = aim_yaw;
+        g.face = aim_yaw;
+    }
+    g.first_person = fp;
+    if fp {
+        g.head_pitch = pitch;
+    } else {
+        g.pitch = pitch;
+    }
+    g.raid.set_fps_preview(kind, ads, pitch, fp, pump, hit);
+    g.raid.ads_toggled = ads > 0.5;
+    if showcase_ir == Some(true) {
+        g.raid.ir_scope = true;
+        g.raid.ir_blend = 1.0;
+        g.raid.ir_zoom = ir_zoom;
+        g.raid.ads_toggled = true;
+    }
+    let cam = g.camera(&scene.walls);
+    let cf = (cam.target - cam.position).normalize_or_zero();
+    let cr = cf.cross(cam.up).try_normalize().unwrap_or(Vec3::X);
+    let cu = cr.cross(cf).normalize_or_zero();
+    g.raid
+        .sync_fps_camera_basis(cam.position, cf, cr, cu, g.p, g.h);
+    cam
+}
+
+pub fn invasion_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
+    let Some(folder) = std::env::args().skip_while(|a| a != "--survey").nth(1) else {
+        return Vec::new();
+    };
+    std::fs::create_dir_all(&folder).unwrap();
+    g.start_invasion(0);
+    g.bird = false;
+    g.nearby_solids(scene);
+    // Advance cleanly past INTRO (4.4s) into active combat, then stage whole-campus showcase!
+    const DT: f32 = 1. / 60.;
+    for step in 0..336 {
+        g.time += DT;
+        g.invasion_survey_step(DT, scene, step >= 285);
+    }
+    g.raid.briefing_open = false;
+    g.raid.setup_battle_showcase(false);
+    // Sync player body, held weapon, and plaza camera on clear open plaza framing the full leap arc.
+    g.p = invasion::CENTER + pt(6., 72.);
+    g.h = campus::grade(g.p).max(boxue::grade(g.p));
+    g.zoom = 8.6;
+    g.pitch = -0.14;
+    let frog_p = g.raid.frog_pos();
+    let to_frog = frog_p - g.p;
+    g.yaw = to_frog.x.atan2(-to_frog.y);
+    g.face = g.yaw;
+    let plaza_cam = g.camera(&scene.walls);
+    let cf = (plaza_cam.target - plaza_cam.position).normalize_or_zero();
+    let cr = cf.cross(plaza_cam.up).try_normalize().unwrap_or(Vec3::X);
+    let cu = cr.cross(cf).normalize_or_zero();
+    g.raid
+        .sync_fps_camera_basis(plaza_cam.position, cf, cr, cu, g.p, g.h);
+    let mini = g
+        .raid
+        .mini_frogs()
+        .get(1)
+        .expect("battle showcase includes mini frogs");
+    let forward = Quat::from_rotation_y(-mini.yaw) * Vec3::Z;
+    let mini_target = mini.center() + Vec3::Y * 0.16;
+    let mini_cam = Camera3D {
+        position: mini_target + forward * 5.7 + vec3(0.6, 0.52, 0.),
+        target: mini_target,
+        up: Vec3::Y,
+        z_near: 0.08,
+        z_far: 1080.,
+        fovy: 0.82,
+        ..Default::default()
+    };
+    let close_cam = Camera3D {
+        position: vec3(frog_p.x + 16.0, 23.0, frog_p.y + 44.0),
+        target: vec3(frog_p.x, 28.0, frog_p.y),
+        up: Vec3::Y,
+        z_near: 0.25,
+        z_far: 1200.,
+        fovy: 0.92,
+        ..Default::default()
+    };
+    let aerial_cam = Camera3D {
+        position: vec3(62., 58., -152.),
+        target: vec3(-6., 10., -256.),
+        up: Vec3::Y,
+        z_near: 0.5,
+        z_far: 1600.,
+        fovy: 0.96,
+        ..Default::default()
+    };
+    let sonic_cam = Camera3D {
+        position: vec3(-24., 18., -215.),
+        target: vec3(-2., 12., -250.),
+        up: Vec3::Y,
+        z_near: 0.25,
+        z_far: 1200.,
+        fovy: 0.96,
+        ..Default::default()
+    };
+    let model_cam = |z: f32, height: f32| Camera3D {
+        position: vec3(invasion::CENTER.x + 6., 17., invasion::CENTER.y + z),
+        target: vec3(invasion::CENTER.x, height, invasion::CENTER.y),
+        up: Vec3::Y,
+        z_near: 0.1,
+        z_far: 1200.,
+        fovy: 0.89,
+        ..Default::default()
+    };
+    let portrait = |angle: f32| Camera3D {
+        position: vec3(
+            invasion::CENTER.x + angle.sin() * 13.,
+            27.5,
+            invasion::CENTER.y + angle.cos() * 13.,
+        ),
+        target: vec3(invasion::CENTER.x, 27.6, invasion::CENTER.y),
+        up: Vec3::Y,
+        z_near: 0.1,
+        z_far: 1200.,
+        fovy: 0.72,
+        ..Default::default()
+    };
+    let little_cam = |mf: &invasion::MiniFrog, angle: f32, distance: f32| {
+        let target = mf.center() + Vec3::Y * 0.13;
+        Camera3D {
+            position: target
+                + (Quat::from_rotation_y(angle - mf.yaw) * Vec3::Z) * distance
+                + Vec3::Y * 0.41,
+            target,
+            up: Vec3::Y,
+            z_near: 0.08,
+            z_far: 1080.,
+            fovy: 0.82,
+            ..Default::default()
+        }
+    };
+    let mut landing = *mini;
+    landing.y = 0.;
+    landing.hop_phase = 0.;
+    let mut shots = vec![
+        (format!("{folder}/invasion-plaza.png"), plaza_cam),
+        (format!("{folder}/invasion-close.png"), close_cam),
+        (format!("{folder}/invasion-aerial.png"), aerial_cam),
+        (format!("{folder}/invasion-mini.png"), mini_cam),
+        (format!("{folder}/invasion-sonic-laugh.png"), sonic_cam),
+        (format!("{folder}/invasion-naiwa.png"), model_cam(42., 15.)),
+        (format!("{folder}/invasion-lift.png"), model_cam(49., 19.)),
+        (
+            format!("{folder}/invasion-credits.png"),
+            model_cam(49., 19.),
+        ),
+        (format!("{folder}/invasion-portrait.png"), portrait(0.)),
+        (format!("{folder}/invasion-profile.png"), portrait(0.85)),
+        (
+            format!("{folder}/little-elite.png"),
+            little_cam(&g.raid.mini_frogs()[2], 0.36, 7.1),
+        ),
+        (
+            format!("{folder}/little-profile.png"),
+            little_cam(mini, 0.85, 5.7),
+        ),
+        (
+            format!("{folder}/little-landing.png"),
+            little_cam(&landing, -0.28, 5.25),
+        ),
+    ];
+    // Keep gameplay and HUD capture at native resolution. Render these clean
+    // shots to one reusable buffer even on monitors smaller than 3840x2160.
+    if std::env::args().any(|s| s == "--naiwa-4k") {
+        use macroquad::texture::{RenderTargetParams, render_target_ex};
+        let target = render_target_ex(
+            3840,
+            2160,
+            RenderTargetParams {
+                depth: true,
+                sample_count: 4,
+            },
+        );
+        for i in [3, 5, 8, 9, 10, 11, 12] {
+            shots[i].1.render_target = Some(target.clone());
+            shots[i].1.aspect = Some(16. / 9.);
+        }
+    }
+    shots
+}
+
+pub fn prepare_invasion_shot(idx: usize, g: &mut Game, scene: &Scene) {
+    if (10..=12).contains(&idx) {
+        g.raid.setup_battle_showcase(false);
+        if idx == 12 {
+            g.raid.stage_little_landing();
+        }
+    } else if (5..=9).contains(&idx) {
+        g.raid.setup_model_showcase(idx == 6, idx == 7);
+    } else if idx == 4 {
+        g.raid.setup_sonic_laugh_showcase();
+        g.raid.briefing_open = false;
+        g.p = pt(-56., -242.);
+        g.h = campus::grade(g.p).max(boxue::grade(g.p));
+        let to_frog = g.raid.frog_pos() - g.p;
+        g.yaw = to_frog.x.atan2(-to_frog.y);
+        g.face = g.yaw;
+        g.first_person = false;
+        let _ = scene;
+    }
+}
+
 pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
     let Some(folder) = std::env::args().skip_while(|a| a != "--survey").nth(1) else {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--people") {
+        return [
+            (
+                "faculty",
+                vec3(-10.94, 1.53, -111.1),
+                vec3(-10.4, 1.285, -113.),
+                0.61,
+            ),
+            (
+                "square",
+                vec3(-10.6, 1.42, -151.6),
+                vec3(-8., 1., -151.),
+                0.78,
+            ),
+            (
+                "student",
+                vec3(-11.35, 1.44, -108.72),
+                xyz(START, 1.3),
+                0.67,
+            ),
+            (
+                "campus",
+                vec3(-13.48, 1.48, -104.62),
+                vec3(-11.82, 1.12, -107.4),
+                0.89,
+            ),
+            ("start", vec3(-12., 1.94, -102.1), xyz(START, 1.81), 0.91),
+        ]
+        .into_iter()
+        .map(|(name, position, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    up: Vec3::Y,
+                    z_near: 0.07,
+                    z_far: 1600.,
+                    fovy,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
     if std::env::args().any(|a| a == "--park") {
         return park(&folder);
     }
@@ -430,6 +858,7 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
     for (prefix, j, i) in [
         ("lab", zhiyuan::LABS.as_slice()),
         ("east", zhiyuan::EAST.as_slice()),
+        ("lab-south", &[zhiyuan::CIVIL_SOUTH]),
     ]
     .into_iter()
     .flat_map(|(prefix, ids)| ids.iter().enumerate().map(move |(j, &id)| (prefix, j, id)))
@@ -692,8 +1121,7 @@ pub fn demo(frame: usize, g: &mut Game, scene: &Scene) -> Camera3D {
         _ => {}
     }
     for _ in 0..2 {
-        if g.incident.is_some() {
-            g.event_tick(DT, &scene.walls, false);
+        if g.step_ending(DT, false) {
             continue;
         }
         g.time += DT;
@@ -703,10 +1131,12 @@ pub fn demo(frame: usize, g: &mut Game, scene: &Scene) -> Camera3D {
         g.wildlife
             .step(DT, g.time, g.p, g.velocity.length(), &scene.walls);
         g.nearby_solids(scene);
+        g.step_people(DT, scene);
         if g.driving || g.bike {
             let old = g.p;
             g.vehicle_step(DT);
             g.road_step(old, DT, &scene.walls);
+            g.pursuit_step(DT, &scene.walls);
         } else {
             let speed = if frame < 225 { 2.12 } else { 0. };
             g.velocity = g.velocity.lerp(dir(g.face) * speed, 0.19);
@@ -1013,7 +1443,46 @@ fn park(folder: &str) -> Vec<(String, Camera3D)> {
     out
 }
 
+// Keep crossings in riding order with distances from each individual door.
+fn commute_routes(folder: &str, scene: &Scene) {
+    let mut csv = String::from("dorm,goal,kind,x,z,metres,band_id\n");
+    for id in commute::starts() {
+        let d = zhiyuan::PLACES[id];
+        for dest in [3, 1] {
+            let start = d.approach();
+            let path = commute::ride(&scene.walls, start, id, dest);
+            let goal = STOPS[dest].0;
+            let mut last = start;
+            let mut metres = 0.;
+            for p in &path {
+                metres += p.distance(last);
+                writeln!(
+                    csv,
+                    "{},{goal},P,{:.3},{:.3},{metres:.2},",
+                    d.name, p.x, p.y
+                )
+                .unwrap();
+                last = *p;
+            }
+            for (id, dist) in commute::crossings(start, &path) {
+                let p = street::HUMPS[id].p;
+                writeln!(
+                    csv,
+                    "{},{goal},H,{:.3},{:.3},{dist:.2},{}",
+                    d.name,
+                    p.x,
+                    p.y,
+                    id + 1
+                )
+                .unwrap();
+            }
+        }
+    }
+    std::fs::write(format!("{folder}/commutes.csv"), csv).unwrap();
+}
+
 fn roads(folder: &str, scene: &Scene) -> Vec<(String, Camera3D)> {
+    commute_routes(folder, scene);
     let mut csv = String::from("kind,x,z,end_x,end_z,width\n");
     for r in &scene.roads {
         writeln!(csv, "R,{},{},{},{},{}", r.a.x, r.a.y, r.b.x, r.b.y, r.width).unwrap();
@@ -1108,6 +1577,20 @@ fn roads(folder: &str, scene: &Scene) -> Vec<(String, Camera3D)> {
         shot("zhi", vec3(-384., 145., 85.), vec3(-375., 0., -65.), 0.98);
         return out;
     }
+    shot(
+        "dachuang",
+        vec3(380., 1.85, -121.),
+        vec3(379.3, 0.44, -134.),
+        0.79,
+    );
+    shot(
+        "yue-east",
+        vec3(373., 2.12, 173.),
+        vec3(351., 3.6, 165.),
+        0.86,
+    );
+    shot("science", vec3(166., 2.1, 23.), vec3(139., 4.32, 23.), 0.83);
+    shot("math", vec3(202., 2.1, -41.), vec3(194., 3.3, -37.), 0.92);
     for i in [39, 40] {
         let e = residence::entry(i);
         let l = residence::lobby(i).unwrap();
@@ -1124,6 +1607,12 @@ fn roads(folder: &str, scene: &Scene) -> Vec<(String, Camera3D)> {
             0.83,
         );
     }
+    shot(
+        "dachuang-sign",
+        vec3(382., 1.68, -103.),
+        vec3(382., 1.65, -119.),
+        0.8,
+    );
     shot("avenue", vec3(55., 47., 148.), vec3(84., 0., 86.), 0.91);
     shot("east", vec3(79., 2.3, 390.), vec3(82., 0.38, 405.), 0.78);
     shot("ridge", vec3(86.1, 1.89, 157.), vec3(80., 0.26, 172.), 0.86);

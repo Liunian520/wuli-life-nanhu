@@ -128,9 +128,14 @@ impl Effects {
             };
             ((ground(p + axis * span) - ground(p - axis * span)) / (span * 2.)).atan()
         };
-        let slope = pitch_at(forward, if g.driving { 1.28 } else { 0.61 });
+        let slope = g
+            .suspension
+            .road_pitch
+            .unwrap_or_else(|| pitch_at(forward, if g.driving { 1.28 } else { 0.61 }));
         let bank = if g.driving {
-            pitch_at(forward.perp(), 0.88)
+            g.suspension
+                .road_roll
+                .unwrap_or_else(|| pitch_at(forward.perp(), 0.88))
         } else {
             0.
         };
@@ -147,7 +152,7 @@ impl Effects {
             mark,
             xyz(p, 0.45),
             rotation,
-            Vec3::Y * (h - self.sink + bob + 0.16 * pulse.abs()),
+            Vec3::Y * (h + g.suspension.road_lift - self.sink + bob + 0.16 * pulse.abs()),
         );
     }
     pub fn draw(&self, s: &mut Scene, g: &Game) {
@@ -208,7 +213,7 @@ impl Effects {
                 }
             }
         }
-        if g.incident.is_none() && self.impulse > 0. && self.age < 0.59 {
+        if self.impulse > 0. && self.age < 0.59 {
             let t = self.age;
             for i in 0..29 {
                 let v = xyz(

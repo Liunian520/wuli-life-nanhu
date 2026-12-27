@@ -3,11 +3,18 @@ use super::*;
 
 const CLEARANCE: f32 = 2.32;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CruiserKind {
+    Guard,
+    Police,
+}
+
 pub(super) struct Cruiser {
     pub(super) center: Vec2,
     yaw: f32,
     spin: f32,
-    parked: bool,
+    pub(super) parked: bool,
+    pub(super) kind: CruiserKind,
 }
 
 impl Cruiser {
@@ -23,19 +30,38 @@ impl Cruiser {
 
     pub(super) fn draw(&self, s: &mut Scene, time: f32) {
         let start = mark(s);
-        car(s, self.center, self.yaw, 0xe6edf0, self.parked, self.spin);
-        s.cube(0., 1.55, 0., 1.18, 0.055, 0.25, 0x1b2d48);
         let flash = (time * 13.).sin() > 0.;
-        for side in [-1., 1.] {
-            let color = if side < 0. {
-                if flash { 0xff413c } else { 0x9b2229 }
-            } else if flash {
-                0x22427d
-            } else {
-                0x309cff
-            };
-            s.cube(side * 0.36, 1.65, 0., 0.5, 0.14, 0.22, color);
-            s.cube(side * 0.977, 0.81, 0., 0.024, 0.18, 2.74, 0x233f63);
+        match self.kind {
+            CruiserKind::Police => {
+                car(s, self.center, self.yaw, 0xe6edf0, self.parked, self.spin);
+                s.cube(0., 1.55, 0., 1.18, 0.055, 0.25, 0x1b2d48);
+                for side in [-1., 1.] {
+                    let color = if side < 0. {
+                        if flash { 0xff413c } else { 0x9b2229 }
+                    } else if flash {
+                        0x22427d
+                    } else {
+                        0x309cff
+                    };
+                    s.cube(side * 0.36, 1.65, 0., 0.5, 0.14, 0.22, color);
+                    s.cube(side * 0.977, 0.81, 0., 0.024, 0.18, 2.74, 0x233f63);
+                }
+            }
+            CruiserKind::Guard => {
+                car(s, self.center, self.yaw, 0xeef2eb, self.parked, self.spin);
+                s.cube(0., 1.55, 0., 1.18, 0.06, 0.34, 0x253844);
+                for side in [-1., 1.] {
+                    let color = if side < 0. {
+                        if flash { 0xffb830 } else { 0x9c6b14 }
+                    } else if flash {
+                        0x1c4a8a
+                    } else {
+                        0x2e88ff
+                    };
+                    s.cube(side * 0.34, 1.65, 0., 0.44, 0.14, 0.22, color);
+                    s.cube(side * 0.977, 0.81, 0., 0.024, 0.18, 2.74, 0x1e5c45);
+                }
+            }
         }
         pose(
             s,
@@ -73,9 +99,70 @@ impl Pursuit {
                 yaw: chase.heading,
                 spin: 0.,
                 parked: false,
+                kind: CruiserKind::Police,
             });
+            chase.summon_cd = 4.5;
         }
         chase
+    }
+
+    pub(super) fn try_summon_vehicle(
+        &mut self,
+        player: Vec2,
+        in_vehicle: bool,
+        space: ContactSpace,
+    ) -> bool {
+        if self.in_car()
+            || self.health <= 0.
+            || self.stun > 0.
+            || self.guard_attack > 0.
+            || (self.return_fire && self.guard.distance(player) < 55.)
+            || self.summon_cd > 0.
+        {
+            return false;
+        }
+        let distance = self.guard.distance(player);
+        if !(distance >= 28.0 || (in_vehicle && distance >= 20.0)) {
+            return false;
+        }
+        let Some(ahead) = self.way.get(self.next).copied() else {
+            return false;
+        };
+        let offsets = [
+            Vec2::ZERO,
+            Vec2::Y * 2.6,
+            -Vec2::Y * 2.6,
+            Vec2::X * 2.6,
+            -Vec2::X * 2.6,
+        ];
+        let Some(p) = offsets.into_iter().map(|d| self.guard + d).find(|&p| {
+            let probe_step = (ahead - p).clamp_length_max(3.2);
+            p.distance(player) > 10.5
+                && Cruiser::fits(p, space)
+                && clear_segment(space.walls, self.guard, p, GUARD_RADIUS)
+                && Cruiser::fits(p + probe_step, space)
+                && clear_segment(space.walls, p, p + probe_step, CLEARANCE)
+        }) else {
+            self.summon_cd = 0.5;
+            return false;
+        };
+        let yaw = (ahead - p).x.atan2(-(ahead - p).y);
+        self.guard = p;
+        self.heading = yaw;
+        self.run = 0.;
+        self.cruiser = Some(Cruiser {
+            center: p,
+            yaw,
+            spin: 0.,
+            parked: false,
+            kind: if self.armed {
+                CruiserKind::Police
+            } else {
+                CruiserKind::Guard
+            },
+        });
+        self.summon_cd = 4.0;
+        true
     }
 
     pub(super) fn in_car(&self) -> bool {
@@ -95,7 +182,7 @@ impl Pursuit {
     }
 
     // The swept circle covers all four corners even during a tight turn.
-    pub(super) fn drive(&mut self, dt: f32, player: Vec2, space: ContactSpace) {
+    pub(super) fn drive(&mut self, dt: f32, player: Vec2, in_vehicle: bool, space: ContactSpace) {
         let Some(car) = &mut self.cruiser else { return };
         if car.parked {
             return;
@@ -103,18 +190,34 @@ impl Pursuit {
         let point = self.way.get(self.next).copied();
         let delta = point.unwrap_or(self.guard) - self.guard;
         let distance = self.guard.distance(player);
-        let speed = ((distance - 9.) * 1.4).clamp(3., 9.2);
+        let dismount_dist = if in_vehicle { 4.8 } else { 10. };
+        let (speed, turn_rate) = match car.kind {
+            CruiserKind::Police => {
+                let max_speed = 18.5 + 2. * self.tier as f32;
+                (
+                    ((distance - dismount_dist + 1.5) * 1.65).clamp(4.2, max_speed),
+                    3.6,
+                )
+            }
+            CruiserKind::Guard => {
+                let max_speed = 13.5;
+                (
+                    ((distance - dismount_dist + 1.5) * 1.45).clamp(3.8, max_speed),
+                    3.3,
+                )
+            }
+        };
         let turn = delta.x.atan2(-delta.y) - car.yaw;
         let angle = turn.sin().atan2(turn.cos());
         let step = delta.clamp_length_max(speed * dt);
         let next = self.guard + step;
-        if distance > 10.
+        if distance > dismount_dist
             && point.is_some()
-            && !self.return_fire
+            && (!self.return_fire || distance > 18. + self.tier as f32 * 17.)
             && Cruiser::fits(next, space)
             && clear_segment(space.walls, self.guard, next, CLEARANCE)
         {
-            car.yaw += angle.clamp(-dt * 2.8, dt * 2.8);
+            car.yaw += angle.clamp(-dt * turn_rate, dt * turn_rate);
             self.heading = car.yaw;
             if angle.abs() < 0.26 {
                 car.spin += step.length() / 0.355;
@@ -127,6 +230,7 @@ impl Pursuit {
             return;
         }
         car.parked = true;
+        self.summon_cd = 4.5;
         let right = dir(car.yaw).perp();
         let side = if right.dot(player - self.guard) < 0. {
             -1.

@@ -1,6 +1,6 @@
 [package]
 name = "wuli-life-nanhu"
-version = "1.1.7"
+version = "1.4.1"
 edition = "2024"
 description = "武理人生-南湖 · 武汉理工大学南湖校区非官方 3D 探索游戏"
 repository = "https://github.com/Liunian520/wuli-life-nanhu"
@@ -15,7 +15,11 @@ path = "src/main.rs"
 frame-benchmark = []
 
 [dependencies]
-macroquad = "0.4"
+macroquad = "=0.4.16"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.20.1", default-features = false, features = ["symphonia-mp3"] }
+
+# Keep the shared atlas edge fix until a verified upstream release includes it.
+[patch.crates-io]
+macroquad = { path = "vendor/macroquad" }

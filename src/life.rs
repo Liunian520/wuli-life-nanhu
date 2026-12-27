@@ -104,7 +104,8 @@ pub fn signs(font: &Font, boards: &[Board]) -> (Mesh, RenderTarget) {
         let sample_width = match b.text.as_str() {
             name if name.ends_with('舍') => 284.,
             "将军桥" => 192.,
-            "博学北楼" => 264.,
+            "博学北楼" | "博学主楼" => 264.,
+            "南湖图书馆" | "南湖体育场" if b.h < 0.7 => 310.,
             "P   地下停车场" => 348.,
             _ => 508.,
         };
@@ -917,7 +918,11 @@ impl Game {
         }
         let x = screen_width() * 0.5 - 139.;
         let current = self.nearby();
-        panel(x, 24., 278., 82., Color::new(0.034, 0.075, 0.115, 0.9));
+        overlay::rounded(
+            Rect::new(x, 24., 278., 82.),
+            14.,
+            overlay::tint(overlay::NIGHT, 0.94),
+        );
         label(font, "东门探店", x + 14., 48., 17, WHITE, false);
         label(
             font,
@@ -999,8 +1004,11 @@ impl Game {
         } else {
             c(0xffdb98)
         };
-        panel(x - width / 2., y, width, 42., c(INK));
-        panel(x - width / 2., y, 3., 42., color);
+        overlay::rounded(
+            Rect::new(x - width / 2., y, width, 42.),
+            12.,
+            overlay::tint(overlay::NIGHT, 0.94),
+        );
         label(font, &text, x, y + 28., size, color, true);
         true
     }
@@ -1156,6 +1164,7 @@ pub fn staff(s: &mut Scene, cam: &Camera3D) {
     let mut attendant = |p: Vec2, angle: f32, shirt: u32| {
         if p.distance_squared(cam.target.xz()) < 24. * 24.
             && p.distance_squared(cam.position.xz()) > 2.
+            && s.needs_walker(xyz(p, 0.011))
         {
             person(s, p, 0.011, angle, (0., 0.), Ride::Walk, shirt);
         }

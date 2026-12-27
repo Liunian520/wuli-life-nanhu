@@ -22,18 +22,25 @@ const AREAS: [&str; 3] = ["慧园", "越园", "卓园"];
 const WHITE_TEXT: u32 = 0xe9eff2;
 const HONEY: u32 = 0xffcc78;
 const AUX: u32 = 0xabc4cc;
-const Y: [f32; 10] = [64., 99., 134., 197., 230., 263., 296., 356., 389., 450.];
+const Y: [f32; 10] = [62., 94., 156., 214., 246., 278., 310., 366., 398., 450.];
+fn yue_east_buttons() -> impl Iterator<Item = Rect> {
+    (0..7).map(|j| Rect::new(70. + j as f32 * 23., 114., 21., 23.))
+}
 const W: f32 = 296.;
-const H: f32 = 642.;
+const H: f32 = 804.;
 // Name and direct-travel hit areas are expressed in the guide's local units.
 fn east_rows() -> impl Iterator<Item = (usize, Rect, Rect)> {
-    zhiyuan::EAST
-        .into_iter()
+    zhiyuan::EAST[..3]
+        .iter()
+        .copied()
         .chain([zhiyuan::BRIDGE])
+        .chain(zhiyuan::SCIENCE)
+        .chain([zhiyuan::LABS[0], zhiyuan::CIVIL_SOUTH])
+        .chain(zhiyuan::PARK)
         .enumerate()
         .map(|(j, id)| {
             let x = 15. + (j % 2) as f32 * 138.;
-            let y = 495. + (j / 2) as f32 * 34.;
+            let y = 491. + (j / 2) as f32 * 31. + if j >= 10 { 22. } else { 0. };
             let width = 128.;
             (
                 id,
@@ -85,6 +92,12 @@ impl Guide {
                 return Some((id, false));
             }
         }
+        if (114. ..137.).contains(&p.y) && (235. ..283.).contains(&p.x) {
+            return Some((zhiyuan::YUE_EAST, true));
+        }
+        if let Some(j) = yue_east_buttons().position(|rect| rect.contains(p)) {
+            return Some((zhiyuan::YUE_EAST + j, false));
+        }
         for (i, &y) in Y.iter().enumerate() {
             if (p.y - y).abs() > 15. {
                 continue;
@@ -133,13 +146,53 @@ impl Guide {
             true,
         );
         for (name, y) in [
-            ("食堂与餐厅", 173.),
-            ("快递站", 333.),
-            ("校外街区", 426.),
-            ("东门北侧与湖区", 483.),
+            ("食堂与餐厅", 190.),
+            ("快递站", 345.),
+            ("校外街区", 429.),
+            ("教学楼与湖区", 483.),
+            ("大创园", 660.),
         ] {
             text(name, 17., y, 13., HONEY, false);
             rect(118., y - 5., W - 136., 1., 0x335064);
+        }
+        text("越园东", 21., 130., 13., AUX, false);
+        rect(
+            235.,
+            114.,
+            48.,
+            23.,
+            if hover == Some((zhiyuan::YUE_EAST, true)) {
+                0x418781
+            } else {
+                0x25514f
+            },
+        );
+        text(
+            if g.trial { "导航" } else { "直达" },
+            259.,
+            130.,
+            14.,
+            0xc1f5dd,
+            true,
+        );
+        for (j, area) in yue_east_buttons().enumerate() {
+            let id = zhiyuan::YUE_EAST + j;
+            let on = g.navigation_place() == Some(id) || hover == Some((id, false));
+            rect(
+                area.x,
+                area.y,
+                area.w,
+                area.h,
+                if on { 0x437567 } else { 0x20394c },
+            );
+            text(
+                &(j + 1).to_string(),
+                area.center().x,
+                130.,
+                13.,
+                if on { HONEY } else { AUX },
+                true,
+            );
         }
         for (i, &(_, index)) in ROWS.iter().enumerate() {
             let y = Y[i];
@@ -149,7 +202,11 @@ impl Guide {
             }
             text(&DIGITS[i].to_string(), 24., y + 5., 14., HONEY, true);
             if i < 3 {
-                text(AREAS[i], 38., y + 5., 14., WHITE_TEXT, false);
+                if i == 1 {
+                    text("越园西", 33., y + 5., 12., WHITE_TEXT, false);
+                } else {
+                    text(AREAS[i], 38., y + 5., 14., WHITE_TEXT, false);
+                }
                 for j in 0..COUNTS[i] {
                     let x = 70. + j as f32 * 23.;
                     let on = g.navigation_place() == Some(index + j)
@@ -209,15 +266,16 @@ impl Guide {
                 name.h,
                 if active { 0x305167 } else { 0x20394c },
             );
+            let title = if id == zhiyuan::LIXIN {
+                "立心楼·艺设"
+            } else {
+                PLACES[id].name
+            };
             text(
-                PLACES[id].name,
+                title,
                 name.x + 4.,
                 name.y + 19.,
-                if PLACES[id].name.chars().count() > 5 {
-                    12.
-                } else {
-                    15.
-                },
+                (75. / title.chars().count() as f32).min(15.),
                 if active { HONEY } else { WHITE_TEXT },
                 false,
             );
@@ -241,12 +299,12 @@ impl Guide {
                 true,
             );
         }
-        rect(198., 613., 10., 10., 0xb67945);
-        rect(16., 601., W - 32., 1., 0x335064);
+        rect(198., H - 29., 10., 10., 0xb67945);
+        rect(16., H - 41., W - 32., 1., 0x335064);
         text(
-            "黄黑线 减速带   蓝点 保安亭         施工中",
+            "黄黑线 减速带   蓝点 汪警卫亭       施工中",
             W * 0.5,
-            623.,
+            H - 19.,
             13.,
             AUX,
             true,
@@ -265,8 +323,23 @@ pub fn shortcut() -> Option<usize> {
         .map(|(_, i)| *i)
 }
 pub fn overlay(g: &Game, font: &Font) {
+    let mouse = Vec2::from(mouse_position());
     if let Some(guide) = Guide::new(g) {
         guide.draw(g, font);
+        if Rect::new(guide.o.x, guide.o.y, W * guide.k, H * guide.k).contains(mouse) {
+            return;
+        }
+    }
+    // Read the name even when the screen has no space for the side directory.
+    if let Some(id) = map_place(mouse)
+        && (zhiyuan::PARK.contains(&id) || id == zhiyuan::LABS[0] || id == zhiyuan::CIVIL_SOUTH)
+    {
+        let name = PLACES[id].name;
+        let width = text_width(font, name, 16) + 24.;
+        let x = (mouse.x - width - 12.).max(4.);
+        let y = (mouse.y - 36.).max(4.);
+        panel(x, y, width, 29., c(INK));
+        label(font, name, x + 12., y + 20., 16, WHITE, false);
     }
 }
 // Draw and hit-test the same label rectangles. Keep the street label inside
@@ -274,12 +347,22 @@ pub fn overlay(g: &Game, font: &Font) {
 fn tags(mid: Vec2, k: f32) -> impl Iterator<Item = (usize, &'static str, Rect)> {
     let compact = k < 0.32;
     let street_x = (125. * k - 16.).clamp(10., 44.);
+    // Leave the central square's label clear, including the street tag's half width.
+    let street_x = if compact {
+        street_x.max(150. - PLACES[37].center.x * k)
+    } else {
+        street_x
+    };
     [
         (zhiyuan::BRIDGE, "将军桥", pt(0., -23.)),
         (16, "慧园", pt(if compact { -28. } else { -40. }, 0.)),
         (23, "越园", pt(41., 0.)),
         (29, "卓园", pt(41., 0.)),
-        (zhiyuan::LABS[0], zhiyuan::LAB_NAME, pt(-51., -1.)),
+        (
+            zhiyuan::LABS[0],
+            "土建楼",
+            pt(-41., if compact { 19. } else { 12. }),
+        ),
         (
             37,
             "东门美食街",
@@ -448,6 +531,12 @@ impl Game {
         (self.pitch, self.zoom) = match i {
             zhiyuan::BRIDGE => (0.07, 4.9),
             _ if self.deliveries.tracking.is_some() => (0.12, 4.2),
+            _ if zhiyuan::PARK.contains(&i)
+                || i == zhiyuan::LABS[0]
+                || i == zhiyuan::CIVIL_SOUTH =>
+            {
+                (-0.205, 9.2)
+            }
             20..=26 => (-0.16, 9.1),
             _ if place.residence.is_some() => (-0.16, 7.6),
             _ => (-0.13, 4.9),
@@ -477,30 +566,39 @@ mod tests {
     use super::*;
     #[test]
     fn east_wings_guide_and_facades_share_destinations() {
-        let [resources, chemistry, physics, design, park] = zhiyuan::EAST;
+        let [resources, chemistry, physics, ..] = zhiyuan::EAST;
+        let [lide, ligong, liyan, lixing, lixin] = zhiyuan::PARK;
         for (id, expected) in [
             (resources, "资环学院"),
             (chemistry, "化工学院"),
             (physics, "物力学院"),
-            (design, "艺设学院"),
-            (park, "大学生创业园"),
+            (lixin, "立心楼（艺设学院）"),
+            (lide, "立德楼"),
+            (ligong, "立功楼"),
+            (liyan, "立言楼"),
+            (lixing, "立行楼"),
         ] {
             assert_eq!(PLACES[id].name, expected);
             assert_eq!(academic_at(PLACES[id].approach()), None);
         }
         let expected = [
             physics, chemistry, chemistry, chemistry, resources, resources, resources, resources,
-            design, design, design, design, park, park, park, park,
+            lixin, lixin, lixin, lixin, lixing, liyan, ligong, lide,
         ];
         for (wing, id) in buildings::ACADEMIC.iter().zip(expected) {
             assert_eq!(academic_at(wing.center), Some(id));
         }
-        let oblique = buildings::ACADEMIC[12];
-        let u = dir(oblique.angle).perp();
-        assert_eq!(
-            academic_at(oblique.center + u * 24. + u.perp() * 7.),
-            Some(park)
-        );
+        // Independent reference centres, in site order from south to north.
+        for (id, center) in zhiyuan::PARK.into_iter().zip([
+            pt(431., -66.8),
+            pt(467.7, -86.5),
+            pt(473.1, -117.1),
+            pt(470.7, -154.3),
+            pt(404., -190.),
+        ]) {
+            assert_eq!(academic_at(center), Some(id));
+            assert_eq!(east_rows().filter(|r| r.0 == id).count(), 1);
+        }
         for k in [1., 0.93, 0.74] {
             let menu = Guide { o: pt(21., 38.), k };
             for (id, name, direct) in east_rows() {
@@ -532,20 +630,89 @@ mod tests {
         }
     }
     #[test]
-    fn engineering_halls_have_three_targets_and_only_one_department_label() {
+    fn civil_entrances_are_distinct_from_the_two_unnamed_workshops() {
         let [civil, long, short] = zhiyuan::LABS;
-        for z in [135., 181., 226.] {
+        for z in [129., 181.] {
             assert_eq!(academic_at(pt(142., z)), Some(civil));
         }
+        assert_eq!(academic_at(pt(116., 142.)), Some(civil));
+        assert_eq!(academic_at(pt(150., 142.)), None);
         assert_eq!(academic_at(pt(216., 173.)), Some(long));
         assert_eq!(academic_at(pt(216., 263.)), Some(short));
         assert_eq!(academic_at(PLACES[35].center), None);
-        assert_eq!(PLACES[civil].name, "工科实验楼（土建学院）");
+        let south = zhiyuan::CIVIL_SOUTH;
+        assert_eq!(academic_at(pt(142., 226.)), Some(south));
+        assert_eq!(PLACES[civil].name, "土建楼西侧");
+        assert_eq!(PLACES[south].name, "土建楼南侧");
+        assert!(PLACES[civil].approach().distance(pt(98., 129.)) < 0.1);
+        assert_eq!(PLACES[south].approach(), pt(142., 241.5));
         assert_eq!(PLACES[long].name, "工科实验楼");
         assert_eq!(PLACES[short].name, "工科实验楼");
-        for i in [civil, long, short] {
+        for i in [civil, south, long, short] {
             let p = PLACES[i];
             assert_eq!(academic_at(p.approach()), None);
+        }
+    }
+    #[test]
+    fn park_and_civil_arrivals_have_open_paths_from_the_road() {
+        let scene = world();
+        let west = zhiyuan::LABS[0];
+        let south = zhiyuan::CIVIL_SOUTH;
+        for (id, start) in zhiyuan::PARK.into_iter().chain([west, south]).zip([
+            pt(430., -41.),
+            pt(425., -96.),
+            pt(435., -125.),
+            pt(425., -153.),
+            pt(375., -190.),
+            pt(82., 129.),
+            pt(188., 241.5),
+        ]) {
+            let p = PLACES[id];
+            let end = p.approach();
+            assert!(
+                clear_segment(&scene.walls, start, end, 1.2),
+                "{} {start:?} {end:?}",
+                p.name
+            );
+            assert!(
+                clear_segment(&scene.walls, end, end + dir(p.angle) * 4., 0.4),
+                "{}",
+                p.name
+            );
+            assert!(
+                scene
+                    .roads
+                    .iter()
+                    .any(|road| road.b.distance(end) < 1.6 || road.a.distance(end) < 1.6),
+                "{}",
+                p.name
+            );
+            let path = route(&scene.walls, pt(382., 56.), end, 1.2);
+            assert_eq!(path.last(), Some(&end));
+            assert!(
+                path.windows(2)
+                    .all(|w| clear_segment(&scene.walls, w[0], w[1], 1.2)),
+                "{}",
+                p.name
+            );
+        }
+    }
+    #[test]
+    fn compact_map_keeps_the_central_stop_labels_clear() {
+        let mid = pt(400., 225.);
+        for k in [0.19, 314. / 1560., 0.25, 0.3] {
+            for (i, (name, _, _)) in STOPS.iter().take(2).enumerate() {
+                let p = marker(i, mid, k);
+                let w = name.chars().count() as f32 * 15. + 16.;
+                let x = if left_label(i) {
+                    p.x - w - 12.
+                } else {
+                    p.x + 12.
+                };
+                let rect = Rect::new(x, p.y - 13., w, 26.);
+                assert!(tags(mid, k).all(|(_, _, tag)| !tag.overlaps(&rect)));
+                assert!(zhiyuan::entry(mid, k).x + 12. < rect.x);
+            }
         }
     }
     #[test]
@@ -562,6 +729,26 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn yue_east_points_use_the_outer_road_without_moving_the_west_gates() {
+        let menu = Guide {
+            o: pt(21., 38.),
+            k: 0.76,
+        };
+        let scene = world();
+        for (j, r) in yue_east_buttons().enumerate() {
+            let id = zhiyuan::YUE_EAST + j;
+            assert_eq!(menu.hit(menu.o + r.center() * menu.k), Some((id, false)));
+            let d = PLACES[20 + j];
+            let east = PLACES[id].approach();
+            assert!(d.approach().x < d.center.x && east.x > d.center.x + d.width * 0.5);
+            assert!(clear_segment(&scene.walls, east, east - Vec2::X * 4., 0.38));
+        }
+        assert_eq!(
+            menu.hit(menu.o + pt(259., 125.) * menu.k),
+            Some((zhiyuan::YUE_EAST, true))
+        );
     }
     #[test]
     fn dorm_buttons_match_numbers_and_time_trial_disables_travel() {

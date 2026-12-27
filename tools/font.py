@@ -15,10 +15,12 @@ FONT = ROOT / "assets/campus.ttf"
 def required():
     chars = set(map(chr, range(32, 127)))
     # Include nested modules, formatted literals, sign textures and map names.
-    for path in (ROOT / "src").rglob("*.rs"):
-        text = path.read_text(encoding="utf8")
-        for literal in re.findall(r'"((?:[^"\\\r\n]|\\.)*)"', text):
-            chars.update(c for c in literal if c.isprintable())
+    roots = [ROOT / "src"]
+    for base in roots:
+        for path in base.rglob("*.rs"):
+            text = path.read_text(encoding="utf8")
+            for literal in re.findall(r'"((?:[^"\\\r\n]|\\.)*)"', text):
+                chars.update(c for c in literal if c.isprintable())
     return chars
 
 
@@ -53,6 +55,13 @@ def main():
     font.flavor = None
     if "glyf" not in font or font["OS/2"].usWeightClass != 500:
         raise SystemExit("字体格式或字重不匹配")
+    # Long text requests can return the entire CJK font. Embed just the
+    # required set in the executable and the WebAssembly module.
+    if len(font.getBestCmap()) > len(chars) * 2:
+        from fontTools import subset
+        sub = subset.Subsetter()
+        sub.populate(text="".join(sorted(chars)))
+        sub.subset(font)
     tmp = FONT.with_suffix(".tmp")
     font.save(tmp)
     with TTFont(tmp) as saved:

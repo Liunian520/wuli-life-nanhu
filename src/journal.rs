@@ -140,6 +140,7 @@ impl Game {
         }
     }
     pub fn clear_activity(&mut self) {
+        self.end_ride();
         self.revisit = None;
         self.journal.lap = None;
         self.journal.active = None;
@@ -448,10 +449,14 @@ impl Game {
 }
 
 impl Game {
-    pub fn activity_hud(&self, font: &Font, x: f32, y: f32) {
+    pub fn activity_hud(&self, ui: &overlay::Hud, x: f32, y: f32) {
         let Some(t) = self.journal.active else { return };
         let (n, total) = self.progress(t);
-        let accent = c(if t == Run { 0xffc55e } else { AQUA });
+        let accent = if t == Run {
+            overlay::SUN
+        } else {
+            overlay::MINT
+        };
         let title = match t {
             Run => self
                 .journal
@@ -461,21 +466,16 @@ impl Game {
             Plants => format!("植物图鉴    {n} / {total}"),
             _ => format!("食堂寻味    {n} / {total}"),
         };
-        label(font, &title, x, y + 26., 18, WHITE, false);
-        draw_rectangle(x, y + 36., 194., 4., c(0x426077));
-        draw_rectangle(x, y + 36., 194. * n as f32 / total as f32, 4., accent);
-        let hint = self.objective(t);
-        label(
-            font,
-            &hint,
-            x,
-            y + 69.,
-            fitted_size(font, &hint, 16, 170.),
-            accent,
-            false,
-        );
+        ui.text(&title, x, y + 26., 18., overlay::PAPER);
+        ui.meter(x, y + 36., 194., 5., n as f32 / total as f32, accent);
+        ui.center(&self.objective(t), x + 84., y + 68., 16., accent, 168.);
         if let Some(p) = self.path.get(1) {
-            direction_arrow(*p - self.p, self.yaw, pt(x + 185., y + 60.), accent);
+            direction_arrow(
+                *p - self.p,
+                self.yaw,
+                pt(x + 185., y + 61.) * ui.layout.k,
+                c(accent),
+            );
         }
     }
     pub fn activity_props(&self, s: &mut Scene) {

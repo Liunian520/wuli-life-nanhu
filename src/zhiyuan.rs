@@ -34,21 +34,37 @@ const fn a1_half(name: &'static str, side: f32) -> Place {
     )
 }
 pub const LABS: [usize; 3] = [43, 44, 45];
-// F1–F5 are survey IDs, never displayed as official building numbers.
-pub const EAST: [usize; 5] = [46, 47, 48, 49, 50];
+// Keep existing destination IDs stable, including the seven Yue east gates.
+pub const LIXIN: usize = 49;
+pub const PARK: [usize; 5] = [50, 63, 64, 65, LIXIN]; // 立德、立功、立言、立行、立心
+pub const EAST: [usize; 8] = [46, 47, 48, LIXIN, 50, 63, 64, 65];
+pub const CIVIL_SOUTH: usize = 66;
 pub const LAB_NAME: &str = "工科实验楼";
 // Use the corresponding wing for both the facade and the navigation target.
-// The long eastern building faces the road on its east side.
-const fn academic(name: &'static str, wing: buildings::Wing, east: bool) -> Place {
-    let (w, d, a) = if east {
-        (wing.size.y, wing.size.x, -std::f32::consts::FRAC_PI_2)
+const fn academic(name: &'static str, wing: buildings::Wing, side: i8) -> Place {
+    // A quarter-turn puts the porch on a short end, including skewed wings.
+    let (w, d) = if side == 0 {
+        (wing.size.x, wing.size.y)
     } else {
-        (wing.size.x, wing.size.y, wing.angle)
+        (wing.size.y, wing.size.x)
     };
-    place(name, wing.center.x, wing.center.y, w, d, a)
+    place(
+        name,
+        wing.center.x,
+        wing.center.y,
+        w,
+        d,
+        wing.angle + side as f32 * std::f32::consts::FRAC_PI_2,
+    )
 }
+const SOUTH: i8 = 0;
+const WEST: i8 = 1;
+const EAST_END: i8 = -1;
 pub const BRIDGE: usize = 51;
-pub const PLACES: [Place; 52] = residences([
+pub const SCIENCE: [usize; 4] = [52, 53, 54, 55];
+pub const YUE_EAST: usize = 56;
+const PLACE_COUNT: usize = CIVIL_SOUTH + 1;
+pub const PLACES: [Place; PLACE_COUNT] = residences([
     place("智园宿舍", -395., 81., 0., 0., 0.),
     // Nanhu 56889, 4470 px R and B. Dimensions refer to the main
     // rectangles, excluding separate stair returns and canopy projections.
@@ -98,14 +114,14 @@ pub const PLACES: [Place; 52] = residences([
     place("智园13舍", -284.1, 29.1, 46.6, 18.6, 0.0),
     a1_half("智园餐厅", -1.),
     place("智园14舍", -354., 27., 51., 18., 0.),
-    academic("工科实验楼（土建学院）", buildings::ACADEMIC[18], false),
-    academic(LAB_NAME, buildings::ACADEMIC[21], true),
-    academic(LAB_NAME, buildings::ACADEMIC[22], false),
-    academic("资环学院", buildings::ACADEMIC[4], false),
-    academic("化工学院", buildings::ACADEMIC[2], false),
-    academic("物力学院", buildings::ACADEMIC[0], false),
-    academic("艺设学院", buildings::ACADEMIC[11], false),
-    academic("大学生创业园", buildings::ACADEMIC[15], false),
+    academic("土建楼西侧", buildings::ACADEMIC[16], WEST),
+    academic(LAB_NAME, buildings::ACADEMIC[21], EAST_END),
+    academic(LAB_NAME, buildings::ACADEMIC[22], SOUTH),
+    academic("资环学院", buildings::ACADEMIC[4], SOUTH),
+    academic("化工学院", buildings::ACADEMIC[2], SOUTH),
+    academic("物力学院", buildings::ACADEMIC[0], SOUTH),
+    academic("立心楼（艺设学院）", buildings::ACADEMIC[11], WEST),
+    academic("立德楼", buildings::ACADEMIC[15], SOUTH),
     place(
         "将军桥",
         lake::CENTER.x,
@@ -114,13 +130,35 @@ pub const PLACES: [Place; 52] = residences([
         2. * lake::HALF_RUN,
         0.,
     ),
+    // Arrivals in the shared courts. Keep them separate from the wider
+    // footprint of each building, which includes its offset wings.
+    place("物理楼", 140., 27., 0., 0., PI),
+    place("力学楼", 140., 19., 0., 0., 0.),
+    place("数学与统计楼", 195., -41., 0., 0., PI),
+    place("原理学院办公楼", 213., -41., 0., 0., 0.),
+    // Secondary waypoints, not extra dorms or parcel delivery gates.
+    place("越园1舍东侧", 0., 0., 0., 0., 0.),
+    place("越园2舍东侧", 0., 0., 0., 0., 0.),
+    place("越园3舍东侧", 0., 0., 0., 0., 0.),
+    place("越园4舍东侧", 0., 0., 0., 0., 0.),
+    place("越园5舍东侧", 0., 0., 0., 0., 0.),
+    place("越园6舍东侧", 0., 0., 0., 0., 0.),
+    place("越园7舍东侧", 0., 0., 0., 0., 0.),
+    academic("立功楼", buildings::ACADEMIC[14], WEST),
+    academic("立言楼", buildings::ACADEMIC[27], WEST),
+    academic("立行楼", buildings::ACADEMIC[12], WEST),
+    academic("土建楼南侧", buildings::ACADEMIC[18], SOUTH),
 ]);
 
-const fn residences(mut p: [Place; 52]) -> [Place; 52] {
+const fn residences(mut p: [Place; PLACE_COUNT]) -> [Place; PLACE_COUNT] {
     let mut i = 0;
     while i < p.len() {
         if matches!(i,1..=11|14..=31|39|40|42) {
             p[i].residence = Some(i);
+        } else if i >= YUE_EAST && i < YUE_EAST + 7 {
+            let dorm = p[20 + i - YUE_EAST];
+            p[i].angle = -std::f32::consts::FRAC_PI_2;
+            p[i].center = Vec2::new(dorm.center.x + dorm.width * 0.5 + 5., dorm.center.y);
         }
         i += 1;
     }
@@ -314,8 +352,11 @@ fn inset() -> Option<(Vec2, f32)> {
     let center = pt((mid.x - 610. * k) * 0.5, mid.y + 12.);
     Some((center - pt(-427., -70.) * scale, scale))
 }
-fn entry(mid: Vec2, k: f32) -> Vec2 {
-    mid + PLACES[0].center * k
+pub(super) fn entry(mid: Vec2, k: f32) -> Vec2 {
+    let mut p = mid + PLACES[0].center * k;
+    // Keep the clickable callout outside the library label on compact maps.
+    p.x = p.x.min(mid.x - 132.).max(98.);
+    p
 }
 pub fn pick(point: Vec2) -> Option<usize> {
     let (mid, k) = map_rect();
@@ -383,7 +424,11 @@ fn a1_labels_select_their_own_side() {
     }
 }
 pub fn draw_map(g: &Game, s: &Scene, font: &Font, mid: Vec2, k: f32) {
-    let at = entry(mid, k);
+    let at = if g.map {
+        entry(mid, k)
+    } else {
+        mid + PLACES[0].center * k
+    };
     let active = g
         .navigation_place()
         .is_some_and(|i| i < 14 || matches!(i, 34 | 39..=42));

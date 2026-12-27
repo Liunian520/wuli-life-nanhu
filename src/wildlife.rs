@@ -495,7 +495,8 @@ impl Wildlife {
 }
 impl Game {
     pub fn watch_next(&mut self) {
-        if !self.can_travel() {
+        // K belongs to the combat controls while firearms are enabled.
+        if self.firearms_mode() || !self.can_travel() {
             return;
         }
         if self.trial {

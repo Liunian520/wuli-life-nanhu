@@ -23,3 +23,7 @@ __pycache__/
 *.pem
 *.key
 *.pfx
+# Private Pro edition (never open-sourced)
+/pro/
+/nanhu-pro.exe
+/武理人生-南湖-Pro-*.zip

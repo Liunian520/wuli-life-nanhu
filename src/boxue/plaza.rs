@@ -395,9 +395,6 @@ fn street_tree_strip(s: &mut Scene, x: f32, z: f32, j: usize) {
 
 fn promenade(s: &mut Scene, k: f32) {
     let x = MAST_X * k;
-    pave(s, k * 31.8, -125., 0.27, 102., 0.02, INLAY);
-    pave(s, x, -125., 1.35, 102., 0.022, INLAY);
-    pave(s, k * 42.7, -125., 0.27, 102., 0.02, INLAY);
     for z in MAST_Z {
         s.wall(x, z, 0.84, 0.84);
         s.cube(x, 0.23, z, 0.84, 0.46, 0.84, BASE);
@@ -408,27 +405,67 @@ fn promenade(s: &mut Scene, k: f32) {
             s.cube(x, 0.17, z + t, 1.12, 0.34, 4.9, 0xdad3c4);
             hedge(s, x, z + t, 1., 4.7, 0.57);
         }
-        pave(s, k * 40.6, z, 6.65, 0.76, 0.027, PALE);
     }
+}
+
+// Mark just the flat square. The inlays are integrated in the pavement
+// material, so the same pixel never has to choose between depth layers
+// only 2 mm apart. Real cutouts for all eight entrances stay in the mesh.
+fn square(s: &mut Scene) {
+    access::panels([-73.5, 73.5, -210., -64.], |x, z, w, d| {
+        let p = vec3(x, 0.017, z);
+        let dx = Vec3::X * w * 0.5;
+        let dz = Vec3::Z * d * 0.5;
+        s.quad(
+            [p - dx - dz, p + dx - dz, p + dx + dz, p - dx + dz],
+            c(WALK),
+            24.25,
+        );
+    });
 }
 
 pub fn plaza_and_forecourt(s: &mut Scene) {
     forecourt(s);
-    access::panels([-73.5, 73.5, -210., -64.], |x, z, w, d| {
-        pave(s, x, z, w, d, 0.015, WALK)
-    });
-    access::panels([-31.5, 31.5, -210., -64.], |x, z, w, d| {
-        pave(s, x, z, w, d, 0.017, 0xc2b8ab)
-    });
+    square(s);
     for k in [-1., 1.] {
-        for x in [5.8, 15.8, 24., 30.8] {
-            pave(s, k * x, -123., 0.19, 113., 0.02, INLAY);
-        }
         promenade(s, k);
         planting(s, k);
     }
-    for z in [-181., -148.8, -109.5, -84.] {
-        pave(s, 0., z, 86., 0.58, 0.026, PALE);
-        pave(s, 0., z + 0.62, 86., 0.15, 0.029, INLAY);
+}
+
+#[test]
+fn plaza_inlays_share_one_depth_layer() {
+    let mut scene = Scene::default();
+    square(&mut scene);
+    let panels: Vec<_> = scene
+        .parts
+        .iter()
+        .flat_map(|m| m.vertices.chunks_exact(4))
+        .map(|q| {
+            assert!(
+                q.iter()
+                    .all(|v| v.normal.w == 24.25 && v.position.y == 0.017)
+            );
+            (q[0].position.xz(), q[2].position.xz())
+        })
+        .collect();
+    for (i, &(a, b)) in panels.iter().enumerate() {
+        for &(c, d) in &panels[..i] {
+            assert!((b.min(d) - a.max(c)).min_element() < 0.0001);
+        }
+    }
+    for p in [
+        pt(0., -125.),
+        pt(5.8, -109.5),
+        pt(37.5, -125.),
+        pt(40.6, -93.),
+    ] {
+        assert_eq!(
+            panels
+                .iter()
+                .filter(|(a, b)| p.cmpge(*a).all() && p.cmple(*b).all())
+                .count(),
+            1
+        );
     }
 }

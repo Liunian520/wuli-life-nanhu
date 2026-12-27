@@ -4,7 +4,7 @@ use super::*;
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
     fn nanhu_record(i: u32) -> u32;
-    fn nanhu_store(badges: u32, lap: u32, trial: u32);
+    fn nanhu_store(badges: u32, lap: u32, trial: u32) -> i32;
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn path() -> Option<std::path::PathBuf> {
@@ -18,15 +18,14 @@ fn path() -> Option<std::path::PathBuf> {
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn write(row: [u32; 3]) -> std::io::Result<()> {
-    if let Some(file) = path() {
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let temp = file.with_extension(format!("{}.tmp", std::process::id()));
-        let [b, l, t] = row;
-        std::fs::write(&temp, format!("{b} {l} {t}\n"))?;
-        std::fs::rename(temp, file)?;
+    let file = path().ok_or_else(|| std::io::Error::other("无法定位校园记录目录"))?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
     }
+    let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let [b, l, t] = row;
+    std::fs::write(&temp, format!("{b} {l} {t}\n"))?;
+    std::fs::rename(temp, file)?;
     Ok(())
 }
 impl Game {
@@ -67,20 +66,26 @@ impl Game {
         self.restore_records(row);
         self.records_row()
     }
-    pub fn save_records(&self, saved: &mut [u32; 3]) {
-        let row = self.records_row();
-        if row == *saved {
-            return;
-        }
-        *saved = row;
-        #[cfg(target_arch = "wasm32")]
-        unsafe {
-            nanhu_store(row[0], row[1], row[2]);
-        }
+    pub fn save_records(&self, saved: &mut SaveState<[u32; 3]>) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(e) = write(row) {
-            eprintln!("无法保存校园记录 {e}");
-        }
+        let first_failure = !saved.pending();
+        saved.sync(self.records_row(), get_time(), |row| {
+            #[cfg(target_arch = "wasm32")]
+            // SAFETY: the JS adapter accepts three integers and returns a success flag.
+            unsafe {
+                nanhu_store(row[0], row[1], row[2]) > 0
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            match write(row) {
+                Ok(()) => true,
+                Err(e) => {
+                    if first_failure {
+                        eprintln!("无法保存校园记录 {e}");
+                    }
+                    false
+                }
+            }
+        });
     }
 }
 #[test]

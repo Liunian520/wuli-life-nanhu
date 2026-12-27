@@ -2,20 +2,128 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="./touch.css?v=1">
 <link rel="icon" href="data:,"><title>武理人生-南湖 · 武汉理工大学</title>
 <style>
 html,body,canvas{width:100%;height:100%;margin:0;overflow:hidden;background:#102336}
 canvas{outline:none;display:block;touch-action:none}
+#glcanvas:not([data-mode="playing"]):focus-visible{outline:3px solid #ffda89;outline-offset:-4px}
 #message{position:fixed;inset:0;display:grid;place-content:center;pointer-events:none;color:#ffe1a4;text-align:center;font:500 18px system-ui;letter-spacing:2px}
-canvas[data-mode="playing"]+#message{inset:auto 0 88px;color:#fff;text-shadow:0 1px 4px #07151e,0 1px 8px #000;font-size:14px}
+canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forwards;color:#fff;text-shadow:0 1px 4px #07151e,0 1px 8px #000;font-size:14px}
+@keyframes hint-out{0%,65%{opacity:1}100%{opacity:0}}
 #message:empty{display:none}
+#stage:has(#access:not([hidden])) #message{display:none}
+#record-warning{position:absolute;left:50%;bottom:14%;transform:translateX(-50%);max-width:90%;width:max-content;padding:7px 14px;border-radius:10px;background:#102336ef;color:#ffe1a4;font:500 14px/1.5 system-ui;pointer-events:none;text-align:center}
+#glcanvas:not([data-mode])+#message{background:radial-gradient(ellipse at 50% 120%,#144956,transparent 65%);color:#bfd9e3;font-size:14px;letter-spacing:3px}
+#glcanvas:not([data-mode])+#message::before{content:"武理人生-南湖";font:600 clamp(40px,6vw,74px) KaiTi,STKaiti,serif;letter-spacing:.16em;text-indent:.16em;color:#fffcf1;margin-bottom:22px}
+#glcanvas:not([data-mode])+#message::after{content:"";height:2px;margin:26px auto;width:75%;background:linear-gradient(90deg,#395567,#ffcf68,#395567);background-size:200% 100%}
+@media(prefers-reduced-motion:no-preference){#glcanvas:not([data-mode])+#message:not([data-stopped])::after{animation:campus-load 1.6s infinite alternate ease-in-out}}
+@keyframes campus-load{to{background-position:100% 0}}
+#graphics-lost:not([hidden]){position:fixed;inset:0;z-index:1000;overflow:auto;display:grid;justify-items:center;align-content:safe center;padding:20px;background:#102336;color:#fffcf1;text-align:center;font:16px/1.6 system-ui}
+#graphics-lost h2{margin:0;font-size:22px}
+#graphics-lost p{margin:10px 0 20px;color:#bfd9e3}
+#graphics-lost button{padding:11px 32px;border:0;border-radius:24px;background:#ffda89;color:#102336;font:inherit;font-weight:600;cursor:pointer}
 </style></head>
 <body>
 <audio id="song" preload="metadata" loop aria-label="卓越之歌"></audio>
+<main id="stage">
 <canvas tabindex="0" id="glcanvas" aria-label="武理人生-南湖游戏" inputmode="none"></canvas>
-<div role="status" id="message">正在加载南湖校区…</div>
-<script src="./mq_js_bundle.js?v=31"></script>
-<script src="./controls.js?v=117-journal"></script>
+<div role="status" id="message">正在加载武汉理工大学南湖校区…</div>
+<div id="pad" hidden>
+  <div id="menu-tools" class="row">
+    <button data-code="Escape">返回</button>
+    <button id="tips">触控指南</button>
+    <button data-full>全屏</button>
+  </div>
+  <div id="play">
+    <div class="row top">
+      <button data-code="Escape" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+      <button data-code="KeyM">地图</button><button data-code="F2">手册</button>
+      <button id="skills" aria-expanded="false" aria-controls="spells">技能</button>
+      <button id="more" aria-expanded="false" aria-controls="extras">更多</button>
+    </div>
+    <div id="stick" role="group" aria-label="移动摇杆"><div></div></div>
+    <div class="row bottom">
+      <button id="ride" data-code="KeyF">骑车</button>
+      <button data-code="F1">视角</button><button id="bird" data-code="KeyB">鸟瞰</button>
+    </div>
+    <button class="round" id="action" data-code="KeyG">互动</button>
+    <button class="round" id="jump" data-code="Space">跳跃</button>
+    <div id="raid-controls">
+      <button id="fire" class="round" data-raid="1">攻击</button>
+      <button id="scope" class="round" data-raid="2" aria-pressed="false">开镜</button>
+      <div id="arsenal" class="row bottom">
+        <button data-code="Tab" id="swap" aria-label="切换武器">切换武器</button>
+        <div id="weapon"><strong></strong><span></span></div>
+        <button id="reload" data-raid="4">换弹</button>
+      </div>
+    </div>
+    <div class="row bottom" id="raid-result">
+      <button data-code="Enter">再来一局</button><button data-code="Tab">重选专业</button>
+    </div>
+    <div id="spells" hidden>
+      <button data-code="Digit1">晶盾</button><button data-code="Digit2">冲锋</button>
+      <button data-code="Digit3">潮汐</button><button data-code="Digit4">补给</button>
+      <button data-code="Digit5">锁定</button><button data-code="Digit6">分身</button>
+      <button data-code="KeyE">专业技</button><button data-code="KeyQ">合击</button>
+    </div>
+    <div id="extras" hidden>
+      <button data-code="KeyX">滑板车</button><button data-code="KeyC">汽车</button>
+      <button data-code="KeyL">目录</button><button data-code="F6">讲解</button>
+      <button data-code="KeyJ" id="pose">下蹲</button><button data-code="KeyN">趴下</button>
+      <button data-code="KeyK">观察</button><button data-code="KeyY">跟随</button>
+      <button data-code="KeyT" id="trial">计时</button><button data-code="KeyR">回起点</button>
+      <button data-code="Enter">导航</button><button data-full>全屏</button>
+      <button data-code="F3">骑去图书馆</button><button data-code="F4">骑去博学楼</button>
+      <button data-code="KeyP">静音</button><button data-code="KeyI">图书馆</button>
+      <button class="raid-only" data-code="KeyF">骑车</button>
+      <button class="raid-only" data-code="F1">视角</button>
+      <button class="raid-only" data-code="KeyM">地图</button>
+      <button class="raid-only" data-code="KeyT">红外</button>
+      <button class="raid-only" data-code="KeyU">辅助瞄准</button>
+      <button class="raid-only" data-code="F3">难度</button>
+      <button class="raid-only" data-code="KeyB">鸟瞰</button>
+      <button class="raid-only" data-code="F5">镭射</button>
+    </div>
+  </div>
+  <div id="panels" class="row top">
+    <button data-code="Escape">返回</button><button data-code="KeyL">目录</button>
+    <button data-code="Backspace">结束引导</button>
+  </div>
+  <section id="guide" hidden>
+    <div><strong>触控指南</strong>
+      <p>左手推摇杆移动，推到底加速。右手滑动画面转动视角，双指捏合调整远近。</p>
+      <p>奶蛙入侵中，按住攻击并滑动可转向，点开镜切换视野。点换弹装填备用弹药，弹匣打空后自动换弹。</p>
+      <p>点「更多」可换载具或进入全屏，点「下车」返回步行。</p>
+      <p>竖屏时请将手机向左转。浏览器不支持锁定方向时，画面和按钮会一起横置。</p>
+      <button id="dismiss">知道了</button>
+    </div>
+  </section>
+  <span role="status" id="toast"></span>
+</div>
+<div id="raid-load" role="status" hidden><span></span><button hidden>重新加载</button></div>
+<div id="access" role="status" hidden><span></span><button hidden>重新加载</button></div>
+<div id="preload" role="status" hidden></div>
+<div id="record-warning" role="status" hidden></div>
+</main>
+<section id="graphics-lost" role="alertdialog" aria-modal="true" aria-labelledby="graphics-title" aria-describedby="graphics-info" hidden>
+  <h2 id="graphics-title">游戏图形显示已中断</h2>
+  <p id="graphics-info">请重新加载页面继续游戏。<br>未保存的进度可能会丢失。</p>
+  <button type="button">重新加载</button>
+</section>
+<div id="name-panel" hidden role="dialog" aria-modal="true" aria-labelledby="name-heading">
+  <form id="name-form" novalidate>
+    <label id="name-heading" for="nickname">修改昵称</label>
+    <input id="nickname" type="text" inputmode="text" enterkeyhint="done" autocomplete="off"
+           autocapitalize="off" spellcheck="false" aria-describedby="name-hint" placeholder="输入新昵称">
+    <p id="name-hint" role="status">2 至 12 个汉字、字母或数字。两榜共用，每月可改一次。</p>
+    <div><button type="button" id="name-cancel">取消</button><button type="submit">确认保存</button></div>
+  </form>
+</div>
+<script src="./mq_js_bundle.js?v=34"></script>
+<script src="./touch.js?v=1"></script>
+<script src="./delivery.js?v=3"></script>
+<script src="./controls.js?v=delivery9"></script>
 </body>
 </html>

@@ -9,6 +9,8 @@ pub(crate) use beds::export_beds;
 mod landscape;
 mod roads;
 mod verges;
+pub(crate) use roads::DACHUANG;
+pub(crate) use roads::crosswalks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use roads::export_markings;
 pub use roads::{islands, on_road};
@@ -420,7 +422,7 @@ fn furniture(s: &mut Scene) {
         }
     }
 }
-pub fn world() -> Scene {
+pub(crate) fn world_stage_terrain() -> Scene {
     let mut s = Scene::stage();
     // The square spans the cut-out between these four turf panels.
     // Its own paving contains the openings below street level.
@@ -439,30 +441,45 @@ pub fn world() -> Scene {
     }
     network(&mut s);
     districts(&mut s);
-    landmarks::north(&mut s);
-    library::build(&mut s);
-    landmarks::stadium(&mut s);
-    landmarks::gate(&mut s, GATE);
-    landmarks::gate(&mut s, landmarks::SOUTH);
-    street::build(&mut s);
-    precincts(&mut s);
-    grounds(&mut s);
-    roads::finish(&mut s);
-    furniture(&mut s);
-    identity::fixtures(&mut s);
+    s
+}
+pub(crate) fn world_stage_landmarks(s: &mut Scene) {
+    landmarks::north(s);
+    library::build(s);
+    landmarks::stadium(s);
+    landmarks::gate(s, GATE);
+    landmarks::gate(s, landmarks::SOUTH);
+}
+pub(crate) fn world_stage_details(s: &mut Scene) {
+    street::build(s);
+    precincts(s);
+    grounds(s);
+    roads::finish(s);
+    furniture(s);
+    identity::fixtures(s);
     let mut rng = Seed(235);
     for i in 0..116 {
         let p = dir(i as f32 * TAU / 116.) * (840. + rng.unit() * 285.);
         let h = 24. + rng.unit() * 71.;
         s.cube(p.x, h * 0.5, p.y, 31. + rng.unit() * 41., h, 28., 0xaba69e);
     }
+}
+pub(crate) fn world_stage_cluster(s: &mut Scene) {
     s.cluster();
+}
+#[cfg(test)]
+pub fn world() -> Scene {
+    let mut s = world_stage_terrain();
+    world_stage_landmarks(&mut s);
+    world_stage_details(&mut s);
+    world_stage_cluster(&mut s);
     s
 }
 
 // Keep the U-shaped boulevard legible from the ground. Sidewalks are
 // generated independently from lane surfaces so the junctions remain open.
 fn precincts(s: &mut Scene) {
+    chain(s, 8., &residence::YUE_ROAD);
     for (a, b, w) in [
         ((66., -708.), (543., -370.), 35.),
         ((543., -370.), (596., -355.), 35.),
@@ -490,13 +507,12 @@ fn precincts(s: &mut Scene) {
         ((-213., -385.), (-134., -402.), 8.),
         ((-134., -402.), (-69., -418.), 8.),
         ((1., -428.), (-4., -474.), 12.),
-        ((501., -219.), (498., -127.), 8.),
-        ((498., -127.), (478., -51.), 8.),
-        ((478., -51.), (460., -34.), 8.),
+        ((501., -219.), (507., -127.), 8.),
+        ((507., -127.), (506., -80.), 8.),
+        ((506., -80.), (490., -43.), 8.),
+        ((490., -43.), (460., -34.), 8.),
         ((460., -34.), (460., 56.), 8.),
         ((460., 56.), (382., 56.), 7.2),
-        ((388., 94.), (365., 310.), 8.),
-        ((365., 310.), (350., 413.), 8.),
         ((350., 413.), (349., 554.), 8.),
         ((349., 554.), (344., 715.), 8.),
         ((-252., 104.), (-86., 104.), 5.),
@@ -561,6 +577,12 @@ fn precincts(s: &mut Scene) {
         ((103., 106.), (182., 106.), 7.),
         ((195., 106.), (231., 106.), 7.),
         ((271., 105.), (365., 105.), 8.),
+        // Shade the outer verge across the Yueyuan entrances. Keep the
+        // gate junction and the turn onto Houde Road clear.
+        ((395., 113.), (374., 310.), 10.),
+        ((374., 310.), (361., 404.), 10.),
+        ((369., -176.), (373., -109.), 10.),
+        ((390., -86.), (391., -31.), 10.),
         ((-94., -280.), (-94., -221.), 9.),
         ((-96., -179.), (-96., -82.), 8.),
         ((97., -192.), (97., -160.), 7.),

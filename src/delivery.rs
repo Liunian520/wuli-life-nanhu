@@ -141,7 +141,7 @@ impl Game {
             self.say(format!("{}已签收   /   送达 1 / 2", PLACES[GATES[j]].name));
         }
     }
-    pub fn courier_panel(&self, font: &Font, x: f32, y: f32) {
+    pub fn courier_panel(&self, ui: &overlay::Hud, x: f32, y: f32) {
         let Some(j) = self.deliveries.tracking else {
             return;
         };
@@ -149,25 +149,22 @@ impl Game {
         let name = PLACES[if carrying { GATES[j] } else { PARCELS[j] }].name;
         let action = if carrying { "交件" } else { "取件" };
         let count = self.deliveries.delivered.count_ones();
-        let mint = c(MINT);
-        label(
-            font,
+        ui.text(
             &format!("校园帮送    {count} / 2"),
             x,
             y + 26.,
-            18,
-            WHITE,
-            false,
+            18.,
+            overlay::PAPER,
         );
         for n in 0..2 {
             let col = if self.deliveries.delivered & (1 << n) != 0 {
-                mint
+                c(MINT)
             } else if self.carrying(n) {
                 c(GOLD)
             } else {
                 c(0x426077)
             };
-            draw_rectangle(x + 99. * n as f32, y + 36., 94., 4., col);
+            ui.tile(x + 99. * n as f32, y + 36., 94., 5., 2., col);
         }
         let distance = self.path_length();
         let text = if distance < 4. && !carrying && self.current_vehicle().is_some() {
@@ -175,17 +172,14 @@ impl Game {
         } else {
             format!("{name} {action} · {distance:.0} 米")
         };
-        label(
-            font,
-            &text,
-            x,
-            y + 69.,
-            fitted_size(font, &text, 16, 168.),
-            mint,
-            false,
-        );
+        ui.center(&text, x + 84., y + 68., 16., MINT, 168.);
         if let Some(next) = self.path.get(1).filter(|_| distance > 1.5) {
-            direction_arrow(*next - self.p, self.yaw, pt(x + 185., y + 62.), mint);
+            direction_arrow(
+                *next - self.p,
+                self.yaw,
+                pt(x + 185., y + 61.) * ui.layout.k,
+                c(MINT),
+            );
         }
     }
     // Called immediately after person(), while the backpack transform is live.
@@ -214,10 +208,10 @@ impl Game {
             }
             y += 0.20;
         }
-        if let Ride::Action(pose) | Ride::CycleAction { pose, .. } | Ride::ScooterAction(pose) =
-            ride
-        {
+        if let Ride::Action(pose) | Ride::EBike(Some(pose), _) | Ride::ScooterAction(pose) = ride {
             pose.torso(s, mark, self.face);
+        } else if let Ride::EBike(None, rider) = ride {
+            rider.torso(s, mark, self.face);
         }
     }
     pub fn draw_deliveries(&self, s: &mut Scene, camera: &Camera3D) {

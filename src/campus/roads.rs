@@ -1,6 +1,7 @@
 //! Ground traces from 56889 B / R / D / L / F and the later roof mosaic.
 //! X/Z are campus metres. Road profiles are estimates, not measured levels.
 use super::*;
+mod wayfinding;
 
 const EAST: f32 = 82.;
 const WEST: f32 = -86.;
@@ -47,8 +48,8 @@ pub fn islands(mid: Vec2, k: f32) {
 // Piecewise linear stations shared by the rendered profile, feet, camera and wheels.
 // Kerbs drop to street level at the crossings and the lab's service path.
 const STATIONS: &[f32] = &[
-    94., 107., 109., 116., 166., 222., 277., 308., 317., 320., 325., 328., 344., 359., 361.5,
-    366.5, 369., 379., 388., 390., 394., 396., 409., 412.,
+    94., 107., 109., 116., 124., 126.5, 131.5, 134., 166., 222., 277., 308., 317., 320., 325.,
+    328., 344., 359., 361.5, 366.5, 369., 379., 388., 390., 394., 396., 409., 412.,
 ];
 fn lift(z: f32) -> f32 {
     if !(116. ..394.).contains(&z) {
@@ -81,6 +82,14 @@ fn lip(z: f32) -> f32 {
         .min(((z - 322.5).abs() - 2.5) / 3.)
         .clamp(0., 1.)
 }
+// Drop just the east kerb for the west approach to the civil engineering lab.
+fn kerb_profile(x: f32) -> fn(f32) -> f32 {
+    if x > EAST {
+        |z| lip(z).min(KERB * (((z - 129.).abs() - 2.5) / 2.5).clamp(0., 1.))
+    } else {
+        lip
+    }
+}
 pub(super) fn axial_grade(p: Vec2) -> f32 {
     if !(94. ..412.).contains(&p.y) {
         return 0.;
@@ -93,7 +102,7 @@ pub(super) fn axial_grade(p: Vec2) -> f32 {
     if d <= HALF {
         return base;
     }
-    (base + lip(p.y)) * ((TOE - d) / (TOE - VERGE)).min(1.)
+    (base + kerb_profile(p.x)(p.y)) * ((TOE - d) / (TOE - VERGE)).min(1.)
 }
 
 fn axial(s: &mut Scene, x: f32) {
@@ -107,40 +116,51 @@ fn axial(s: &mut Scene, x: f32) {
     });
     for pair in STATIONS.windows(2) {
         let (z, t) = (pair[0], pair[1]);
-        let band =
-            |s: &mut Scene, l: f32, r: f32, lo: fn(f32) -> f32, hi: fn(f32) -> f32, color| {
-                let p = |u, h: f32, z| vec3(x + u, h + height(z), z);
-                s.quad(
-                    [
-                        p(l, lo(z), z),
-                        p(r, hi(z), z),
-                        p(r, hi(t), t),
-                        p(l, lo(t), t),
-                    ],
-                    c(color),
-                    geometry::surface(color),
-                );
-            };
+        let band = |s: &mut Scene,
+                    l: f32,
+                    r: f32,
+                    lo: &dyn Fn(f32) -> f32,
+                    hi: &dyn Fn(f32) -> f32,
+                    color| {
+            let p = |u, h: f32, z| vec3(x + u, h + height(z), z);
+            s.quad(
+                [
+                    p(l, lo(z), z),
+                    p(r, hi(z), z),
+                    p(r, hi(t), t),
+                    p(l, lo(t), t),
+                ],
+                c(color),
+                geometry::surface(color),
+            );
+        };
         let low = |_| 0.022;
-        let high = |q| 0.022 + lip(q);
-        band(s, -HALF, HALF, low, low, TAR);
+
+        band(s, -HALF, HALF, &low, &low, TAR);
         for k in [-1., 1.] {
-            band(s, k * HALF, k * HALF, low, high, 0x89887f);
-            band(s, k * HALF, k * (HALF + 0.24), high, high, 0xc8bca7);
-            band(s, k * (HALF + 0.24), k * VERGE, high, high, STONE);
+            let lip = kerb_profile(x + k * HALF);
+            let high = |q| 0.022 + lip(q);
+            band(s, k * HALF, k * HALF, &low, &high, 0x89887f);
+            band(s, k * HALF, k * (HALF + 0.24), &high, &high, 0xc8bca7);
+            band(s, k * (HALF + 0.24), k * VERGE, &high, &high, STONE);
             if lip(z) > 0. && lip(t) > 0. {
                 band(
                     s,
                     k * (HALF + 2.83),
                     k * (HALF + 3.12),
-                    |q| 0.031 + lip(q),
-                    |q| 0.031 + lip(q),
+                    &|q| 0.031 + lip(q),
+                    &|q| 0.031 + lip(q),
                     0xcbab67,
                 );
             }
             let edge = |j| vec3(x + k * VERGE, height(j) + high(j), j);
             let toe = |j| vec3(x + k * TOE, 0.003, j);
-            s.quad([edge(z), toe(z), toe(t), edge(t)], c(0x94c876), 2.);
+            let apron = x == EAST && k > 0. && z >= 126.5 && t <= 131.5;
+            s.quad(
+                [edge(z), toe(z), toe(t), edge(t)],
+                c(if apron { STONE } else { 0x94c876 }),
+                2.,
+            );
         }
     }
     for k in [-1., 1.] {
@@ -148,7 +168,10 @@ fn axial(s: &mut Scene, x: f32) {
         // paving. Lamps use a separate offset, clear of the guide strip.
         for j in 0..47 {
             let z = 112. + 6. * j as f32;
-            if lip(z) < KERB || (z - 322.).abs() < 6. || (z - 364.).abs() < 6. {
+            if kerb_profile(x + k * HALF)(z) < KERB
+                || (z - 322.).abs() < 6.
+                || (z - 364.).abs() < 6.
+            {
                 continue;
             }
             let p = pt(x + k * (HALF + 1.29), z);
@@ -217,12 +240,17 @@ const ZEBRAS: &[Crossing] = &[
     zebra(-7., 573., 33., 0.),
     zebra(-395.35, 44., 7.1, -0.01075),
 ];
+pub(crate) fn crosswalks() -> impl Iterator<Item = (Vec2, Vec2)> {
+    ZEBRAS
+        .iter()
+        .map(|c| (c.p, dir(c.yaw).perp() * 0.5 * c.width))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn export_markings(csv: &mut String) {
     use std::fmt::Write;
-    for c in ZEBRAS {
-        let d = dir(c.yaw).perp() * 0.5 * c.width;
-        let (a, b) = (c.p - d, c.p + d);
+    for (p, d) in crosswalks() {
+        let (a, b) = (p - d, p + d);
         writeln!(csv, "Z,{},{},{},{},5.2", a.x, a.y, b.x, b.y).unwrap();
     }
     for (x, z, r, inner) in ISLANDS {
@@ -231,13 +259,34 @@ pub(crate) fn export_markings(csv: &mut String) {
 }
 
 fn marking(s: &mut Scene, a: Vec2, b: Vec2, w: f32, col: u32) {
-    let n = (b - a).normalize().perp() * w * 0.5;
-    // Use the centreline level even for paint near the raised kerb.
-    let (y, z) = (0.043 + grade(a), 0.043 + grade(b));
-    s.face(
-        [xyz(a - n, y), xyz(a + n, y), xyz(b + n, z), xyz(b - n, z)],
-        c(col),
-    );
+    // Split longitudinal stripes at the same slope breaks as the mesh.
+    // A chord between two grades can pass right through the asphalt.
+    let axial =
+        a.x == b.x && (a.x - EAST).abs() < HALF && a.y.min(b.y) >= 94. && a.y.max(b.y) <= 412.;
+    let height = |p| 0.043 + if axial { axial_grade(p) } else { grade(p) };
+    let (mut start, end) = if axial && a.y > b.y { (b, a) } else { (a, b) };
+    let n = (end - start).normalize().perp() * w * 0.5;
+    let mut draw = |end: Vec2| {
+        let (y, z) = (height(start), height(end));
+        s.face(
+            [
+                xyz(start - n, y),
+                xyz(start + n, y),
+                xyz(end + n, z),
+                xyz(end - n, z),
+            ],
+            c(col),
+        );
+        start = end;
+    };
+    if axial {
+        for &z in STATIONS {
+            if z > a.y.min(b.y) && z < end.y {
+                draw(pt(a.x, z));
+            }
+        }
+    }
+    draw(end);
 }
 pub(super) fn on_island(p: Vec2) -> bool {
     ISLANDS
@@ -354,7 +403,17 @@ pub(super) fn finish(s: &mut Scene) {
     }
     furniture(s);
     verges::build(s);
+    wayfinding::build(s);
 }
+
+pub(crate) const DACHUANG: [Vec2; 6] = [
+    Vec2::new(371., -212.),
+    Vec2::new(377., -179.),
+    Vec2::new(381., -105.),
+    Vec2::new(382., -30.),
+    Vec2::new(382., 56.),
+    Vec2::new(382., 94.),
+];
 
 pub(super) fn districts(s: &mut Scene) {
     // Campus service roads, through links and the return behind the east labs.
@@ -373,42 +432,50 @@ pub(super) fn districts(s: &mut Scene) {
             pt(345., -198.),
             pt(379., -216.),
             pt(402., -232.),
-            pt(458., -254.),
+            pt(458., -266.),
+            pt(487., -253.),
             pt(501., -219.),
         ],
         9.,
     );
-    curve_road(
-        s,
-        &[
-            pt(371., -212.),
-            pt(377., -179.),
-            pt(381., -105.),
-            pt(382., -30.),
-            pt(382., 56.),
-            pt(382., 94.),
-        ],
-        8.4,
-    );
+    curve_road(s, &DACHUANG, 8.4);
     chain(
         s,
         8.,
         &[(254., -101.), (329., -101.), (381., -105.), (411., -97.)],
     );
     chain(s, 7.4, &[(254., 7.), (382., 7.)]);
-    chain(
-        s,
-        5.,
-        &[(381., -153.), (421., -150.), (429., -160.), (461., -164.)],
-    );
+    chain(s, 5., &[(379., -153.), (425., -153.)]);
+    // The southern path stops short of the canteen. Route to each
+    // forecourt, not to a single point in the centre of the park.
+    chain(s, 4., &[(382., -41.), (430., -41.), (490., -43.)]);
+    let [lide, ligong, liyan, lixing, lixin] = zhiyuan::PARK;
+    for (id, from, width) in [
+        (lide, pt(430., -41.), 4.),
+        (ligong, pt(425., -96.), 3.2),
+        (lixing, pt(425., -153.), 5.),
+        (lixin, pt(375., -190.), 4.),
+        (zhiyuan::LABS[0], pt(82., 129.), 4.),
+        (zhiyuan::CIVIL_SOUTH, pt(188., 241.5), 4.),
+    ] {
+        road(s, from, zhiyuan::PLACES[id].approach(), width);
+    }
     chain(s, 7.4, &[(254., 60.), (382., 60.)]);
     // Turnaround outside the smaller east courtyard. The walk continues
     // through the garden between the two staggered blocks.
     s.oval(411., 0.029, -97., 6.5, 6.5, TAR);
+    let yan = zhiyuan::PLACES[liyan].approach();
     chain(
         s,
         3.2,
-        &[(411., -97.), (421., -109.), (423., -136.), (415., -151.)],
+        &[
+            (411., -97.),
+            (425., -96.),
+            (434., -112.),
+            (yan.x, yan.y),
+            (432., -141.),
+            (425., -153.),
+        ],
     );
     chain(
         s,
@@ -642,6 +709,17 @@ pub(super) fn southern_arc(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stripe_follows_the_asphalt_at_grade_changes() {
+        let mut s = Scene::default();
+        marking(&mut s, pt(EAST, 311.), pt(EAST, 305.), 0.125, LINE);
+        let vertices = &s.parts[0].vertices;
+        assert_eq!(vertices.len(), 8);
+        for quad in vertices.chunks_exact(4) {
+            let middle = (quad[0].position + quad[2].position) * 0.5;
+            assert!((middle.y - lift(middle.z) - 0.043).abs() < 1e-5);
+        }
+    }
     #[test]
     fn crossings_fit_roads_and_bands_stay_outside_the_paint() {
         let s = world();

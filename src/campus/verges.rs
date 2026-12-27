@@ -817,12 +817,13 @@ mod tests {
         assert!(conflicts.is_empty(), "{conflicts:?}");
     }
     #[test]
-    fn fast_riders_stop_at_verges_and_can_use_the_entrance() {
+    fn fast_riders_roll_onto_verges_while_small_wheels_use_the_entrance() {
         let s = world();
         for x in [139., 188.] {
-            for car in [false, true] {
+            for (car, scooter) in [(false, false), (false, true), (true, false)] {
                 let mut g = Game {
                     p: pt(x, 87.),
+                    scooter,
                     face: PI,
                     bike: !car,
                     driving: car,
@@ -831,8 +832,10 @@ mod tests {
                 };
                 g.nearby_solids(&s);
                 g.vehicle_step(0.55);
-                if x == 139. {
-                    assert!(g.p.y < 92.5);
+                if x == 139. && scooter {
+                    assert!(g.p.y < 92.5 && g.velocity.y <= 0.);
+                } else if x == 139. {
+                    assert!(g.p.y > 93. && g.velocity.y < 20., "{car} {:?}", g.p);
                 } else {
                     assert!(g.p.y > 97.);
                 }

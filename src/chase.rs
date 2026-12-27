@@ -3,23 +3,56 @@
 //! diagonal describe a circle.
 use super::*;
 
+// Separate acceleration, braking and reversal. Exponential response keeps
+// the same timing at different frame rates, including short taps.
+pub(super) fn walk_velocity(current: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
+    let target = direction.normalize_or_zero() * speed;
+    let rate = if target == Vec2::ZERO {
+        26.
+    } else if target.dot(current) < 0. {
+        28.
+    } else {
+        18.
+    };
+    let v = current.lerp(target, 1. - (-rate * dt).exp());
+    if target == Vec2::ZERO && v.length_squared() < 0.0004 {
+        Vec2::ZERO
+    } else {
+        v
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Chase {
     pub free: bool,
     keys: Vec2,
     basis: f32,
     delay: f32,
+    pub boom: Option<f32>,
+    pub height_offset: f32,
 }
 
 impl Chase {
     pub fn reset(&mut self) {
         self.keys = Vec2::ZERO;
         self.delay = 0.;
+        self.boom = None;
+        self.height_offset = 0.;
+    }
+
+    // Smooth stair risers in the camera only. Never lag jumps, teleports
+    // or large drops, and never move the character collider.
+    pub fn step_height(&mut self, delta: f32, grounded: bool, dt: f32) {
+        self.height_offset = if grounded && delta.abs() <= 0.26 {
+            ((self.height_offset - delta) * (-17. * dt).exp()).clamp(-0.22, 0.22)
+        } else {
+            0.
+        };
     }
 
     pub fn direction(&mut self, keys: Vec2, yaw: f32, look: f32, manual: bool, dt: f32) -> Vec2 {
         self.delay = if manual {
-            1.1
+            1.42
         } else {
             (self.delay - dt).max(0.)
         };
@@ -36,12 +69,13 @@ impl Chase {
     pub fn follow(&self, yaw: &mut f32, face: f32, speed: f32, dt: f32) {
         // Keep reverse and stationary views stable. Allow a coasting rider
         // to finish a turn, even after the keys have been released.
-        if self.free || self.delay > 0. || speed < 0.65 || self.keys.y < 0. {
+        if self.free || self.delay > 0.32 || speed < 0.65 || self.keys.y < 0. {
             return;
         }
         let delta = face - *yaw;
         let angle = delta.sin().atan2(delta.cos());
-        let rate = 4.0 + (speed * 0.17).min(2.5);
+        // Ease back into follow after manual orbit, without a sudden yank.
+        let rate = (3.5 + (speed * 0.15).min(2.3)) * (1. - self.delay.max(0.) / 0.32);
         *yaw += (angle * (1. - (-dt * rate).exp())).clamp(-3.5 * dt, 3.5 * dt);
     }
 }
@@ -49,6 +83,33 @@ impl Chase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stair_correction_decays_and_does_not_delay_jumps() {
+        let mut cam = Chase::default();
+        cam.step_height(0.2, true, 1. / 60.);
+        assert!((-0.2..-0.12).contains(&cam.height_offset));
+        for _ in 0..12 {
+            cam.step_height(0., true, 1. / 60.);
+        }
+        assert!(cam.height_offset.abs() < 0.006);
+        cam.step_height(0.13, false, 1. / 60.);
+        assert_eq!(cam.height_offset, 0.);
+    }
+
+    #[test]
+    fn releasing_and_reversing_do_not_leave_a_long_slide() {
+        for fps in [30, 60, 120] {
+            let mut v = Vec2::X * 6.;
+            let dt = 1. / fps as f32;
+            for _ in 0..fps / 10 {
+                v = walk_velocity(v, Vec2::ZERO, 6., dt);
+            }
+            assert!(v.length() < 0.5);
+            assert!(walk_velocity(Vec2::X * 6., -Vec2::X, 6., 0.04).x < 0.);
+            assert!(walk_velocity(Vec2::ZERO, Vec2::ONE, 6., dt).length() <= 6.);
+        }
+    }
 
     #[test]
     fn held_strafe_and_diagonal_stay_straight_after_the_camera_turns() {

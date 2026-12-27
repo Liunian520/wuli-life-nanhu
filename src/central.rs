@@ -436,6 +436,80 @@ fn bar_bridge(s: &mut Scene, x: f32, z0: f32, z1: f32) {
     }
 }
 
+// Match each map hit area to a stepped wing or recessed connector.
+// These are footprints; the facing entrances share a separate paved court.
+const HALL: [usize; 4] = zhiyuan::SCIENCE;
+pub const TEACHING: [(usize, f32, f32, f32, f32); 10] = [
+    (HALL[0], 105., 169., 33., 52.),
+    (HALL[0], 169., 178., 35., 50.),
+    (HALL[0], 178., 210., 37., 56.),
+    (HALL[0], 199., 211., 29., 37.),
+    (HALL[1], 105., 161., -5., 13.),
+    (HALL[1], 161., 169., -3., 11.),
+    (HALL[1], 169., 198., -1.5, 16.),
+    (HALL[1], 188., 199., -9., -1.5),
+    (HALL[2], 148., 206.6, -37., -19.),
+    (HALL[3], 162., 222.1, -62., -45.),
+];
+
+fn teaching_courts(s: &mut Scene) {
+    // Four outdoor arrival points, not permissions to enter the labs.
+    for (j, id) in HALL.into_iter().enumerate() {
+        let p = zhiyuan::PLACES[id];
+        let wide = j < 2;
+        let front = p.approach() + dir(p.angle) * if wide { 6. } else { 4. };
+        s.origin = xyz(front, 0.);
+        s.yaw = p.angle;
+        let sign = if wide { 0x19555e } else { 0x304d70 };
+        s.cube(0., 1.63, 0.06, 6.9, 3.26, 0.52, PLINTH);
+        for k in -2..=2 {
+            let x = k as f32 * 1.28;
+            s.cube(x, 1.65, 0.34, 1.19, 3.08, 0.1, GLASS_DARK);
+            s.cube(x, 2.85, 0.41, 1.18, 0.55, 0.09, GLASS_TEAL);
+            s.cube(x, 1.06, 0.42, 1.17, 0.09, 0.06, CREAM_OCHRE);
+        }
+        for side in [-1., 1.] {
+            s.cube(side * 0.75, 1.22, 0.48, 0.055, 0.74, 0.08, WHITE_WALL);
+            s.cube(side * 3.55, 1.66, 0.23, 0.37, 3.32, 0.8, SANDSTONE);
+        }
+        s.cube(0., 3.38, 0.92, 9.6, 0.24, 2.32, WHITE_WALL);
+        s.cube(0., 3.54, 1.99, 9.6, 0.15, 0.19, CREAM_OCHRE);
+        // Keep the lettering visible from eye height in the narrow lane.
+        let fascia = if wide { 0.31 } else { 1.77 };
+        s.cube(0., 4.34, fascia, 8.86, 1.51, 0.56, sign);
+        s.board(p.name, vec3(0., 4.34, fascia + 0.30), 8.74, 1.43, sign);
+        s.floor(0., 1.67, 8.8, 3.32, 0.037, STONE_DARK);
+    }
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
+    // Keep the centre of both courts open under the elevated bridges.
+    for (x0, x1, z, w) in [(103., 211., 23., 10.), (147., 235., -41., 6.)] {
+        campus::road(s, pt(x0, z), pt(x1, z), 4.6);
+        s.floor((x0 + x1) * 0.5, z, x1 - x0, w, 0.027, STONE);
+        for k in 0..=((x1 - x0) / 3.) as i32 {
+            s.floor(x0 + k as f32 * 3., z, 0.085, w, 0.029, STONE_DARK);
+        }
+        for side in [-1., 1.] {
+            s.floor(
+                (x0 + x1) * 0.5,
+                z + side * (w * 0.5 - 0.45),
+                x1 - x0,
+                0.22,
+                0.031,
+                CREAM_OCHRE,
+            );
+        }
+    }
+    for x in [124., 156., 176.] {
+        for side in [-1., 1.] {
+            let z = 23. + side * 7.2;
+            s.floor(x, z, 4.3, 2.55, 0.047, PLINTH);
+            s.floor(x, z, 4., 2.3, 0.054, GRASS);
+            s.tree(x, z, 4);
+        }
+    }
+}
+
 /// 图书馆东侧四排教学楼群 (East-of-Library 4-bar academic complex):
 /// Bar 1 & Bar 2 long stepped bars with recessed vertical glass stair bays,
 /// recessed central entrance links, projecting far-east white portal frames,
@@ -541,6 +615,27 @@ pub fn east_library_complex(s: &mut Scene) {
     s.cube(221., h + 0.38, -53.5, 2.4, 0.76, 17.2, WHITE_WALL);
     end_portal_frame(s, 222.5, pt(-62., -45.), h, 1.4, 5, fh);
 
+    // The two glass stair bays face the east court. Keep the existing
+    // portal frames and the footprint of each raised end section.
+    for (x, z) in [(211.12, 46.5), (199.32, 7.25)] {
+        s.cube(x, 10.55, z, 0.18, 21.1, 7.15, GLASS_TEAL);
+        for mullion in -3..=3 {
+            s.cube(
+                x + 0.13,
+                10.55,
+                z + mullion as f32 * 1.17,
+                0.11,
+                21.12,
+                0.08,
+                PLINTH,
+            );
+        }
+        for f in 1..=5 {
+            s.cube(x + 0.101, f as f32 * fh, z, 0.08, 0.23, 7.1, GLASS_DARK);
+        }
+        s.cube(x, 21.19, z, 0.67, 0.22, 7.58, WHITE_WALL);
+    }
+
     // Elevated glass skybridges connecting Bars 1-2-3-4.
     bar_bridge(s, 112., 13., 33.);
     bar_bridge(s, 167., -19., -5.);
@@ -575,10 +670,8 @@ pub fn east_library_complex(s: &mut Scene) {
     for (i, x) in (108..=208).step_by(12).enumerate() {
         s.tree(x as f32, 62.5, i as i32 + 1);
     }
-    for (i, z) in (-4..=48).step_by(13).enumerate() {
+    for (i, z) in [-4, 9, 35, 48].into_iter().enumerate() {
         s.tree(101.2, z as f32, i as i32 + 3);
     }
-    for (i, x) in [124., 140., 156., 184.].iter().enumerate() {
-        s.tree(*x, 23.5, i as i32 + 4);
-    }
+    teaching_courts(s);
 }

@@ -13,10 +13,19 @@ impl Scene {
             (long / 3.).ceil() as usize
         };
         let step = long / n as f32;
-        let dim = u.abs() * step + u.perp().abs() * short;
+        // The bounding box of a skewed end wall can stick out several
+        // metres into a side entrance. Subdivide only those end slices.
+        let across = u.perp();
+        let tiles = (short * u.x.abs().min(u.y.abs()) / 2.5).ceil().max(1.) as usize;
         for k in 0..n {
             let q = center + u * ((k as f32 + 0.5) * step - long * 0.5);
-            self.wall(q.x, q.y, dim.x, dim.y);
+            let count = if k == 0 || k + 1 == n { tiles } else { 1 };
+            let width = short / count as f32;
+            let dim = u.abs() * step + across.abs() * width;
+            for j in 0..count {
+                let p = q + across * ((j as f32 + 0.5) * width - short * 0.5);
+                self.wall(p.x, p.y, dim.x, dim.y);
+            }
         }
     }
 }
@@ -62,19 +71,22 @@ pub const ACADEMIC: &[Wing] = &[
     wing(339., -128., 48., 20., 0., 5),
     wing(319., -151., 11., 26., 0., 5),
     wing(294., -168., 46., 20., 0.025, 5),
-    wing(420., -202., 41., 19., -0.23, 4),
-    wing(454., -211., 37., 26., -0.18, 5),
-    wing(478., -188., 18., 59., -0.04, 4),
-    wing(407., -176., 17., 33., 0.10, 3),
-    wing(453., -137., 55., 18., 0.075, 5),
-    wing(453., -104., 42., 19., 0.39, 4),
-    wing(439., -76., 57., 18., 0.31, 5),
-    wing(416., -51., 54., 16., 0.17, 4),
-    // D1: three bars and two links of the civil engineering complex.
-    wing(142., 135., 81., 26., 0., 6),
+    // Lixin: one U-shaped complex used by the School of Art and Design.
+    wing(426., -210.8, 52., 21., -0.265, 5),
+    wing(461., -219., 37., 20., -0.09, 5),
+    wing(479., -203., 18., 60., -0.088, 5),
+    wing(402.8, -190., 16., 50., -0.01, 5),
+    // North to south: Lixing, Liyan, Ligong, Lide. See docs/SURVEY.md.
+    wing(470.7, -154.3, 50.6, 16.5, 0.085, 5),
+    wing(473.1, -117.1, 46.4, 18.7, 0.39, 4),
+    wing(467.7, -86.5, 51.6, 17.9, 0.326, 5),
+    wing(433.5, -64.7, 54.5, 16.9, 0.25, 4),
+    // D1: align the north wing with the lab footprint. Retain the two
+    // southern bars from the local survey; the reference omits these.
+    wing(116., 129., 24., 30., 0., 6),
     wing(142., 181., 81., 19., 0., 6),
     wing(142., 226., 81., 19., 0., 6),
-    wing(108., 160., 13., 23., 0., 5),
+    wing(110.5, 157.75, 13., 27.5, 0., 5),
     wing(176., 203.5, 13., 26., 0., 5),
     // D2 and D3: long and short laboratory buildings, department unconfirmed.
     wing(216., 173., 41., 107., 0., 4),
@@ -84,9 +96,14 @@ pub const ACADEMIC: &[Wing] = &[
     wing(346., -43., 23., 12., -0.09, 4),
     wing(295., 21., 36., 8., 0., 5),
     wing(338., 21., 45., 9., 0., 6),
-    wing(441., -120., 11., 21., 0.28, 3),
-    wing(437., -94., 12., 27., 0.33, 3),
-    wing(427., -64., 10., 15., 0.29, 3),
+    wing(447.8, -124., 12.6, 34., -0.04, 3),
+    wing(460.8, -105., 12., 14., 0.32, 3),
+    wing(452., -76., 10.4, 14., 0.265, 3),
+    wing(414.7, -77., 18., 14.5, 0.64, 4),
+    wing(470., -137., 12., 19., 0.1, 3),
+    // The civil engineering north bar steps back east of the west porch.
+    wing(155., 124.5, 54., 21., 0., 6),
+    wing(410., -168.7, 12., 15., 0.33, 5),
 ];
 
 // C2–C4: construction masses. Names and the canteen's exact site are unresolved.
@@ -104,27 +121,49 @@ pub const SITE: &[Wing] = &[
 // the map, hover, and navigation, including the oblique eastern rows.
 pub fn academic_wings() -> impl Iterator<Item = (usize, Wing)> {
     let [civil, long, short] = zhiyuan::LABS;
-    let [resources, chemistry, physics, design, park] = zhiyuan::EAST;
+    let [resources, chemistry, physics, ..] = zhiyuan::EAST;
+    let [lide, ligong, liyan, lixing, lixin] = zhiyuan::PARK;
     [
         (physics, 0..1),
         (chemistry, 1..4),
         (resources, 4..8),
-        (design, 8..12),
-        (park, 12..16),
-        (civil, 16..21),
+        (lixin, 8..12),
+        (lixing, 12..13),
+        (liyan, 13..14),
+        (ligong, 14..15),
+        (lide, 15..16),
+        (civil, 16..18),
+        (zhiyuan::CIVIL_SOUTH, 18..19),
+        (civil, 19..20),
+        (zhiyuan::CIVIL_SOUTH, 20..21),
         (long, 21..22),
         (short, 22..23),
         (resources, 23..24),
         (chemistry, 24..25),
         (physics, 25..27),
-        (park, 27..30),
+        (liyan, 27..29),
+        (ligong, 29..30),
+        (lide, 30..31),
+        (liyan, 31..32),
+        (civil, 32..33),
+        (lixin, 33..34),
     ]
     .into_iter()
     .flat_map(|(id, range)| ACADEMIC[range].iter().map(move |&wing| (id, wing)))
+    .chain(central::TEACHING.map(|(id, x0, x1, z0, z1)| {
+        (
+            id,
+            wing((x0 + x1) * 0.5, (z0 + z1) * 0.5, x1 - x0, z1 - z0, 0., 5),
+        )
+    }))
 }
 
 fn academic_entrances(s: &mut Scene) {
-    for i in zhiyuan::LABS.into_iter().chain(zhiyuan::EAST) {
+    for i in zhiyuan::LABS
+        .into_iter()
+        .chain([zhiyuan::CIVIL_SOUTH])
+        .chain(zhiyuan::EAST)
+    {
         let p = PLACES[i];
         let front = p.center + p.along().perp() * (p.depth * 0.5);
         s.origin = xyz(front, 0.);
@@ -140,8 +179,14 @@ fn academic_entrances(s: &mut Scene) {
             s.cube(x, 1.8, 0.66, 0.12, 3.6, 0.1, 0xd8cbbb);
         }
         s.cube(0., 3.69, 1.34, w + 0.9, 0.28, 3.1, 0xece5d6);
-        s.cube(0., 4.72, 0.63, w, 1.81, 0.65, blue);
-        s.board(p.name, vec3(0., 4.72, 0.99), w - 0.12, 1.72, blue);
+        // Mount the name on the canopy lip so it remains legible from street level.
+        s.cube(0., 4.72, 2.56, w, 1.81, 0.65, blue);
+        let sign = if i == zhiyuan::LABS[0] {
+            "土木工程教学实验中心"
+        } else {
+            p.name
+        };
+        s.board(sign, vec3(0., 4.72, 2.92), w - 0.12, 1.72, blue);
         s.floor(0., 3.55, 10., 7., 0.034, 0xd5d7cc);
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
@@ -319,7 +364,7 @@ fn elevation(s: &mut Scene, i: usize, b: Wing) {
             }
             s.cube(-w * 0.34, h * 0.5, z + 0.87, 3.74, h, 1.74, 0x45748a);
         }
-        16..=18 => {
+        17 | 18 | 32 => {
             for side in [-1., 1.] {
                 let x = side * (w * 0.5 - 6.);
                 s.cube(x, 0.5 * h, z + 0.77, 7.6, h + 1.6, 2., 0xb39580);
@@ -360,7 +405,7 @@ fn courtyards(s: &mut Scene) {
         (299., -43., 33., 17.),
         (441., -176., 35., 22.),
         (401., -123., 22., 26.),
-        (406., -84., 12., 8.),
+        (397., -78., 7., 8.),
     ] {
         s.floor(x, z, w + 5., d + 5., 0.027, 0xe9deca);
         s.floor(x, z, w, d, 0.033, 0x94c876);
@@ -372,16 +417,16 @@ fn courtyards(s: &mut Scene) {
     }
     // Continue the existing verge around the east bend and between courtyards.
     for (i, (x, z)) in [
-        (391., -191.),
+        (390., -204.),
         (393., -169.),
         (405., -138.),
         (400., -90.),
         (390., -73.),
-        (431., -154.),
-        (454., -155.),
+        (430., -166.),
+        (458., -133.),
         (460., -48.),
-        (484., -118.),
-        (484., -150.),
+        (490., -134.),
+        (488., -96.),
         (278., -109.),
         (297., -109.),
         (349., -95.),

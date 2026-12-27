@@ -41,6 +41,32 @@ const HINTS: [[&str; 2]; 6] = [
         "印章按从西到东排列，一家店只能盖一次。",
     ],
 ];
+const TOUCH_HINTS: [[&str; 2]; 6] = [
+    [
+        "点互动 起跑，沿红色跑道依次通过标线。",
+        "向外推 加速，离开跑道会中断计时。",
+    ],
+    [
+        "进图书馆借图鉴，去梅岭和东楼前点互动 观察。",
+        "两处都记录后，回借阅台点互动 归还图鉴。",
+    ],
+    [
+        "找齐四家食堂的招牌菜，在指定窗口点互动。",
+        "热干面、油饼包烧麦、手工水饺、米酒汤圆。",
+    ],
+    [
+        "点观察切换观赏点，镜头对焦后点互动 拍摄。",
+        "点照片翻看本轮照片，重拍会替换旧照片。",
+    ],
+    [
+        "在驿站柜台点互动 取件，跟随青色箭头出发。",
+        "找到宿舍楼门前挥手的同学，点互动 交件。",
+    ],
+    [
+        "进店到柜台点互动，南北两侧各有十二家。",
+        "印章按从西到东排列，一家店只能盖一次。",
+    ],
+];
 const COLORS: [u32; 6] = [0xfbc36a, 0x87deb0, 0xff9c75, 0x93c9fa, 0x65dfcf, 0xf3accc];
 struct Paper {
     x: f32,
@@ -256,7 +282,7 @@ impl Game {
         p.rect(0., 0., 846., 4., tint);
         p.rect(332., 76., 1., 396., muted);
         text("南湖校园手册", 30., 48., 26., white);
-        text("自由漫游", 219., 47., 15., sub);
+        text(self.mode.label(), 219., 47., 15., sub);
         text(
             &format!("收藏徽章    {} / 6", j.records.badges.count_ones()),
             610.,
@@ -264,7 +290,10 @@ impl Game {
             16.,
             tint,
         );
-        text("F2  返回", 752., 45., 15., white);
+        let touch = controls::touch_screen();
+        if !touch {
+            text("F2  返回", 752., 45., 15., white);
+        }
         p.rect(24., 67., 798., 1., muted);
         let row = p.row();
         for (i, task) in TOPICS.iter().copied().enumerate() {
@@ -349,8 +378,15 @@ impl Game {
         } else {
             self.objective(t)
         };
+        #[cfg(target_arch = "wasm32")]
+        let goal = if touch {
+            goal.replace("G ", "互动 ")
+        } else {
+            goal
+        };
         text(&goal, 358., 303., 22., white);
-        for (k, line) in HINTS[idx].iter().enumerate() {
+        let hints = if touch { &TOUCH_HINTS } else { &HINTS };
+        for (k, line) in hints[idx].iter().enumerate() {
             text(line, 358., 338. + k as f32 * 27., 16., sub);
         }
         p.rect(358., 406., 456., 48., if p.button() { white } else { tint });
@@ -364,9 +400,13 @@ impl Game {
             _ => "前往下一站",
         };
         text(action, 375., 437., 18., ink);
-        text("回车", 751., 436., 16., ink);
         p.rect(24., 476., 798., 1., muted);
-        text("数字 1 - 6 选择    ·    退格 结束引导", 30., 511., 14., sub);
+        if touch {
+            text("点击左侧选择活动", 30., 511., 14., sub);
+        } else {
+            text("回车", 751., 436., 16., ink);
+            text("数字 1 - 6 选择    ·    退格 结束引导", 30., 511., 14., sub);
+        }
         text(
             "徽章和最佳成绩保留    ·    照片仅限本轮",
             501.,

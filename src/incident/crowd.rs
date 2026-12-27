@@ -31,6 +31,7 @@ pub(super) struct Alert {
     side: f32,
     urgency: f32,
     pub(super) hit_at: Option<f32>,
+    pub(super) flight: Option<Flight>,
     force: f32,
     carry: f32,
     dodge_at: f32,
@@ -65,10 +66,7 @@ impl Patch {
                 .filter(|b| ((b.p - center).abs() - b.r).max_element() < margin)
                 .collect(),
             solids: scene
-                .solids
-                .iter()
-                .flatten()
-                .copied()
+                .contact_candidates(center)
                 .filter(|b| (b.p - center).abs().max_element() < margin + b.radius.x + b.radius.y)
                 .collect(),
         }
@@ -185,6 +183,7 @@ impl Surroundings<'_> {
 
 pub struct Crowd {
     pub(super) people: Vec<Option<Alert>>,
+    next_alarm: f32,
     patches: HashMap<(i32, i32), Patch>,
 }
 impl Default for Crowd {
@@ -192,6 +191,7 @@ impl Default for Crowd {
         Self {
             people: vec![None; COUNT],
             patches: HashMap::new(),
+            next_alarm: 0.,
         }
     }
 }
@@ -227,13 +227,137 @@ impl Crowd {
         let pose = pose.alarmed(a.sprint, a.shield, side, a.glance, a.counter);
         (a.stride, Ride::Action(pose))
     }
+    pub(super) fn available(&self, i: usize) -> bool {
+        self.people[i].is_none_or(|a| !a.dead && a.flight.is_none())
+    }
+    pub(super) fn launch(&mut self, i: usize, time: f32, site: Vec2, v: Vec2, space: ContactSpace) {
+        self.alarm(Some(i), time, site - v.normalize(), site, 0., space);
+        let a = self.people[i].as_mut().unwrap();
+        a.who.face = v.x.atan2(-v.y);
+        a.flight = Some(Flight::new(v));
+        a.hostile = false;
+    }
+    fn startle(
+        slot: &mut Option<Alert>,
+        (i, who): (usize, Student),
+        time: f32,
+        (site, origin): (Vec2, Vec2),
+        direct: bool,
+        notice: f32,
+    ) -> &mut Alert {
+        let distance = who.p.distance(site);
+        let attack = (site - origin).normalize_or_zero();
+        let spread = ((i * 37 + 7) % 19) as f32 / 18.;
+        let lateral = (who.p - site).dot(attack.perp());
+        let side = if lateral.abs() > 0.23 {
+            lateral.signum()
+        } else if i.is_multiple_of(2) {
+            1.
+        } else {
+            -1.
+        };
+        let delay = if direct {
+            0.
+        } else {
+            0.09 + 0.026 * distance + 0.16 * spread
+        };
+        let a = slot.get_or_insert(Alert {
+            who,
+            previous: who.p,
+            now: time,
+            velocity: Vec2::ZERO,
+            heading: Vec2::ZERO,
+            next_turn: time,
+            site,
+            danger: origin,
+            mode: Mode::Startled,
+            since: time + delay,
+            side,
+            urgency: 0.,
+            hit_at: None,
+            flight: None,
+            force: 0.,
+            carry: 0.,
+            dodge_at: time + delay + 0.12,
+            dodge_dir: attack.perp() * side,
+            shield: 0.,
+            glance: 0.,
+            stride: 0.72,
+            sprint: 0.,
+            trapped: 0.,
+            health: 100.,
+            hostile: false,
+            counter: 0.,
+            attack_cooldown: 0.,
+            dead: false,
+        });
+        a.urgency = a.urgency.max(if direct {
+            1.
+        } else {
+            0.80 - 0.46 * distance / notice
+        });
+        a
+    }
+    // Reuse four walkers instead of layering duplicates over the normal crowd.
+    pub(crate) fn arrival(&mut self, positions: impl Iterator<Item = Vec2>, time: f32) {
+        let site = invasion::CENTER;
+        for (i, p) in positions.take(4).enumerate() {
+            let mut who = student(i, time);
+            who.p = p;
+            let a = Self::startle(
+                &mut self.people[i],
+                (i, who),
+                time,
+                (site, site),
+                false,
+                42.,
+            );
+            a.since += 1.25;
+            a.dodge_at += 1.25;
+        }
+    }
+
+    fn flee_frog(&mut self, time: f32, raid: &invasion::Raid, walls: &[Block]) {
+        if time < self.next_alarm || !raid.crowd_threat() {
+            return;
+        }
+        self.next_alarm = time + 0.35;
+        let site = raid.frog_pos();
+        const RANGE: f32 = 42.;
+        for i in 0..STUDENT_COUNT {
+            if raid.student_displaced(i) || !self.available(i) {
+                continue;
+            }
+            let who = self.walker(i, time);
+            if who.p.distance_squared(site) > RANGE * RANGE
+                || !clear_segment(walls, site, who.p, 0.04)
+            {
+                continue;
+            }
+            let a = Self::startle(
+                &mut self.people[i],
+                (i, who),
+                time,
+                (site, site),
+                false,
+                RANGE,
+            );
+            a.site = site;
+            a.danger = site;
+            a.hostile = false;
+            if !matches!(a.mode, Mode::Fleeing | Mode::Startled) {
+                a.mode = Mode::Fleeing;
+                a.since = time;
+            }
+        }
+    }
     pub(super) fn alarm(
         &mut self,
         hit: Option<usize>,
         time: f32,
         origin: Vec2,
         site: Vec2,
-        weapon: Weapon,
+        force: f32,
         space: ContactSpace,
     ) {
         let sight = ContactSpace {
@@ -242,7 +366,7 @@ impl Crowd {
         };
         let attack = (site - origin).normalize_or_zero();
         for i in 0..COUNT {
-            if self.dead(i) {
+            if !self.available(i) {
                 continue;
             }
             let direct = hit == Some(i);
@@ -251,54 +375,14 @@ impl Crowd {
             if !direct && (distance > NOTICE || !sight.reachable(site, who.p)) {
                 continue;
             }
-            let spread = ((i * 37 + 7) % 19) as f32 / 18.;
-            let lateral = (who.p - site).dot(attack.perp());
-            let side = if lateral.abs() > 0.23 {
-                lateral.signum()
-            } else if i.is_multiple_of(2) {
-                1.
-            } else {
-                -1.
-            };
-            let delay = if direct {
-                0.
-            } else {
-                0.09 + 0.026 * distance + 0.16 * spread
-            };
-            let a = self.people[i].get_or_insert(Alert {
-                who,
-                previous: who.p,
-                now: time,
-                velocity: Vec2::ZERO,
-                heading: Vec2::ZERO,
-                next_turn: time,
-                site,
-                danger: origin,
-                mode: Mode::Startled,
-                since: time + delay,
-                side,
-                urgency: 0.,
-                hit_at: None,
-                force: 0.,
-                carry: 0.,
-                dodge_at: time + delay + 0.12,
-                dodge_dir: attack.perp() * side,
-                shield: 0.,
-                glance: 0.,
-                stride: 0.72,
-                sprint: 0.,
-                trapped: 0.,
-                health: 100.,
-                hostile: false,
-                counter: 0.,
-                attack_cooldown: 0.,
-                dead: false,
-            });
-            a.urgency = a.urgency.max(if direct {
-                1.
-            } else {
-                0.80 - 0.46 * distance / NOTICE
-            });
+            let a = Self::startle(
+                &mut self.people[i],
+                (i, who),
+                time,
+                (site, origin),
+                direct,
+                NOTICE,
+            );
             a.site = site;
             a.danger = origin;
             a.next_turn = time;
@@ -306,11 +390,11 @@ impl Crowd {
                 a.who.away = attack;
                 a.hit_at = Some(time);
                 a.carry = who.reaction;
-                a.force = if weapon == Weapon::Stick { 1. } else { 0.72 };
+                a.force = force;
                 a.mode = Mode::Startled;
                 a.since = time;
                 a.dodge_at = time + 0.22;
-                a.dodge_dir = attack.perp() * side;
+                a.dodge_dir = attack.perp() * a.side;
                 a.velocity = Vec2::ZERO;
                 a.trapped = 0.;
                 a.counter = 0.;
@@ -339,6 +423,7 @@ impl Crowd {
                 side: 1.,
                 urgency: 1.,
                 hit_at: None,
+                flight: None,
                 force: 0.,
                 carry: 0.,
                 dodge_at: 0.,
@@ -372,18 +457,35 @@ impl Game {
     pub fn step_people(&mut self, dt: f32, scene: &Scene) {
         let retaliation = {
             let crowd = &mut self.crowd;
+            let invasion = self.mode == PlayMode::Invasion;
+            if invasion && dt > 0. {
+                crowd.flee_frog(self.time, &self.raid, &scene.walls);
+            }
             if dt <= 0. || crowd.people.iter().all(Option::is_none) {
                 return;
             }
-            let (player, time, local) = (self.p, self.time, self.motion.solids.as_slice());
+            let (player, time, local) = (
+                if invasion {
+                    self.raid.frog_pos()
+                } else {
+                    self.p
+                },
+                self.time,
+                self.motion.solids.as_slice(),
+            );
             let guard = self.pursuit.as_ref().map(|g| g.guard);
-            let windup = (self.attack_timer > SWING_TIME * (1. - self.weapon.impact()))
-                .then_some((self.attack_yaw, self.weapon));
+            let windup = (!invasion
+                && self.attack_timer > SWING_TIME * (1. - self.weapon.impact()))
+            .then_some((self.attack_yaw, self.weapon));
             let mut positions: [Vec2; COUNT] = std::array::from_fn(|i| {
                 crowd.people[i].map_or_else(|| student(i, time).p, |a| a.who.p)
             });
             let mut retaliation = Vec::new();
             for (i, slot) in crowd.people.iter_mut().enumerate() {
+                if invasion && self.raid.student_displaced(i) {
+                    *slot = None;
+                    continue;
+                }
                 let Some(a) = slot else {
                     continue;
                 };
@@ -393,8 +495,23 @@ impl Game {
                 let p = a.who.p;
                 a.previous = p;
                 a.now = time;
+                if let Some(flight) = &mut a.flight {
+                    flight.step(&mut a.who.p, dt, &scene.walls);
+                    positions[i] = a.who.p;
+                    if flight.rest >= 1.68 {
+                        // Return to walking from the landing point, not the timetable.
+                        a.flight = None;
+                        a.mode = Mode::Fleeing;
+                        a.since = time;
+                        a.next_turn = time;
+                        a.who.reaction = 0.;
+                    }
+                    continue;
+                }
                 if time < a.since {
-                    a.who = student(i, time);
+                    if !invasion {
+                        a.who = student(i, time);
+                    }
                     positions[i] = a.who.p;
                     continue;
                 }
@@ -435,7 +552,7 @@ impl Game {
         for at in retaliation {
             if self.can_reach_attacker(at, &scene.walls) {
                 self.take_hit(at, 8.);
-                self.say("同学被激怒了，正在反击".into());
+                self.say("对方被激怒了，正在反击".into());
                 if self.health <= 0. {
                     break;
                 }
@@ -639,6 +756,41 @@ impl Alert {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invasion_frightens_pedestrians_without_retaliation() {
+        let scene = world();
+        let mut game = Game::default();
+        game.start_invasion(0);
+        let mut escaped = false;
+        for _ in 0..100 {
+            game.time += 0.05;
+            game.invasion_survey_step(0.05, &scene, false);
+            game.step_people(0.05, &scene);
+            escaped |= game.crowd.people.iter().flatten().any(|a| {
+                a.mode == Mode::Fleeing
+                    && a.who.p.distance(a.danger) > a.previous.distance(a.danger) + 0.05
+            });
+        }
+        for a in game.crowd.people.iter().flatten() {
+            assert!(!a.hostile && a.counter == 0.);
+        }
+        assert!(escaped, "no visible evacuation");
+        assert!(game.pursuit.is_none());
+        game.reset_round(false);
+        assert!(game.crowd.people.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn shared_hit_feedback_tracks_damage_only() {
+        let mut g = Game::default();
+        g.take_hit(g.p - Vec2::X, 0.);
+        assert_eq!(g.damage_flash, 0.);
+        g.take_hit(g.p - Vec2::X, 8.);
+        assert!(g.damage_flash > 0.);
+        g.reset_round(false);
+        assert_eq!(g.damage_flash, 0.);
+    }
 
     fn struck() -> Game {
         let target = student(0, 12.).p;

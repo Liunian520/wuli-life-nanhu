@@ -22,23 +22,71 @@ pub fn surface(n: u32) -> f32 {
     }
 }
 impl Scene {
+    pub(crate) fn render_only() -> Self {
+        Self {
+            render_only: true,
+            ..Default::default()
+        }
+    }
+    /// Clear transient actor geometry while returning `Mesh` allocations to
+    /// `part_pool` so per-frame `actors_into` avoids heap churn.
+    pub(crate) fn reset_render(&mut self, actor_time: f32) {
+        self.actor_time = actor_time;
+        self.actor_view = None;
+        self.solids = None;
+        for mut m in self.parts.drain(..) {
+            m.vertices.clear();
+            m.indices.clear();
+            m.texture = None;
+            self.part_pool.push(m);
+        }
+        self.bounds.clear();
+        self.walls.clear();
+        self.trees.clear();
+        self.roads.clear();
+        self.boards.clear();
+        self.origin = Vec3::ZERO;
+        self.yaw = 0.;
+    }
+    #[inline]
     pub fn quad(&mut self, v: [Vec3; 4], col: Color, kind: f32) {
+        let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+        self.emit_quad(v, col, kind, [n; 4]);
+    }
+    #[inline]
+    pub(crate) fn emit_quad(&mut self, v: [Vec3; 4], col: Color, kind: f32, normals: [Vec3; 4]) {
         if self.parts.last().is_none_or(|m| m.vertices.len() >= 3200) {
-            self.parts.push(Mesh {
-                vertices: vec![],
-                indices: vec![],
+            let mut m = self.part_pool.pop().unwrap_or_else(|| Mesh {
+                vertices: Vec::with_capacity(if self.render_only { 3200 } else { 256 }),
+                indices: Vec::with_capacity(if self.render_only { 4800 } else { 384 }),
                 texture: None,
             });
+            m.vertices.clear();
+            m.indices.clear();
+            m.texture = None;
+            self.parts.push(m);
         }
         let m = self.parts.last_mut().unwrap();
         let i = m.vertices.len() as u16;
-        let (s, t) = self.yaw.sin_cos();
+        let (s, t) = match self.rotation {
+            Some((yaw, s, t)) if yaw.to_bits() == self.yaw.to_bits() => (s, t),
+            _ => {
+                let (s, t) = self.yaw.sin_cos();
+                self.rotation = Some((self.yaw, s, t));
+                (s, t)
+            }
+        };
         let rotate = |p: Vec3| vec3(p.x * t - p.z * s, p.y, p.x * s + p.z * t);
-        let normal = rotate((v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero()).extend(kind);
-        for (p, uv) in v.into_iter().zip([Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y]) {
-            let mut vertex = Vertex::new2(self.origin + rotate(p), uv, col);
-            vertex.normal = normal;
-            m.vertices.push(vertex);
+        let color = col.into();
+        let uvs = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+        m.vertices.reserve(4);
+        for k in 0..4 {
+            m.vertices.push(Vertex {
+                position: self.origin + rotate(v[k]),
+                uv: uvs[k],
+                color,
+                normal: rotate(normals[k]).extend(kind),
+            });
         }
         m.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
     }
@@ -167,6 +215,7 @@ impl Scene {
 // back to WebGL every frame. Keep bounds for faces spanning multiple blocks.
 impl Scene {
     pub fn cluster(&mut self) {
+        self.contacts_grid = self.solids.as_deref().map(traversal::ContactGrid::new);
         let mut bins = std::collections::BTreeMap::new();
         for part in self.parts.drain(..) {
             for face in part.vertices.as_chunks::<4>().0 {
@@ -202,22 +251,80 @@ impl Scene {
             .collect();
     }
     pub fn visible(&self, cam: &Camera3D) {
-        use macroquad::camera::Camera;
-        let mat = cam.matrix().transpose();
-        let planes = [
-            mat.w_axis + mat.x_axis,
-            mat.w_axis - mat.x_axis,
-            mat.w_axis + mat.y_axis,
-            mat.w_axis - mat.y_axis,
-            mat.w_axis + mat.z_axis,
-            mat.w_axis - mat.z_axis,
-        ];
-        for (m, (center, extent)) in self.parts.iter().zip(&self.bounds) {
-            if planes.iter().all(|plane| {
-                plane.dot(center.extend(1.)) + plane.truncate().abs().dot(*extent) >= 0.
-            }) {
+        let view = Frustum::new(cam);
+        for (m, bounds) in self.parts.iter().zip(&self.bounds) {
+            if view.intersects(*bounds) {
                 draw_mesh(m);
             }
         }
+    }
+}
+
+/// Unnormalized planes keep the same edge tests as the static map mesh pass.
+pub(crate) struct Frustum([(Vec4, Vec3); 6]);
+impl Frustum {
+    pub(crate) fn new(cam: &Camera3D) -> Self {
+        use macroquad::camera::Camera;
+        let m = cam.matrix().transpose();
+        Self(
+            [
+                m.w_axis + m.x_axis,
+                m.w_axis - m.x_axis,
+                m.w_axis + m.y_axis,
+                m.w_axis - m.y_axis,
+                m.w_axis + m.z_axis,
+                m.w_axis - m.z_axis,
+            ]
+            .map(|p| (p, p.truncate().abs())),
+        )
+    }
+    pub(crate) fn intersects(&self, (center, extent): (Vec3, Vec3)) -> bool {
+        self.0
+            .iter()
+            .all(|(p, n)| p.dot(center.extend(1.)) + n.dot(extent) >= 0.)
+    }
+}
+
+pub(crate) struct ActorView {
+    pub main: Frustum,
+    pub shadow: Option<Vec2>,
+}
+
+impl Scene {
+    // Characters which cast into the player shadow square still need their
+    // geometry even behind the camera. Mirror passes opt out of this shortcut.
+    pub(crate) fn needs_walker(&self, feet: Vec3) -> bool {
+        let Some(view) = &self.actor_view else {
+            return true;
+        };
+        let center = feet + Vec3::Y;
+        view.main.intersects((center, Vec3::splat(3.)))
+            || view.shadow.is_some_and(|origin| {
+                let projected = center.xz() + center.y * pt(1.08, -0.64);
+                (projected - origin).abs().max_element() <= 33.
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walkers_outside_the_view_still_cast_nearby_shadows() {
+        // Synthetic half space x >= 0 avoids requiring a window in unit tests.
+        let mut scene = Scene::render_only();
+        scene.actor_view = Some(ActorView {
+            main: Frustum([(Vec4::X, Vec3::X); 6]),
+            shadow: Some(Vec2::ZERO),
+        });
+        assert!(scene.needs_walker(Vec3::X * 90.));
+        assert!(scene.needs_walker(-Vec3::X * 25.));
+        assert!(!scene.needs_walker(-Vec3::X * 90.));
+        scene.actor_view.as_mut().unwrap().shadow = None;
+        assert!(scene.needs_walker(-Vec3::X * 3.));
+        assert!(!scene.needs_walker(-Vec3::X * 25.));
+        scene.reset_render(0.);
+        assert!(scene.needs_walker(-Vec3::X * 90.));
     }
 }

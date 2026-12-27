@@ -82,17 +82,17 @@ fn coping(s: &mut Scene, [w, e, n, b]: [f32; 4], h: f32) {
 // Material 23 uses bay-local coordinates. Mullions follow the curve even
 // when a radial pane crosses a world-axis texture projection boundary.
 fn glass(s: &mut Scene, verts: [Vec3; 4], color: u32, panes: f32) {
+    // A constant bay id prevents a world-grid boundary from switching
+    // lights in the middle of a pane. Material 23 is opaque.
     s.quad(verts, c(color), 23.);
-    for v in s
-        .parts
-        .last_mut()
-        .unwrap()
-        .vertices
-        .iter_mut()
-        .rev()
-        .take(4)
-    {
+    let vertices = &mut s.parts.last_mut().unwrap().vertices;
+    let offset = vertices.len() - 4;
+    let midpoint = (vertices[offset].position + vertices[offset + 2].position) * 0.5;
+    let cell = (midpoint.xz() * 0.11).floor().as_ivec2();
+    let bay = (cell.x + 17 * cell.y).rem_euclid(256) as u8;
+    for v in &mut vertices[offset..] {
         v.uv.x *= panes;
+        v.color[3] = bay;
     }
 }
 #[derive(Clone, Copy)]
@@ -690,4 +690,21 @@ pub fn west_building(s: &mut Scene) {
     {
         street_tree(s, x, -229., i);
     }
+}
+
+#[test]
+fn glazing_across_a_grid_line_has_one_bay_id() {
+    let mut scene = Scene::default();
+    let v = |x, y| vec3(x, y, -240.);
+    glass(
+        &mut scene,
+        [v(-3., 2.), v(3., 2.), v(3., 5.), v(-3., 5.)],
+        TEAL,
+        4.,
+    );
+    let panel = &scene.parts[0].vertices;
+    assert_eq!(panel.len(), 4);
+    assert!(panel.iter().all(|v| v.color[3] == panel[0].color[3]));
+    assert_eq!(panel[0].uv, Vec2::ZERO);
+    assert_eq!(panel[2].uv, vec2(4., 1.));
 }

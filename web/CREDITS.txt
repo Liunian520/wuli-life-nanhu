@@ -6,6 +6,18 @@
 学校名称仅用于说明模拟地点。
 
 中文字体为 Noto Sans SC 子集，许可见 OFL.txt。
+标题字使用 Ma Shan Zheng 子集，许可见 title-OFL.txt。
 网页运行库来自 Macroquad 与 Miniquad，许可见 macroquad-LICENSE.txt 和 miniquad-LICENSE.txt。
 其他 Rust 依赖及版本见源代码仓库 Cargo.lock。
 项目主页 https://github.com/Liunian520/wuli-life-nanhu
+
+南院东侧部分点位参考 ICFY0722 及贡献者《武理漫游·鉴湖》17b951b，已配准到本地道路。游戏位置待现场核实。
+https://github.com/ICFY0722/wut-jianhu/tree/17b951b99f197653e532eaf7f2d21377a4f987bc/game/world
+地图数据 © OpenStreetMap contributors，ODbL 1.0
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+
+小奶蛙 3D 模型及顶点色来源 · Naiwa Hub（little.glb，dot-naiwa-1164）
+大奶蛙 3D 模型及贴图来源 · Naiwa Hub（frog.blend，dot-naiwa-0243）
+https://naiwahub.com/zh/assets/3d-models
+游戏适配包括模型分件、动作绑定和碰撞体。项目的 MIT 许可不涵盖该第三方素材。

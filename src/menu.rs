@@ -1,0 +1,592 @@
+//! The title and pause menus share the same navigation, hit boxes and settings.
+use super::*;
+mod options;
+mod paint;
+use options::Options;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Title,
+    Pause,
+    Routes,
+    Modes(Option<usize>),
+    Notice(Option<usize>, PlayMode),
+    Majors,
+    Update,
+    Leaderboard,
+    Settings,
+    Guide,
+    Return,
+    Exit,
+}
+use Page::*;
+
+impl Page {
+    fn count(self) -> usize {
+        match self {
+            Title if !cfg!(target_arch = "wasm32") => 6,
+            Title => 5,
+            Pause | Routes => 4,
+            Leaderboard => 5,
+            Settings => 10,
+            Guide => 1,
+            Modes(None) => 4,
+            Modes(Some(_)) => 3,
+            Majors => 11,
+            Update => 3,
+            Notice(..) | Return | Exit => 2,
+        }
+    }
+    fn row(self, i: usize) -> Rect {
+        match self {
+            Title => Rect::new(0., 286. + i as f32 * 52., 286., 46.),
+            Pause => Rect::new(0., 304. + i as f32 * 58., 286., 53.),
+            Leaderboard => match i {
+                0 => Rect::new(0., 178., 250., 44.),
+                1 => Rect::new(264., 178., 130., 44.),
+                2 => Rect::new(0., 578., 200., 46.),
+                3 => Rect::new(214., 578., 230., 46.),
+                _ => Rect::new(458., 578., 202., 46.),
+            },
+            Modes(_) if i + 1 < self.count() => Rect::new(0., 196. + i as f32 * 118., 480., 109.),
+            Notice(..) => Rect::new(i as f32 * 247., 556., 228., 56.),
+            Majors if i == 0 => Rect::new(0., 184., 504., 46.),
+            Majors if i <= 8 => {
+                let idx = i - 1;
+                Rect::new(
+                    (idx % 2) as f32 * 256.,
+                    238. + (idx / 2) as f32 * 50.,
+                    248.,
+                    44.,
+                )
+            }
+            Majors if i == 9 => Rect::new(0., 578., 244., 48.),
+            Majors => Rect::new(260., 578., 244., 48.),
+            Update if i == 0 => Rect::new(0., 522., 234., 48.),
+            Update if i == 1 => Rect::new(252., 522., 234., 48.),
+            Update => Rect::new(0., 582., 234., 48.),
+            Routes if i < 3 => Rect::new(0., 205. + i as f32 * 100., 470., 88.),
+            Settings if i < 8 => Rect::new(0., 165. + i as f32 * 46., 480., 44.),
+            Settings if i == 8 => Rect::new(246., 577., 234., 48.),
+            Return | Exit => Rect::new(i as f32 * 224., 411., 212., 54.),
+            _ => Rect::new(0., 577., 218., 48.),
+        }
+    }
+    fn at(self, p: Vec2) -> Option<usize> {
+        (0..self.count()).find(|&i| self.row(i).contains(p))
+    }
+}
+
+pub(crate) enum Action {
+    Stay,
+    Play,
+    PlayInvasion,
+    Quit,
+}
+pub(crate) struct Menu {
+    page: Page,
+    from: Page,
+    previous: usize,
+    selected: usize,
+    major_group: usize,
+    major_slot: usize,
+    cursor: Vec2,
+    slider: Option<usize>,
+    glow: f32,
+    art: Texture2D,
+    title: Font,
+    #[cfg(local_marks)]
+    signature: Texture2D,
+    defaults: Options,
+    saved: SaveState<Options>,
+    updater: update::Updater,
+    notice_idx: usize,
+}
+
+impl Menu {
+    pub(crate) fn new() -> Self {
+        let title = load_ttf_font_from_bytes(include_bytes!("../assets/title.ttf")).unwrap();
+        Self {
+            page: Title,
+            from: Title,
+            previous: 0,
+            selected: 0,
+            major_group: 0,
+            major_slot: 0,
+            cursor: mouse_position().into(),
+            slider: None,
+            glow: 1.,
+            art: Texture2D::from_file_with_format(
+                include_bytes!("../assets/nanhu.png"),
+                Some(ImageFormat::Png),
+            ),
+            title,
+            #[cfg(local_marks)]
+            signature: Texture2D::from_file_with_format(
+                include_bytes!("../assets/whut-signature.png"),
+                Some(ImageFormat::Png),
+            ),
+            defaults: Options::default(),
+            saved: SaveState::default(),
+            updater: update::Updater::default(),
+            notice_idx: 0,
+        }
+    }
+    pub(crate) fn start_update_check(&mut self) {
+        self.updater.check();
+    }
+
+    fn change(&mut self, page: Page, row: usize) {
+        self.page = page;
+        self.selected = row;
+        self.slider = None;
+        self.glow = 0.;
+        self.cursor = mouse_position().into();
+    }
+    pub(crate) fn pause(&mut self) {
+        self.change(Pause, 0);
+    }
+    pub(crate) fn open_majors(&mut self, current_major: usize) {
+        let total = invasion::majors::MAJORS.len();
+        let id = current_major % total;
+        self.major_group = id / invasion::majors::PER_GROUP;
+        self.major_slot = id % invasion::majors::PER_GROUP;
+        self.from = Pause;
+        self.previous = 0;
+        self.change(Majors, 1 + self.major_slot);
+    }
+    fn open(&mut self, page: Page) {
+        self.from = self.page;
+        self.previous = self.selected;
+        self.change(page, 0);
+    }
+    fn back(&mut self) {
+        match self.page {
+            Modes(None) => self.change(Title, 0),
+            Modes(Some(route)) => self.change(Routes, route),
+            Notice(route, mode) => self.change(
+                Modes(route),
+                match mode {
+                    PlayMode::Sightseeing => 0,
+                    PlayMode::Daily => 1,
+                    PlayMode::Invasion => 2,
+                },
+            ),
+            Majors if self.from == Pause => self.change(Pause, 0),
+            Majors => self.change(Notice(None, PlayMode::Invasion), 0),
+            _ => self.change(self.from, self.previous),
+        }
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        g: &mut Game,
+        controls: &mut controls::Controls,
+        music: &mut music::Music,
+        scene: &Scene,
+        hide: &mut bool,
+    ) -> Action {
+        use KeyCode::{
+            Backspace, Down, Enter, Escape, Left, LeftShift, Right, RightShift, S, Space, Tab, Up,
+            W,
+        };
+        if !controls::focused() {
+            self.slider = None;
+            return Action::Stay;
+        }
+        self.updater.poll();
+        let notice_len = self.updater.announcements().len();
+        if notice_len == 0 {
+            self.notice_idx = 0;
+        } else if self.notice_idx >= notice_len {
+            self.notice_idx = notice_len - 1;
+        }
+        if self.page == Title && self.updater.take_auto_prompt() {
+            self.open(Update);
+            return Action::Stay;
+        }
+        let esc = is_key_pressed(Escape);
+        if self.page == Leaderboard {
+            #[cfg(target_arch = "wasm32")]
+            if g.lb.web_editor_active() {
+                return Action::Stay;
+            }
+            if g.lb.draft.is_some() {
+                let click = is_mouse_button_pressed(MouseButton::Left);
+                let hit = self
+                    .page
+                    .at(paint::Layout::new().local(mouse_position().into()));
+                #[cfg(target_os = "windows")]
+                let composing = controls::windows_keys::composition_active();
+                #[cfg(not(target_os = "windows"))]
+                let composing = false;
+                if (esc && !composing) || (click && hit == Some(4)) {
+                    g.lb.cancel_edit();
+                } else {
+                    g.lb.accept_name_input(composing);
+                    if (!composing && is_key_pressed(Enter)) || (click && hit == Some(2)) {
+                        g.lb.edit_name();
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    if click && hit == Some(3) {
+                        g.lb.cancel_edit();
+                        g.lb.edit_name();
+                    }
+                }
+                return Action::Stay;
+            }
+            if esc {
+                self.back();
+                return Action::Stay;
+            }
+        } else if esc || is_key_pressed(Backspace) {
+            match self.page {
+                Pause if esc => return Action::Play,
+                Title | Pause => {}
+                _ => self.back(),
+            }
+            return Action::Stay;
+        }
+        if matches!(self.page, Title | Pause) && is_key_pressed(KeyCode::U) {
+            self.open(Update);
+            return Action::Stay;
+        }
+        if matches!(self.page, Title | Pause) && is_key_pressed(KeyCode::B) {
+            g.lb.refresh();
+            self.open(Leaderboard);
+            return Action::Stay;
+        }
+        let mouse: Vec2 = mouse_position().into();
+        let layout = paint::Layout::new();
+        let pos = layout.local(mouse);
+        let click = is_mouse_button_pressed(MouseButton::Left);
+        if self.page == Title && click && paint::update_badge_rect(&layout).contains(pos) {
+            self.open(Update);
+            return Action::Stay;
+        }
+        if self.page == Title
+            && click
+            && self.updater.primary_announcement().is_some()
+            && paint::notice_capsule_rect(&layout).is_some_and(|r| r.contains(pos))
+        {
+            self.notice_idx = 0;
+            self.open(Update);
+            return Action::Stay;
+        }
+        let hit = self.page.at(pos);
+        let old = self.selected;
+        if self.slider.is_none() && (click || mouse.distance_squared(self.cursor) > 1.) {
+            self.cursor = mouse;
+            if let Some(i) = hit {
+                self.selected = i;
+            }
+        }
+        if !is_mouse_button_down(MouseButton::Left) {
+            self.slider = None;
+        }
+        if self.page == Settings
+            && click
+            && let Some(i @ (0 | 4)) = hit
+            && (168. ..=345.).contains(&pos.x)
+        {
+            self.slider = Some(i);
+        }
+        if let Some(i) = self.slider {
+            self.adjust(
+                i,
+                0,
+                Some(((pos.x - 175.) / 160.).clamp(0., 1.)),
+                g,
+                controls,
+                music,
+            );
+            return Action::Stay;
+        }
+        let tab = is_key_pressed(Tab);
+        let reverse = is_key_down(LeftShift) || is_key_down(RightShift);
+        let left = is_key_pressed(Left) || is_key_pressed(KeyCode::A);
+        let right = is_key_pressed(Right) || is_key_pressed(KeyCode::D);
+        let groups = invasion::majors::GROUPS.len();
+        if self.page == Majors {
+            if is_key_pressed(KeyCode::Q) {
+                self.major_group = (self.major_group + groups - 1) % groups;
+                self.glow = 0.;
+            } else if is_key_pressed(KeyCode::E) {
+                self.major_group = (self.major_group + 1) % groups;
+                self.glow = 0.;
+            }
+            if is_key_pressed(Up) || is_key_pressed(W) {
+                self.selected = match self.selected {
+                    0 => 9,
+                    1 | 2 => 0,
+                    3..=8 => self.selected - 2,
+                    _ => 7 + (self.selected - 9),
+                };
+            } else if is_key_pressed(Down) || is_key_pressed(S) {
+                self.selected = match self.selected {
+                    0 => 1 + (self.major_slot % 2),
+                    1..=6 => self.selected + 2,
+                    7 | 8 => 9 + (self.selected - 7),
+                    _ => 0,
+                };
+            } else if tab {
+                self.selected = if reverse {
+                    (self.selected + self.page.count() - 1) % self.page.count()
+                } else {
+                    (self.selected + 1) % self.page.count()
+                };
+            } else if left {
+                match self.selected {
+                    0 => self.major_group = (self.major_group + groups - 1) % groups,
+                    i @ 1..=8 if (i - 1) % 2 == 1 => self.selected -= 1,
+                    1..=8 => {
+                        self.major_group = (self.major_group + groups - 1) % groups;
+                        self.selected += 1;
+                    }
+                    10 => self.selected = 9,
+                    _ => self.selected = 10,
+                }
+            } else if right {
+                match self.selected {
+                    0 => self.major_group = (self.major_group + 1) % groups,
+                    i @ 1..=8 if (i - 1) % 2 == 0 => self.selected += 1,
+                    1..=8 => {
+                        self.major_group = (self.major_group + 1) % groups;
+                        self.selected -= 1;
+                    }
+                    9 => self.selected = 10,
+                    _ => self.selected = 9,
+                }
+            }
+            if (1..=8).contains(&self.selected) {
+                self.major_slot = self.selected - 1;
+            }
+            if self.selected != old {
+                self.glow = 0.;
+            }
+            self.glow = (self.glow + get_frame_time() * 6.).min(1.);
+            let confirm = is_key_pressed(Enter) || is_key_pressed(Space) || click && hit.is_some();
+            if !confirm {
+                return Action::Stay;
+            }
+            match self.selected {
+                0 => {
+                    let step = if click && pos.x < 252. { groups - 1 } else { 1 };
+                    self.major_group = (self.major_group + step) % groups;
+                    self.glow = 0.;
+                }
+                1..=9 => {
+                    let id = self.major_group * invasion::majors::PER_GROUP + self.major_slot;
+                    g.start_invasion(id);
+                    *hide = false;
+                    return Action::PlayInvasion;
+                }
+                _ => self.back(),
+            }
+            return Action::Stay;
+        }
+        if self.page == Update && notice_len > 1 {
+            if left {
+                self.notice_idx = (self.notice_idx + notice_len - 1) % notice_len;
+            } else if right {
+                self.notice_idx = (self.notice_idx + 1) % notice_len;
+            }
+        }
+        if self.page == Leaderboard {
+            if is_key_pressed(Left) || (tab && reverse) {
+                self.selected = (self.selected + self.page.count() - 1) % self.page.count();
+            } else if is_key_pressed(Right) || tab {
+                self.selected = (self.selected + 1) % self.page.count();
+            } else if is_key_pressed(Up)
+                || is_key_pressed(Down)
+                || is_key_pressed(W)
+                || is_key_pressed(S)
+            {
+                self.selected = match self.selected {
+                    0 => 2,
+                    1 => 3,
+                    2 => 0,
+                    _ => 1,
+                };
+            }
+            if self.selected != old {
+                self.glow = 0.;
+            }
+            self.glow = (self.glow + get_frame_time() * 6.).min(1.);
+            let confirm = is_key_pressed(Enter) || (click && hit.is_some());
+            if !confirm {
+                return Action::Stay;
+            }
+            match self.selected {
+                0 => g.lb.toggle_board(),
+                1 => g.lb.refresh(),
+                2 => g.lb.edit_name(),
+                3 => g.lb.explain_identity(),
+                _ => self.back(),
+            }
+            return Action::Stay;
+        }
+        let pair = matches!(self.page, Return | Exit | Notice(..))
+            || (self.page == Update && notice_len <= 1);
+        if is_key_pressed(Up) || is_key_pressed(W) || tab && reverse || pair && left {
+            self.selected = (self.selected + self.page.count() - 1) % self.page.count();
+        } else if is_key_pressed(Down) || is_key_pressed(S) || tab || pair && right {
+            self.selected = (self.selected + 1) % self.page.count();
+        }
+        if self.selected != old {
+            self.glow = 0.;
+        }
+        self.glow = (self.glow + get_frame_time() * 6.).min(1.);
+        let confirm = is_key_pressed(Enter) || is_key_pressed(Space) || click && hit.is_some();
+        if self.page == Settings && self.selected < 8 && (left || right || confirm) {
+            let delta = if left || (click && pos.x < 350.) {
+                -1
+            } else {
+                1
+            };
+            self.adjust(self.selected, delta, None, g, controls, music);
+            return Action::Stay;
+        }
+        if !confirm {
+            return Action::Stay;
+        }
+        match (self.page, self.selected) {
+            (Pause, 0) => return Action::Play,
+            (Title, 0) => self.change(Modes(None), 0),
+            (Title, 1) => self.open(Routes),
+            (Title, 2) => {
+                g.lb.refresh();
+                self.open(Leaderboard);
+            }
+            (Title, 3) | (Pause, 1) => self.open(Settings),
+            (Title, 4) | (Pause, 2) => self.open(Guide),
+            (Title, 5) => self.open(Exit),
+            (Pause, 3) => self.open(Return),
+            (Routes, i @ 0..=2) => self.change(Modes(Some(i)), 0),
+            (Modes(None), 2) => {
+                #[cfg(target_arch = "wasm32")]
+                invasion::web_pack::prefetch();
+                self.change(Notice(None, PlayMode::Invasion), 0);
+            }
+            (Modes(route), i @ 0..=1) => {
+                let mode = if i == 0 {
+                    PlayMode::Sightseeing
+                } else {
+                    PlayMode::Daily
+                };
+                self.change(Notice(route, mode), 0);
+            }
+            (Notice(route, mode), 0) => {
+                if mode == PlayMode::Invasion {
+                    self.change(Majors, 1 + self.major_slot);
+                    return Action::Stay;
+                }
+                g.mode = mode;
+                if let Some(i) = route {
+                    if i == 2 {
+                        g.reset_round(true);
+                        g.say("环校计时   /   集齐七处地标".into());
+                    } else {
+                        g.start_ride(&scene.walls, if i == 0 { 1 } else { 3 });
+                    }
+                }
+                *hide = false;
+                return Action::Play;
+            }
+            (Settings, 8) => self.adjust(8, 0, None, g, controls, music),
+            (Update, 0) => match (self.updater.state(), self.updater.download_state()) {
+                (_, update::DownloadState::ReadyToInstall { .. }) => {
+                    if self.updater.install_and_restart() {
+                        return Action::Quit;
+                    }
+                }
+                (
+                    _,
+                    update::DownloadState::Downloading { .. } | update::DownloadState::Verifying,
+                ) => {
+                    self.updater.cancel_download();
+                }
+                (update::UpdateState::Available(_), _) => self.updater.start_download(),
+                _ => self.updater.check(),
+            },
+            (Update, 1) => match self.updater.download_state() {
+                update::DownloadState::ReadyToInstall { .. } => self.updater.open_download_folder(),
+                update::DownloadState::Idle
+                    if self
+                        .updater
+                        .announcements()
+                        .get(self.notice_idx)
+                        .is_some_and(|a| a.action_url.is_some()) =>
+                {
+                    self.updater.open_announcement(self.notice_idx);
+                }
+                _ => self.updater.open_download(),
+            },
+            (Return, 1) => {
+                g.mode = PlayMode::Daily;
+                g.reset_round(false);
+                *hide = false;
+                self.change(Title, 0);
+            }
+            (Exit, 1) => return Action::Quit,
+            _ => self.back(),
+        }
+        Action::Stay
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn preview(&mut self, index: usize) -> Option<&'static str> {
+        let (page, file) = *[
+            (Title, "title.png"),
+            (Modes(None), "modes.png"),
+            (Notice(None, PlayMode::Sightseeing), "sightseeing.png"),
+            (Notice(None, PlayMode::Daily), "daily.png"),
+            (Notice(None, PlayMode::Invasion), "invasion.png"),
+            (Majors, "majors.png"),
+            (Update, "update.png"),
+            (Settings, "settings.png"),
+            (Routes, "routes.png"),
+            (Guide, "guide.png"),
+            (Pause, "pause.png"),
+            (Return, "return.png"),
+        ]
+        .get(index)?;
+        self.change(page, 0);
+        self.glow = 1.;
+        Some(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn menu_focus_and_click_targets_match_without_overlap() {
+        for page in [
+            Title,
+            Pause,
+            Guide,
+            Routes,
+            Modes(None),
+            Modes(Some(1)),
+            Notice(None, PlayMode::Invasion),
+            Majors,
+            Update,
+            Leaderboard,
+            Notice(None, PlayMode::Daily),
+            Settings,
+            Return,
+            Exit,
+        ] {
+            for i in 0..page.count() {
+                let r = page.row(i);
+                assert!(r.h >= 44. && r.y + r.h < 650.);
+                assert_eq!(page.at(r.center()), Some(i));
+                for j in 0..i {
+                    assert!(!r.overlaps(&page.row(j)));
+                }
+            }
+            assert_eq!(page.at(pt(-1., -1.)), None);
+        }
+    }
+}

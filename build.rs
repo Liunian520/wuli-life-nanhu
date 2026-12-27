@@ -9,6 +9,7 @@ fn main() {
             &["assets/whut-mark.png", "assets/whut-signature.png"][..],
         ),
         ("local_track", &["web/zhuoyue.mp3"][..]),
+        ("nanhu_bgm", &["web/bgm_nanhu.mp3"][..]),
     ] {
         println!("cargo:rustc-check-cfg=cfg({flag})");
         for file in paths {
