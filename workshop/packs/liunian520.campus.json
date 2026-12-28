@@ -1,0 +1,22 @@
+{
+  "api": 1,
+  "id": "liunian520.campus",
+  "version": "1.0.0",
+  "author": "Liunian520",
+  "license": "MIT",
+  "title": "广场慢走",
+  "summary": "在博学广场停一停，再步行到主楼。",
+  "limit": 0,
+  "steps": [
+    {
+      "place": "boxue",
+      "travel": "walk",
+      "hold": 2
+    },
+    {
+      "place": "main",
+      "travel": "walk",
+      "hold": 0
+    }
+  ]
+}

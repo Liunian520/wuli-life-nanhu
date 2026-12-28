@@ -1,4 +1,5 @@
 use super::*;
+mod workshop_tab;
 const NAMES: [&str; 6] = [
     "操场约跑",
     "植物图鉴",
@@ -224,6 +225,9 @@ impl Game {
     pub fn journal_input(&mut self, click: bool) -> bool {
         use KeyCode::*;
         let p = Paper::new();
+        if let Some(close) = self.workshop_input(&p, click) {
+            return close;
+        }
         let j = &mut self.journal;
         for (i, k) in [Key1, Key2, Key3, Key4, Key5, Key6].into_iter().enumerate() {
             if is_key_pressed(k) || click && p.row() == Some(i) {
@@ -281,6 +285,13 @@ impl Game {
         p.rect(0., 0., 846., 534., ink);
         p.rect(0., 0., 846., 4., tint);
         p.rect(332., 76., 1., 396., muted);
+        if self.workshop_allowed() {
+            if j.workshop.browsing {
+                self.workshop_panel(&p, f);
+                return;
+            }
+            self.workshop_tab(&p, f);
+        }
         text("南湖校园手册", 30., 48., 26., white);
         text(self.mode.label(), 219., 47., 15., sub);
         text(
@@ -402,7 +413,7 @@ impl Game {
         text(action, 375., 437., 18., ink);
         p.rect(24., 476., 798., 1., muted);
         if touch {
-            text("点击左侧选择活动", 30., 511., 14., sub);
+            return;
         } else {
             text("回车", 751., 436., 16., ink);
             text("数字 1 - 6 选择    ·    退格 结束引导", 30., 511., 14., sub);

@@ -403,6 +403,7 @@ impl Controls {
                     {
                         self.mode = Mode::Lesson(tutor::initial(g));
                     } else if is_key_pressed(KeyCode::F2) && g.can_travel() && !g.trial {
+                        g.journal.workshop.browsing = g.journal.workshop.target().is_some();
                         self.mode = Mode::Journal;
                         *hide = false;
                     } else if (m || is_key_pressed(KeyCode::L)) && g.can_travel() {

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "武理人生 · 工坊活动 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api",
+    "id",
+    "version",
+    "author",
+    "license",
+    "title",
+    "summary",
+    "limit",
+    "steps"
+  ],
+  "properties": {
+    "api": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 72,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*\\.[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,4})\\.(0|[1-9][0-9]{0,4})\\.(0|[1-9][0-9]{0,4})$",
+      "not": {
+        "const": "0.0.0"
+      }
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 39,
+      "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+    },
+    "license": {
+      "const": "MIT"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 12,
+      "pattern": "^[ -~一-鿿。，！？、·]+$"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 22,
+      "pattern": "^[ -~一-鿿。，！？、·]+$"
+    },
+    "limit": {
+      "type": "integer",
+      "anyOf": [
+        {
+          "const": 0
+        },
+        {
+          "minimum": 10,
+          "maximum": 3600
+        }
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "travel",
+          "hold"
+        ],
+        "properties": {
+          "place": {
+            "enum": [
+              "houde",
+              "library",
+              "boxue",
+              "main",
+              "xiongchu",
+              "stadium",
+              "zhuoyue"
+            ]
+          },
+          "travel": {
+            "enum": [
+              "any",
+              "walk",
+              "ride"
+            ]
+          },
+          "hold": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+          }
+        }
+      }
+    }
+  }
+}

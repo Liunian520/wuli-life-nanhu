@@ -1,5 +1,6 @@
 """Rebuild the game font or check its coverage offline with --check."""
 import argparse
+import json
 from io import BytesIO
 from pathlib import Path
 import re
@@ -21,6 +22,10 @@ def required():
             text = path.read_text(encoding="utf8")
             for literal in re.findall(r'"((?:[^"\\\r\n]|\\.)*)"', text):
                 chars.update(c for c in literal if c.isprintable())
+    for pack in (ROOT / "workshop/packs").glob("*.json"):
+        data = json.loads(pack.read_text(encoding="utf8"))
+        for field in ("title", "summary"):
+            chars.update(data[field])
     return chars
 
 

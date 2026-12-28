@@ -43,6 +43,7 @@ mod traversal;
 mod tutor;
 mod update;
 mod wildlife;
+mod workshop;
 mod zhiyuan;
 use landmarks::{GATE, STADIUM};
 use macroquad::prelude::*;
@@ -499,7 +500,10 @@ impl Game {
         }
     }
     fn target_stop(&self) -> usize {
-        self.revisit.unwrap_or(self.goal)
+        self.journal
+            .workshop
+            .target()
+            .unwrap_or_else(|| self.revisit.unwrap_or(self.goal))
     }
     fn nearest_stop(&self) -> usize {
         (0..STOPS.len())
@@ -682,6 +686,7 @@ impl Game {
         let prev_h = self.h;
         let grounded = self.motion.grounded;
         self.update_player(dt, scene, input);
+        self.step_workshop(dt);
         #[cfg(local_guest)]
         self.update_guest(scene, dt);
         #[cfg(local_mj)]
@@ -1391,7 +1396,10 @@ impl Game {
             return;
         }
         if self.journal.active.is_some()
-            || self.navigation_place().is_none() && self.revisit.is_none() && self.visited == 127
+            || self.navigation_place().is_none()
+                && self.revisit.is_none()
+                && self.journal.workshop.target().is_none()
+                && self.visited == 127
         {
             self.commuting = false;
             self.path.clear();

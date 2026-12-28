@@ -559,7 +559,10 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
         if g.sightseeing() { &[] } else { &hp },
     );
     let x = w - 248.;
-    if (g.journal.active.is_some() || g.challenge.is_some() || g.deliveries.tracking.is_some())
+    if (g.journal.workshop.target().is_some()
+        || g.journal.active.is_some()
+        || g.challenge.is_some()
+        || g.deliveries.tracking.is_some())
         && g.pursuit.is_none()
     {
         u.surface(x, 22., 226., 89.);
@@ -593,6 +596,38 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
             if v > 0. { MINT } else { CORAL },
         );
         u.center(&p.status(), x + 113., 94., 15., SUN, 202.);
+    } else if let Some((pack, run)) = g.journal.workshop.current() {
+        let step = &pack.steps[run.index];
+        u.center(
+            &format!("{}  {}/{}", pack.title, run.index + 1, pack.steps.len()),
+            x + 113.,
+            46.,
+            16.,
+            MINT,
+            202.,
+        );
+        u.center(
+            &format!("{}  /  {}", STOPS[step.place].0, step.travel.label()),
+            x + 113.,
+            70.,
+            17.,
+            PAPER,
+            202.,
+        );
+        let clock = if pack.limit == 0 {
+            String::new()
+        } else {
+            format!(
+                "  剩 {:.0} 秒",
+                (f32::from(pack.limit) - run.elapsed).ceil()
+            )
+        };
+        let action = if step.hold > 0 {
+            format!("停留 {:.1}/{} 秒", run.held, step.hold)
+        } else {
+            format!("{:.0} m", g.p.distance(stop(step.place)))
+        };
+        u.center(&format!("{action}{clock}"), x + 113., 95., 15., SUN, 202.);
     } else if g.journal.active.is_some() {
         g.activity_hud(&u, x + 16., 24.);
     } else if let Some(ride) = &g.challenge {

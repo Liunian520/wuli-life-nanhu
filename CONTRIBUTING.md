@@ -2,6 +2,15 @@
 
 可以从[反馈入口](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose)开始。无需先写代码，提供一条能复现的路线也很有用。请先搜索是否已有相同问题，有新线索可以补充到已有讨论。
 
+## 共创活动
+
+从[创意工坊指南](workshop/README.md)开始。已有能力能表达的活动，直接提交一个 JSON 文件。希望新增宿主能力，请先开[工坊提案](https://github.com/Liunian520/wuli-life-nanhu/issues/new?template=workshop.yml)，说明为什么现有接口不够。内容 PR 和引擎 PR 分开评审。
+
+- 新作使用个人 GitHub 账号作为命名空间。维护者复核 PR 作者、公开署名、合作者同意与素材来源。文件格式检查无法证明著作权。
+- 更新旧作先和原作者协商、保留 ID 和署名、提高版本号。撤下作品需在 PR 写明原因和对现有玩家的影响，避免将旧 ID 分给其他人。
+- 提交前运行 `python tools/workshop.py check --base upstream/main` 和字体检查。提供从手册开始的通关步骤，标注未验证平台。不要上传构建目录、原始素材、个人信息或存档。
+- 合并时核对 Squash 后的作者。共同作者自愿提供公开 GitHub noreply 地址时，在提交末尾保留相应的 `Co-authored-by` 行。不要公开私人邮箱。合并与正式上架是两个步骤，以上架版本的更新说明为准。
+
 ## 反馈场景偏差
 
 1. 用 M 打开地图，标出位置和观察方向。写明版本、出发地、经过的路口以及步行或骑行状态。
@@ -35,6 +44,8 @@ cargo build --locked --release
 cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
 cargo build --locked --release --target wasm32-unknown-unknown
 node tools/test_controls.cjs
+node tools/test_leaderboard.cjs
+python -m unittest discover -s server
 python tools/font.py --check
 ```
 

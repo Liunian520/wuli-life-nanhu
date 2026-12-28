@@ -1,0 +1,27 @@
+{
+  "api": 1,
+  "id": "liunian520.ride",
+  "version": "1.0.0",
+  "author": "Liunian520",
+  "license": "MIT",
+  "title": "骑行接力",
+  "summary": "骑到厚德广场，停好车再走到图书馆。",
+  "limit": 180,
+  "steps": [
+    {
+      "place": "boxue",
+      "travel": "ride",
+      "hold": 0
+    },
+    {
+      "place": "houde",
+      "travel": "ride",
+      "hold": 0
+    },
+    {
+      "place": "library",
+      "travel": "walk",
+      "hold": 2
+    }
+  ]
+}

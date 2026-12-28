@@ -30,7 +30,7 @@ def build(work):
         "whut-*.png", "*.mp3", "*.tmp", "*.pem", "*.pfx", "*.key",
         ".env*", ".git", "target", "pro",
     )
-    for name in ("src", "vendor", "assets"):
+    for name in ("src", "vendor", "assets", "workshop/packs"):
         shutil.copytree(ROOT / name, src / name, ignore=exclude)
     (src / "web").mkdir()
     for name in WEB_FILES:

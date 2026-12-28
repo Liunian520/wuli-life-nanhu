@@ -1,6 +1,15 @@
 use std::path::Path;
 
+#[path = "src/workshop/compiler.rs"]
+mod workshop;
+
 fn main() {
+    println!("cargo:rerun-if-changed=src/workshop/compiler.rs");
+    println!("cargo:rerun-if-changed=workshop/packs");
+    let catalog = workshop::compile(Path::new("workshop/packs"))
+        .unwrap_or_else(|e| panic!("workshop/packs: {e}"));
+    let out = std::env::var_os("OUT_DIR").unwrap();
+    std::fs::write(Path::new(&out).join("workshop.rs"), catalog).unwrap();
     // A fresh clone uses generated signage and no bundled recording.
     // Existing local installations can keep their private artwork and track.
     for (flag, paths) in [

@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: 检查公开版素材边界
         shell: pwsh
         run: |
@@ -49,6 +50,9 @@ jobs:
         run: cargo clippy --locked --release --all-targets -- -D warnings
       - name: 运行 Rust 测试
         run: cargo test --locked --release
+      - name: 检查工坊投稿与版本递增
+        if: github.event_name == 'pull_request'
+        run: python tools/workshop.py check --base HEAD^1
       - name: 编译 Windows 版
         run: cargo build --locked --release
       - name: 检查网页端代码

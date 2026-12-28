@@ -29,6 +29,7 @@ const AQUA: u32 = 0x66e5cb;
 
 #[derive(Default)]
 pub struct Journal {
+    pub(crate) workshop: workshop::Session,
     pub selected: Topic,
     pub active: Option<Topic>,
     pub dishes: u8,
@@ -140,6 +141,7 @@ impl Game {
         }
     }
     pub fn clear_activity(&mut self) {
+        self.journal.workshop.stop();
         self.end_ride();
         self.revisit = None;
         self.journal.lap = None;
