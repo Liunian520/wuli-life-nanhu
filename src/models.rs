@@ -109,10 +109,14 @@ pub(crate) fn player_body(s: &mut Scene, g: &Game, p: Vec2, y: f32, ride: Ride, 
 }
 fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, view: View) {
     let close = matches!(view, View::FirstPerson | View::Player(_, true));
-    let gait = if let View::Player(stride, _) = view {
-        stride
-    } else {
-        None
+    let gait = match view {
+        View::Player(stride, _) => stride,
+        View::Walker(w, _) if matches!(ride, Ride::Walk) => Some(gait::Gait::walker(
+            walk.0,
+            walk.1,
+            s.actor_time + w.offset(),
+        )),
+        _ => None,
     };
     let shirt = match view {
         View::External(color) => color,
@@ -383,14 +387,16 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             apparel::trainer(s, side, ankle, if hero { shirt } else { 0x48617b });
         }
         if gait.is_some() {
-            let turn = Quat::from_rotation_y(-yaw);
-            street::pose(
-                s,
-                shoe_mark,
-                s.origin + turn * ankle,
-                turn * Quat::from_rotation_x(pitch) * turn.inverse(),
-                Vec3::ZERO,
-            );
+            if pitch != 0. {
+                let turn = Quat::from_rotation_y(-yaw);
+                street::pose(
+                    s,
+                    shoe_mark,
+                    s.origin + turn * ankle,
+                    turn * Quat::from_rotation_x(pitch) * turn.inverse(),
+                    Vec3::ZERO,
+                );
+            }
         } else if let Some(pose) = action {
             pose.shoe(s, shoe_mark, ankle, yaw);
         } else if !bike && swing > 0. {
@@ -458,7 +464,9 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         let [shoulder, elbow, hand] = action.map_or([shoulder, elbow, hand], |pose| {
             blend_limb([shoulder, elbow, hand], pose.arm(side, a, weight))
         });
-        let [shoulder, elbow, hand] = gait.map_or([shoulder, elbow, hand], |g| g.arm(side));
+        let [shoulder, elbow, hand] = gait
+            .filter(|_| !holding)
+            .map_or([shoulder, elbow, hand], |g| g.arm(side));
         if near {
             s.sleeve_panels(
                 shoulder,
@@ -550,7 +558,12 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             && !guard
             && action.is_none_or(|p| !p.punching() && p.held().is_none())
         {
-            apparel::hand(s, side, hand, wrist, skin);
+            let curl = if matches!(ride, Ride::Walk) {
+                gait.map_or(0., |g| g.curl(side))
+            } else {
+                0.
+            };
+            apparel::hand(s, side, hand, wrist, skin, curl);
         } else {
             s.ball(hand, vec3(0.05, 0.065, 0.05), skin);
             s.ball(
@@ -842,9 +855,11 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         let pivot = s.origin + Quat::from_rotation_y(-s.yaw) * vec3(0., 1.49, -0.04);
         let glance = (0.8 * cycle).sin() * 0.12 * idle;
         let nod = (1.74 * cycle).sin() * 0.028 * idle + 0.019 * weight * (phase * 2.).sin();
-        let rot = Quat::from_rotation_y(-yaw + glance)
-            * Quat::from_rotation_x(nod)
-            * Quat::from_rotation_y(s.yaw);
+        let look = gait.map_or_else(
+            || Quat::from_rotation_y(glance) * Quat::from_rotation_x(nod),
+            |g| g.gaze(glance, nod),
+        );
+        let rot = Quat::from_rotation_y(-yaw) * look * Quat::from_rotation_y(s.yaw);
         street::pose(s, head, pivot, rot, Vec3::ZERO);
     }
     if guard {
@@ -875,7 +890,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 _ => 0x21282b,
             }
         };
-        backpack(s, hero, detail, bag);
+        backpack(s, hero, detail, bag, gait.filter(|_| hero));
     }
     // Apply the same motion to every torso, including uniforms and hair.
     if let Some(gait) = gait {
@@ -896,7 +911,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         street::pose(s, torso, pivot, rot, Vec3::ZERO);
     }
 }
-fn backpack(s: &mut Scene, hero: bool, detail: i32, bag: u32) {
+fn backpack(s: &mut Scene, hero: bool, detail: i32, bag: u32, gait: Option<gait::Gait>) {
     for a in [-1., 1.] {
         s.rod(
             vec3(a * 0.137, 1.422, 0.14),
@@ -915,6 +930,7 @@ fn backpack(s: &mut Scene, hero: bool, detail: i32, bag: u32) {
             8,
         );
     }
+    let pack = street::mark(s);
     s.loft(
         0.,
         &[
@@ -991,6 +1007,9 @@ fn backpack(s: &mut Scene, hero: bool, detail: i32, bag: u32) {
     }
     s.cube(0., 1.163, 0.316, 0.18, 0.009, 0.009, 0x1c2226);
     s.cube(0.077, 1.141, 0.32, 0.01, 0.044, 0.011, 0xc6b693);
+    if let Some(gait) = gait {
+        gait.pack(s, pack);
+    }
 }
 
 #[derive(Clone, Copy)]

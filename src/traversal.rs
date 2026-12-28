@@ -151,6 +151,7 @@ pub struct Motion {
     crawl: f32,
     pub grounded: bool,
     pub step_speed: f32,
+    pub(crate) follow: crate::models::gait::Follow,
     jump_buffer: f32,
     air_grab: f32,
     current: Option<Climb>,
@@ -648,6 +649,9 @@ impl Game {
                 Stance::Squat => 5.2,
                 Stance::Crawl => 7.8,
             };
+        // Sample once per simulation step, after collision response. Never
+        // integrate on a draw call (shadows and the body share this pose).
+        m.follow.step(self.velocity, dt);
         self.raid.stride = self.phase;
         if self.p.abs().max_element() > 1599. {
             self.p = START;

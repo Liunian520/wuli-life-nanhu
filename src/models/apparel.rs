@@ -100,7 +100,7 @@ pub(super) fn crest(s: &mut Scene) {
     }
 }
 
-pub(super) fn hand(s: &mut Scene, side: f32, hand: Vec3, wrist: Vec3, skin: u32) {
+pub(super) fn hand(s: &mut Scene, side: f32, hand: Vec3, wrist: Vec3, skin: u32, curl: f32) {
     let along = (hand - wrist).normalize_or_zero();
     let across = along.cross(Vec3::X).try_normalize().unwrap_or(Vec3::Z);
     let inside = across.cross(along) * -side;
@@ -115,8 +115,17 @@ pub(super) fn hand(s: &mut Scene, side: f32, hand: Vec3, wrist: Vec3, skin: u32)
     s.ball(centre, vec3(0.032, 0.041, 0.042), skin);
     for (j, length) in [0.057, 0.066, 0.06, 0.046].into_iter().enumerate() {
         let base = centre + along * 0.018 + across * ((j as f32 - 1.5) * 0.018);
-        let joint = base + along * length * 0.59 + inside * 0.005;
-        let tip = joint + along * length * 0.35 + inside * 0.012;
+        // The smaller fingers close first. Keep the phalanges at their
+        // original lengths as the hand relaxes into a loose running fist.
+        let bend = curl * (0.78 + j as f32 * 0.105);
+        let (s1, c1) = bend.sin_cos();
+        let (s2, c2) = (1.68 * bend).sin_cos();
+        let joint = base
+            + along * (length * 0.59 * c1 - 0.005 * s1)
+            + inside * (length * 0.59 * s1 + 0.005 * c1);
+        let tip = joint
+            + along * (length * 0.35 * c2 - 0.012 * s2)
+            + inside * (length * 0.35 * s2 + 0.012 * c2);
         s.rod(base, joint, 0.011, 0.009, skin, 6);
         s.rod(joint, tip, 0.0095, 0.0075, skin, 6);
     }

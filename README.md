@@ -9,7 +9,7 @@
 
 **[在线游玩](https://app.liunianai.cn/nanhu/play.html) · [下载最新版本](https://app.liunianai.cn/apps/wuli-life-nanhu) · [反馈故障或校正地图](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose) · [参与开发](CONTRIBUTING.md)**
 
-> **版本说明**　[v1.1.7](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.1.7) 的下载包仍显示原名「南湖漫游」。本仓库提供标准版 v1.4.1 源码，网页版支持触屏、键鼠和本机进度保存。
+> **版本说明**　[v1.1.7](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.1.7) 的下载包仍显示原名「南湖漫游」。本仓库提供标准版 v1.4.2 源码，网页版支持触屏、键鼠和本机进度保存。
 
 ![博学广场的游戏画面](docs/preview.png)
 
