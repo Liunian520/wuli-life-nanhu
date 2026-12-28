@@ -343,7 +343,9 @@ fn levels() -> &'static [Level; 3] {
             let nf = word(&data[2..]) as usize;
             data = &data[4..];
             let vertices = data[..12 * nv]
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|b| {
                     let val = |i| word(&b[i..]) as i16 as f32 * (SCALE / 200.);
                     let normal = |i: usize| b[i] as i8 as f32 / 127.;
@@ -358,7 +360,9 @@ fn levels() -> &'static [Level; 3] {
                 .collect();
             data = &data[nv * 12..];
             let faces = data[..9 * nf]
-                .chunks_exact(9)
+                .as_chunks::<9>()
+                .0
+                .iter()
                 .map(|b| (std::array::from_fn(|k| word(&b[k * 2..])), b[8]))
                 .collect();
             data = &data[nf * 9..];

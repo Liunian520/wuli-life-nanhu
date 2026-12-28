@@ -29,7 +29,9 @@ fn levels() -> &'static [MeshLevel; 3] {
             let nq = word(&data[2..]) as usize;
             data = &data[4..];
             let vertices = data[..nv * 12]
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|b| {
                     let p = |i| word(&b[i..]) as i16 as f32 * 0.0001;
                     let n = |i: usize| b[i] as i8 as f32 / 127.;
@@ -42,7 +44,9 @@ fn levels() -> &'static [MeshLevel; 3] {
                 .collect();
             data = &data[nv * 12..];
             let quads = data[..nq * 9]
-                .chunks_exact(9)
+                .as_chunks::<9>()
+                .0
+                .iter()
                 .map(|b| (std::array::from_fn(|i| word(&b[i * 2..])), b[8]))
                 .collect();
             data = &data[nq * 9..];
