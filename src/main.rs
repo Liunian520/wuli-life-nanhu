@@ -12,6 +12,8 @@ mod effects;
 mod first_person;
 mod frame_pacing;
 mod geometry;
+#[cfg(local_guest)]
+mod guest;
 mod guide;
 mod identity;
 mod incident;
@@ -25,6 +27,8 @@ mod life;
 mod light;
 mod loading;
 mod menu;
+#[cfg(local_mj)]
+mod mj;
 mod music;
 mod overlay;
 mod persistence;
@@ -261,6 +265,10 @@ impl PlayMode {
 }
 
 struct Game {
+    #[cfg(local_guest)]
+    guest: Option<guest::Guest>,
+    #[cfg(local_mj)]
+    mj: Option<mj::Runner>,
     mode: PlayMode,
     raid: invasion::Raid,
     p: Vec2,
@@ -338,6 +346,10 @@ struct Game {
 impl Default for Game {
     fn default() -> Self {
         Self {
+            #[cfg(local_guest)]
+            guest: None,
+            #[cfg(local_mj)]
+            mj: None,
             mode: PlayMode::default(),
             raid: Default::default(),
             p: START,
@@ -670,6 +682,10 @@ impl Game {
         let prev_h = self.h;
         let grounded = self.motion.grounded;
         self.update_player(dt, scene, input);
+        #[cfg(local_guest)]
+        self.update_guest(scene, dt);
+        #[cfg(local_mj)]
+        self.update_mj(scene, dt);
         let step = self.h - prev_h;
         self.chase.step_height(
             step,
@@ -1752,6 +1768,14 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     g.draw_people(s, cam.position.xz(), |p| {
         in_sight(p) && p.distance_squared(cam.position.xz()) > clearance
     });
+    #[cfg(local_guest)]
+    if let Some(visitor) = &g.guest {
+        visitor.draw(s, cam, g.time);
+    }
+    #[cfg(local_mj)]
+    if let Some(mj) = &g.mj {
+        mj.draw(s, cam);
+    }
     life::staff(s, cam);
     wildlife::draw(s, g, cam);
     g.combat_fx.draw_world(s);
@@ -2706,6 +2730,15 @@ async fn main() {
                 g.damage_flash
             };
             overlay::damage_edges(timer, g.calm);
+            #[cfg(local_guest)]
+            if !scripted
+                && !controls.paused()
+                && controls.lesson().is_none()
+                && !g.event_active()
+                && let Some(visitor) = &g.guest
+            {
+                visitor.caption(&font, cam, &g, &scene);
+            }
         }
         if preview {
             frame += 1;

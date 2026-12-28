@@ -55,6 +55,16 @@ impl Scene {
     }
     #[inline]
     pub(crate) fn emit_quad(&mut self, v: [Vec3; 4], col: Color, kind: f32, normals: [Vec3; 4]) {
+        self.emit_colored_quad(v, [col.into(); 4], kind, normals);
+    }
+    #[inline]
+    pub(crate) fn emit_colored_quad(
+        &mut self,
+        v: [Vec3; 4],
+        colors: [[u8; 4]; 4],
+        kind: f32,
+        normals: [Vec3; 4],
+    ) {
         if self.parts.last().is_none_or(|m| m.vertices.len() >= 3200) {
             let mut m = self.part_pool.pop().unwrap_or_else(|| Mesh {
                 vertices: Vec::with_capacity(if self.render_only { 3200 } else { 256 }),
@@ -77,14 +87,13 @@ impl Scene {
             }
         };
         let rotate = |p: Vec3| vec3(p.x * t - p.z * s, p.y, p.x * s + p.z * t);
-        let color = col.into();
         let uvs = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
         m.vertices.reserve(4);
         for k in 0..4 {
             m.vertices.push(Vertex {
                 position: self.origin + rotate(v[k]),
                 uv: uvs[k],
-                color,
+                color: colors[k],
                 normal: rotate(normals[k]).extend(kind),
             });
         }

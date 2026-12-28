@@ -39,11 +39,56 @@ impl Walker {
         near: bool,
     ) {
         let mark = street::mark(s);
-        body(s, at.xz(), at.y, yaw, walk, ride, View::Walker(self, near));
-        let width = match self {
+        body(
+            s,
+            at.xz(),
+            at.y,
+            yaw,
+            walk,
+            ride,
+            View::Walker(self, near, None),
+        );
+        self.scale(s, at, mark);
+    }
+
+    fn width(self) -> f32 {
+        match self {
             Self::Teacher(i) => [0.97, 0.89, 1.1, 0.95, 0.94, 1.][i % 6],
             Self::Student(i) => [0.96, 0.9, 1., 0.875, 0.93][i % 5],
-        };
+        }
+    }
+
+    // One half-cycle advances one step. The final mesh scales in Z as
+    // well as X, so account for that scale before placing either foot.
+    pub(crate) fn steps(self, distance: f32, speed: f32) -> (f32, f32) {
+        let step = 0.47 + 0.13 * speed;
+        (distance * PI / (step * self.width()), step / gait::MAX_STEP)
+    }
+
+    pub(crate) fn draw_route(
+        self,
+        s: &mut Scene,
+        at: Vec3,
+        yaw: f32,
+        walk: (f32, f32),
+        near: bool,
+    ) {
+        let mark = street::mark(s);
+        let gait = gait::Gait::pedestrian(walk.0, walk.1, s.actor_time + self.offset());
+        body(
+            s,
+            at.xz(),
+            at.y,
+            yaw,
+            walk,
+            Ride::Walk,
+            View::Walker(self, near, Some(gait)),
+        );
+        self.scale(s, at, mark);
+    }
+
+    fn scale(self, s: &mut Scene, at: Vec3, mark: street::Mark) {
+        let width = self.width();
         let scale = vec3(width, self.height(), width);
         for (i, m) in s.parts[mark.0..].iter_mut().enumerate() {
             for v in m.vertices.iter_mut().skip(if i == 0 { mark.1 } else { 0 }) {

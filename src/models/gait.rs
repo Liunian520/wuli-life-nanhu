@@ -2,6 +2,8 @@
 use super::*;
 use crate::traversal::{Pose, ease};
 
+pub(super) const MAX_STEP: f32 = 0.78;
+
 pub(crate) fn cadence(speed: f32) -> f32 {
     PI / (0.54 + 0.148 * speed.min(8.6))
 }
@@ -28,6 +30,7 @@ pub(crate) struct Gait {
     direction: Vec3,
     phase: f32,
     stride: f32,
+    pub(super) pedestrian: bool,
     moving: f32,
     run: f32,
     pub offset: Vec3,
@@ -62,6 +65,30 @@ impl Gait {
     pub(super) fn walker(phase: f32, weight: f32, time: f32) -> Self {
         // Route animations provide a normalized stride and their own clock.
         Self::new(-Vec3::Z * (weight * 3.5), phase, time, None)
+    }
+
+    pub(super) fn pedestrian(phase: f32, weight: f32, time: f32) -> Self {
+        let mut walk = Self::new(Vec3::ZERO, phase, time, None);
+        let moving = ease(weight / 0.77);
+        let shift = 0.032 * (phase - 0.15).cos();
+        let drive = phase.sin();
+        let beat = (2. * phase - 0.17).cos();
+        walk.direction = -Vec3::Z;
+        walk.pedestrian = true;
+        walk.stride = MAX_STEP * weight / PI;
+        walk.moving = moving;
+        walk.relax *= 1. - moving;
+        walk.offset = walk
+            .offset
+            .lerp(vec3(shift, 0.017 * beat - 0.014, 0.), moving);
+        // Pelvis and shoulders counter-rotate. The head stays level.
+        walk.turn = walk.turn.slerp(
+            Quat::from_rotation_z(-0.022 * (phase - 0.28).cos())
+                * Quat::from_rotation_x(-0.034 + 0.008 * beat)
+                * Quat::from_rotation_y(0.097 * drive),
+            moving,
+        );
+        walk
     }
 
     fn new(v: Vec3, phase: f32, time: f32, grips: Option<[Vec3; 2]>) -> Self {
@@ -101,6 +128,7 @@ impl Gait {
             direction,
             phase,
             stride,
+            pedestrian: false,
             moving,
             run,
             offset,
@@ -138,6 +166,9 @@ impl Gait {
         // Signed phase around mid-stance. Move back exactly one metre per
         // metre travelled while planted, then round both ends of the step.
         let phase = (self.phase + if side > 0. { PI } else { 0. }).rem_euclid(TAU) - PI;
+        if self.pedestrian {
+            return self.walk_leg(side, phase);
+        }
         let a = phase.abs();
         let plant = 0.86 - 0.34 * self.run;
         let roll = 0.41 + 0.19 * self.run;
@@ -176,12 +207,64 @@ impl Gait {
                 0.124 * ankle.z,
             );
         let length = 0.398 + 0.013 * self.moving + 0.006 * self.run;
+        let knee = Self::knee(hip, ankle, length, side * 0.102);
+        ([hip, knee, ankle], pitch)
+    }
+
+    fn knee(hip: Vec3, ankle: Vec3, length: f32, lateral: f32) -> Vec3 {
         // Round the last few millimetres of extension. A hard IK limit
         // snaps the knee straight just before the heel touches down.
         let reach = 0.5 * hip.distance(ankle) + 0.001;
         let soft = (0.012 - (length - reach).abs()).max(0.);
         let length = length.max(reach) + soft * soft / 0.048;
-        let knee = Pose::joint(hip, ankle, vec3(side * 0.102, 0., -1.), length);
+        Pose::joint(hip, ankle, vec3(lateral, 0., -1.), length)
+    }
+
+    fn walk_leg(self, side: f32, phase: f32) -> ([Vec3; 3], f32) {
+        // Heel strike precedes opposite toe-off by about 4% of a cycle. During
+        // support keep the active heel, sole or toe fixed in world space.
+        const HEEL: f32 = -1.51;
+        const TOE: f32 = 1.90;
+        let p = if phase < HEEL { phase + TAU } else { phase };
+        let air = (p - TOE).max(0.) / (TAU + HEEL - TOE);
+        let m = self.moving;
+        let (travel, pitch, lift) = if p <= TOE {
+            let heel = 1. - ease((p - HEEL) / 0.52);
+            let toe = ((p - 1.).max(0.) / (TOE - 1.)).powi(2);
+            (self.stride * p, 0.22 * heel - 0.59 * toe, 0.)
+        } else {
+            // Hermite return with matching foot velocity at both ends.
+            let t = air;
+            let travel = self.stride
+                * (TOE
+                    + (HEEL - TOE) * ease(t)
+                    + (TAU + HEEL - TOE) * t * (1. - t) * (1. - 2. * t));
+            // Carry the heel's angular velocity into the air. The knee
+            // folds early, then opens gradually before the next heel strike.
+            let roll = (1. - t / 0.15).max(0.);
+            let pitch = -0.87 + 0.28 * roll * roll + 1.09 * ease((t - 0.15) / 0.70);
+            let lift = 0.031 * (PI * t).sin().powi(2) + 0.029 * (TAU * t).sin().powi(2);
+            (travel, pitch, lift)
+        };
+        let pitch = m * pitch;
+        let (sin, cos) = pitch.sin_cos();
+        // Use the lower sole corner for support. Smooth the heel/toe
+        // transition only in flight, even during a slow start or stop.
+        let pivot = if pitch > 0. { 0.09 } else { -0.206 };
+        let blend = 0.06 * m * (PI * air).sin().powi(2);
+        let rock = 0.144 * (cos - 1.) - 0.058 * sin + 0.148 * (sin * sin + blend * blend).sqrt();
+        let ankle = vec3(
+            side * (0.116 - 0.033 * m),
+            0.096 + lift * m + rock,
+            travel + pivot * (1. - cos) + 0.144 * sin + 0.034 * side * (1. - m),
+        );
+        let hip = self.offset
+            + vec3(
+                side * 0.094,
+                0.878 + 0.007 * side * self.relax + 0.006 * m * phase.cos(),
+                0.039 * m * phase.sin(),
+            );
+        let knee = Self::knee(hip, ankle, 0.396, side * 0.046);
         ([hip, knee, ankle], pitch)
     }
 
@@ -194,7 +277,7 @@ impl Gait {
         }
         // Swing fixed-length segments rather than steering the palm in a
         // straight line. The forearm trails the elbow on both reversals.
-        let drive = side * self.moving * -self.direction.z;
+        let drive = side * self.moving * (-self.direction.z);
         let lead = drive * (self.phase - 0.08).sin();
         let trail = drive * (self.phase - 0.39).sin();
         let rest = side * self.relax;
@@ -204,6 +287,14 @@ impl Gait {
             + 0.54 * self.run
             + (0.58 + 0.30 * self.run) * trail
             + 0.067 * rest;
+        let (upper, lower) = if self.pedestrian {
+            (
+                -0.13 + 0.335 * lead + 0.036 * rest,
+                0.235 + 0.42 * trail + 0.05 * rest,
+            )
+        } else {
+            (upper, lower)
+        };
         let segment = |angle: f32, spread: f32| {
             let (s, c) = angle.sin_cos();
             vec3(spread, -c, -s).normalize() * 0.305
@@ -260,6 +351,65 @@ impl Gait {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn walking_soles_stay_planted_at_route_speed() {
+        for (walker, width) in [(Walker::Student(3), 0.875), (Walker::Teacher(2), 1.1)] {
+            for speed in [1.06, 1.28, 1.56] {
+                for fps in [13, 60, 91] {
+                    for i in -fps..=fps {
+                        let time = i as f32 / fps as f32;
+                        let distance = time * speed;
+                        let (phase, weight) = walker.steps(distance, speed);
+                        if !(-1.51..=1.90).contains(&phase) {
+                            continue;
+                        }
+                        let ([_, _, ankle], pitch) = Gait::pedestrian(phase, weight, time).leg(1.);
+                        let pivot = if pitch > 0. { 0.09 } else { -0.206 };
+                        let sole = ankle + Quat::from_rotation_x(pitch) * vec3(0., -0.144, pivot);
+                        assert!((sole.y + 0.048).abs() < 1e-5);
+                        assert!(((sole.z - pivot) * width - distance).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn walking_transfers_weight_before_toe_off_and_swings_opposite_arm() {
+        for weight in [0.05, 0.35, 0.78, 0.88] {
+            let mut both = 0;
+            for i in 0..360 {
+                let phase = i as f32 * TAU / 360.;
+                let gait = Gait::pedestrian(phase, weight, 0.);
+                let mut planted = 0;
+                for side in [-1., 1.] {
+                    let ([hip, knee, ankle], pitch) = gait.leg(side);
+                    let floor = [-0.206, 0.09].map(|z| {
+                        (ankle + Quat::from_rotation_x(pitch) * vec3(0., -0.144, z)).y + 0.048
+                    });
+                    let gap = floor[0].min(floor[1]);
+                    assert!(gap >= -1e-5);
+                    planted += usize::from(gap < 1e-5);
+                    if weight >= 0.78 {
+                        let bend = (knee - hip).angle_between(ankle - knee).to_degrees();
+                        if i == 0 && side > 0. {
+                            assert!(bend < 20., "{bend}");
+                        }
+                        if i == 90 {
+                            assert!(gait.arm(side)[2].z * ankle.z < 0.);
+                        }
+                        assert!(bend < 75., "{bend}");
+                    }
+                }
+                assert!(planted > 0);
+                both += usize::from(planted == 2);
+            }
+            if weight >= 0.78 {
+                assert!((26..=38).contains(&both), "{both}");
+            }
+        }
+    }
+
     #[test]
     fn idle_transfers_weight_without_drifting_or_lifting_shoes() {
         let idle = |time| Gait::new(Vec3::ZERO, 2.4, time, None);

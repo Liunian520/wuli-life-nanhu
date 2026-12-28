@@ -23,6 +23,13 @@ impl Solid {
     pub fn rotate(&mut self, angle: f32) {
         self.axis = Vec2::from_angle(angle).rotate(self.axis);
     }
+    #[cfg(local_mj)]
+    pub(crate) fn closest_point(self, p: Vec2) -> Vec2 {
+        let d = p - self.p;
+        self.p
+            + self.axis * d.dot(self.axis).clamp(-self.radius.x, self.radius.x)
+            + self.axis.perp() * d.dot(self.axis.perp()).clamp(-self.radius.y, self.radius.y)
+    }
     pub(crate) fn gap(self, p: Vec2) -> f32 {
         let d = p - self.p;
         let q = pt(d.dot(self.axis), d.dot(self.axis.perp())).abs() - self.radius;
@@ -350,6 +357,12 @@ impl Game {
         }));
         if !self.bike && !self.driving {
             let fixtures = local.len();
+            #[cfg(local_guest)]
+            if let Some(visitor) = &self.guest
+                && let Some(contact) = visitor.contact(self.p, self.h)
+            {
+                local.push(contact);
+            }
             self.props.contacts_near(self.p, local);
             // A sightseeing vehicle can stop directly over a cone or bench.
             // Leave room to step off it. Never remove a building collider.

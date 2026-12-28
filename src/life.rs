@@ -1015,7 +1015,7 @@ impl Game {
 }
 // Short pedestrian routes in alleys, dining areas and on the two sidewalks.
 pub const LOCALS: usize = 62;
-pub fn walker(i: usize, time: f32) -> (Vec2, f32) {
+pub(crate) fn walker(i: usize, time: f32) -> (Vec2, f32, f32) {
     let (a, b) = match i {
         0..16 => {
             let side = if i.is_multiple_of(2) { 1. } else { -1. };
@@ -1052,9 +1052,10 @@ pub fn walker(i: usize, time: f32) -> (Vec2, f32) {
         }
     };
     let len = a.distance(b);
-    let t = (time * (1.06 + (i % 3) as f32 * 0.13) + i as f32 * 39.67) % (2. * len);
+    let speed = 1.06 + (i % 3) as f32 * 0.13;
+    let t = (time * speed + i as f32 * 39.67) % (2. * len);
     let d = if t < len { b - a } else { a - b };
-    (a.lerp(b, 1. - (1. - t / len).abs()), d.x.atan2(-d.y))
+    (a.lerp(b, 1. - (1. - t / len).abs()), d.x.atan2(-d.y), speed)
 }
 
 fn display(s: &mut Scene, i: usize, tint: u32) {

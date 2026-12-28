@@ -57,13 +57,15 @@ pub(super) fn sample(id: usize, time: f32) -> Student {
         move_t - 0.5 * ramp
     };
     let progress = traveled / duration;
+    let look = models::Walker::Teacher(id);
+    let (phase, step) = look.steps(traveled * speed, speed);
     Student {
         p: route.start + delta * if reverse { 1. - progress } else { progress },
         face: delta.x.atan2(-delta.y)
             + PI * (if reverse { 1. } else { 0. } + 1. - turn * turn * (3. - 2. * turn)),
-        look: models::Walker::Teacher(id),
-        phase: traveled * speed * 4.38,
-        stride: stride * 0.68,
+        look,
+        phase,
+        stride: stride * step,
         reaction: 0.,
         away: Vec2::ZERO,
     }

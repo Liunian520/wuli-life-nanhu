@@ -4,6 +4,8 @@ fn main() {
     // A fresh clone uses generated signage and no bundled recording.
     // Existing local installations can keep their private artwork and track.
     for (flag, paths) in [
+        ("local_mj", &["assets/visitors/mj.mesh"][..]),
+        ("local_guest", &["assets/visitors/guest.mesh"][..]),
         (
             "local_marks",
             &["assets/whut-mark.png", "assets/whut-signature.png"][..],

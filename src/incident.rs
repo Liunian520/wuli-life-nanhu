@@ -870,7 +870,7 @@ fn student(i: usize, time: f32) -> Student {
     }
     let sign = if i.is_multiple_of(2) { 1. } else { -1. };
     let start = i as f32 * 19.3;
-    let (p, face) = if i >= 93 {
+    let (p, face, speed) = if i >= 93 {
         life::walker(i - 93, time)
     } else if i < 64 {
         let (x, z, span) = match i % 10 {
@@ -880,7 +880,8 @@ fn student(i: usize, time: f32) -> Student {
             6 | 7 => (23., -136., 49.),
             _ => (74.6, 0., 125.),
         };
-        let t = (time * (1.06 + (i % 3) as f32 * 0.25) + start) % (span * 4.);
+        let speed = 1.06 + (i % 3) as f32 * 0.25;
+        let t = (time * speed + start) % (span * 4.);
         let z = z + span - (2. * span - t).abs();
         // Stay on the kerb side of the west garage mouth.
         let side = if i % 10 == 9 {
@@ -893,10 +894,12 @@ fn student(i: usize, time: f32) -> Student {
         (
             pt(side + sign * (x + (i % 3) as f32 * 0.38), z),
             if t < 2. * span { PI } else { 0. },
+            speed,
         )
     } else if i < 69 {
         let a = time * 0.063 + (i - 64) as f32 * TAU / 5.;
-        sports::runner(a)
+        let (p, face) = sports::runner(a);
+        (p, face, 0.)
     } else {
         let (center, axis, half) = match (i - 69) % 8 {
             0 => (pt(-395.7, 44.), Vec2::X, 5.4),
@@ -908,21 +911,29 @@ fn student(i: usize, time: f32) -> Student {
             6 => (pt(-19., 573.), Vec2::X, 8.2),
             _ => (pt(5., 573.), Vec2::X, 8.2),
         };
-        let t = (time * 1.28 + ((i - 69) / 8) as f32 * half * 1.33 + half * 0.24) % (half * 4.);
+        let speed = 1.28;
+        let t = (time * speed + ((i - 69) / 8) as f32 * half * 1.33 + half * 0.24) % (half * 4.);
         let d = if t < 2. * half { axis } else { -axis };
         (
             center
                 + axis * (half - (t - half * 2.).abs())
                 + axis.perp() * (((i - 69) / 8) as f32 - 1.) * 0.84,
             d.x.atan2(-d.y),
+            speed,
         )
+    };
+    let look = models::Walker::Student(i);
+    let (phase, stride) = if (64..69).contains(&i) {
+        (time * 8., 0.72)
+    } else {
+        look.steps(time * speed, speed)
     };
     Student {
         p,
         face,
-        look: models::Walker::Student(i),
-        stride: 0.72,
-        phase: time * if (64..69).contains(&i) { 8. } else { 5. } + i as f32,
+        look,
+        stride,
+        phase: phase + i as f32,
         reaction: 0.,
         away: Vec2::ZERO,
     }
@@ -1658,19 +1669,14 @@ impl Game {
                     continue;
                 }
                 let (stride, ride) = self.crowd.motion(i);
-                let stride = if matches!(ride, Ride::Walk) {
-                    who.stride
+                let near = who.p.distance_squared(eye) < 14. * 14.;
+                if matches!(ride, Ride::Walk) && !(64..69).contains(&i) {
+                    who.look
+                        .draw_route(s, pos, who.face, (who.phase, who.stride), near);
                 } else {
-                    stride
-                };
-                who.look.draw(
-                    s,
-                    pos,
-                    who.face,
-                    (who.phase, stride),
-                    ride,
-                    who.p.distance_squared(eye) < 14. * 14.,
-                );
+                    who.look
+                        .draw(s, pos, who.face, (who.phase, stride), ride, near);
+                }
                 if let Some(health) = self.crowd.health(i) {
                     health_bar(s, who.p, floor(who.p) + 1.96, health);
                 }

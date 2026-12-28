@@ -82,7 +82,7 @@ pub(crate) mod gait;
 mod portrait;
 pub use portrait::Walker;
 enum View {
-    Walker(Walker, bool),
+    Walker(Walker, bool, Option<gait::Gait>),
     External(u32),
     FirstPerson,
     Player(Option<gait::Gait>, bool),
@@ -111,7 +111,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let close = matches!(view, View::FirstPerson | View::Player(_, true));
     let gait = match view {
         View::Player(stride, _) => stride,
-        View::Walker(w, _) if matches!(ride, Ride::Walk) => Some(gait::Gait::walker(
+        View::Walker(_, _, Some(walk)) => Some(walk),
+        View::Walker(w, _, None) if matches!(ride, Ride::Walk) => Some(gait::Gait::walker(
             walk.0,
             walk.1,
             s.actor_time + w.offset(),
@@ -120,7 +121,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     };
     let shirt = match view {
         View::External(color) => color,
-        View::Walker(w, _) => w.shirt(),
+        View::Walker(w, ..) => w.shirt(),
         View::FirstPerson | View::Player(..) => 0xff673a,
     };
     let bike = matches!(
@@ -143,10 +144,10 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         n => n,
     };
     let walker = match view {
-        View::Walker(w, _) => Some(w),
+        View::Walker(w, ..) => Some(w),
         _ => None,
     };
-    let near = !matches!(view, View::Walker(_, false));
+    let near = !matches!(view, View::Walker(_, false, _));
     let teacher = matches!(walker, Some(Walker::Teacher(_)));
     let lecturer = matches!(walker, Some(Walker::Teacher(0)));
     let scarf = matches!(walker, Some(Walker::Teacher(1 | 3 | 4)));
@@ -890,7 +891,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 _ => 0x21282b,
             }
         };
-        backpack(s, hero, detail, bag, gait.filter(|_| hero));
+        backpack(s, hero, detail, bag, gait.filter(|g| hero || g.pedestrian));
     }
     // Apply the same motion to every torso, including uniforms and hair.
     if let Some(gait) = gait {

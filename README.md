@@ -9,18 +9,24 @@
 
 **[在线游玩](https://app.liunianai.cn/nanhu/play.html) · [下载最新版本](https://app.liunianai.cn/apps/wuli-life-nanhu) · [反馈故障或校正地图](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose) · [参与开发](CONTRIBUTING.md)**
 
-> **版本说明**　[v1.1.7](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.1.7) 的下载包仍显示原名「南湖漫游」。本仓库提供标准版 v1.4.2 源码，网页版支持触屏、键鼠和本机进度保存。
+**标准版 v1.4.4**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.4.4/nanhu-v1.4.4-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.4.4/nanhu-v1.4.4-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.4.4/nanhu-v1.4.4-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.4.4) · [更新记录](CHANGELOG.md)
+
+从侧面看迎面走过的同学和老师，可以看到前脚跟先落地，后脚再蹬离。不同身形的行人会按自己的速度迈步，肩膀、手臂和背包也随之摆动。
+
+校园里还有两位随机出现的访客，每局各一位。步行靠近灭建国，听听他在找谁。看到一个顶着香蕉的身影时，别忘了抬头看，MJ 偶尔会在楼间摆荡。
 
 ![博学广场的游戏画面](docs/preview.png)
 
 ## 开始漫游
 
-- **Windows x64**　打开标准版的 `nanhu.exe`。选择「开始漫游」和游玩模式，确认说明后进入校园。
-- **网页版**　在[下载页](https://app.liunianai.cn/apps/wuli-life-nanhu)点击「在线游玩」进入最新版。浏览器需支持 WebGL 和 WebAssembly。使用本地压缩包时，在解压目录运行 `python -m http.server 8367 --bind 127.0.0.1`，然后访问[本机游戏](http://127.0.0.1:8367/)。
+- **Windows x64**　完整解压 Windows 压缩包后打开 `nanhu.exe`。选择「开始漫游」和游玩模式，确认说明后进入校园。
+- **网页版**　在[下载页](https://app.liunianai.cn/apps/wuli-life-nanhu)点击「在线游玩」进入最新版。浏览器需支持 WebGL 和 WebAssembly。本地网页版已内置游戏资源。使用 Web 压缩包时，在解压目录运行 `python -m http.server 8367 --bind 127.0.0.1`，然后访问[本机游戏](http://127.0.0.1:8367/)。
 
 手机和平板使用横屏触控布局。点「全屏」可请求浏览器锁定横屏。若浏览器仍为竖屏，游戏会将画面与控件一起横置，请将手机向左转。左手推摇杆移动，推到外圈加速，右手滑动转向，双指缩放。点「更多」可换载具或查看讲解。暂停后可打开触控指南。桌面浏览器保留键鼠操作。
 
 **奶蛙入侵触屏操作**　按住「攻击」连续攻击，按住滑动可同时转向。点「开镜」或「关镜」切换视野。下方的「切换武器」会循环选择当前可用武器。弹量按“弹匣 / 备用”显示，点「换弹」从备用弹药装填，空匣后自动换弹。换弹不会增加弹药总数。点「技能」使用专业技、合击与支援技能，点「更多」可打开地图、切换视角或骑车。
+
+在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.4.4-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
 
 公开网页版进入主菜单后，在后台预加载奶蛙模型与贴图，网络中断时可点「重新加载」。主程序和资源包由浏览器在本地解压、校验、缓存。内容没变且缓存还在时，重新进入无需再下载这两个大文件。游戏在玩家设备上运行，网页进入后台时暂停绘制，持续隐藏 20 秒后尝试释放在线名额。服务器繁忙时会自动重试。手机默认保留精细画质。持续掉帧时，游戏会降低额外的渲染分辨率，帧时间恢复后逐步调回。菜单和触控按钮不随之缩小。
 - **第一次游玩**　按 M 查看地图，点选地标后沿路线前进。按 T 开始七处地标计时挑战。日常和观赏模式都能攀爬、游泳、与角色互动。日常模式还包含虚构冲突、追捕和受伤效果。
@@ -76,6 +82,8 @@ Windows 版中，阅读讲解时切换窗口会保留当前页。按 **Esc** 关
 ## 奶蛙入侵
 
 选择 **开始漫游 → 奶蛙入侵 → 挑选专业 → 加入守卫队**。战场直接位于**博学主楼前广场**，巨型奶蛙会从地面掀出巨石轰砸博学主楼的六处真实建筑区段（西/东楼梯间、西/东翼、西/东连廊）。击败奶蛙即可通关，体力耗尽或六处区段全部坍塌则失败。所有损坏和粒子特效仅在本局生效，不会带回漫游地图。
+
+访客运行时网格 `assets/visitors/guest.mesh` 和 `assets/visitors/mj.mesh` 分别改编自 ZH翰文 和 朕 的作品，随非商业游戏提供。两者不适用代码的 MIT 许可，原始模型文件不随仓库提供。[原许可标记与改动说明](web/CREDITS.txt)
 
 小奶蛙采用 [Naiwa Hub](https://naiwahub.com/zh/assets/3d-models) 的 `little.glb`（`dot-naiwa-1164`），保留原始顶点色和独立的眼睛、嘴部网格，按屏幕上的大小切换四级细节。对应的 `assets/little.mesh` 不适用本项目的 MIT 许可，经项目维护者确认，已获随本项目公开分发的授权。
 
@@ -163,6 +171,8 @@ cargo build --locked --release --target wasm32-unknown-unknown
 Copy-Item target/wasm32-unknown-unknown/release/nanhu.wasm web/nanhu.wasm -Force
 python -m http.server 8367 --bind 127.0.0.1 --directory web
 ```
+
+制作本地游戏包时，在构建 Windows 与网页版后执行 `python tools/package_standard.py`。脚本只读取标准版产物、许可与网页运行文件，在 `output/standard/` 生成两份 ZIP、离线地图与 SHA-256 校验文件。地图使用 [游戏地图截图](docs/map.png)，更新地图内容后请同步重新截图。
 
 公开站点使用 `python tools/build_public_web.py` 独立打包。脚本从公共源码构建，排除本地专用素材，在 `output/public-web/<版本标识>/` 生成站点目录、压缩包和校验清单。请完整部署该版本的 `site/`，包括与 WASM 配套的 `raid.bin`，并使用 HTTPS 或 localhost。脚本只负责本地构建。
 
