@@ -140,6 +140,34 @@ async function run(browser,origin,host){
       await menu(330);await mode('playing');await wait(300);
     };
     await mode('menu');await wait(280);
+    // The touch help overlay belongs to Settings > Guide, including when paused.
+    const tips=game.locator('#tips');
+    const backMenu=()=>tap('#menu-tools [data-code="Escape"]');
+    const checkGuide=async y=>{
+      assert(!await tips.isVisible());
+      await menu(y);await menu(600);
+      await tap('#tips');await tap('#dismiss');
+      await backMenu();assert(!await tips.isVisible());
+      await backMenu();
+    };
+    await checkGuide(465);
+    await menu(517);
+    const dims=await size(),w=Math.max(...dims),h=Math.min(...dims);
+    const scale=Math.min((w-28)/846,(h-26)/534,1.28);
+    const bookTap=async(x,y)=>{
+      const pt=at(dims,w/2+(x-423)*scale,h/2+(y-267)*scale);
+      await page.touchscreen.tap(pt.x,pt.y);await wait(360);
+    };
+    await bookTap(700,35);
+    assert(await game.locator('#pad.title').count());
+    await menu(517);await bookTap(430,35);await bookTap(570,430);
+    await mode('playing');await wait(360);
+    await tap('#play [data-code="Escape"]');await mode('menu');
+    await checkGuide(388);
+    await menu(446); // Return to title, then exercise the normal new-game flow.
+    const ok=at(dims,Math.min(w*.076,128*h/720)+330*h/720,438*h/720);
+    await page.touchscreen.tap(ok.x,ok.y);await wait(360);
+    assert(await game.locator('#pad.title').count());
     for(const y of [309,245,601]) await menu(y);
     await mode('playing');await wait(450);
     if(host){

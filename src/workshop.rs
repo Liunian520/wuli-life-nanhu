@@ -1,6 +1,13 @@
 //! Built-in activities consume observations. Only the host can change the game.
 use super::*;
 
+pub(crate) enum PickerAction {
+    Stay,
+    Back,
+    Switch,
+    Start,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Travel {
     Any,

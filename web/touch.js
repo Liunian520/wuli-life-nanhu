@@ -332,6 +332,8 @@
       }
       pad.classList.toggle('raid', raid);
       pad.classList.toggle('title', flags === -1);
+      byId('tips').hidden = flags !== -5;
+      if (flags !== -5) guide.hidden = true;
       pad.classList.toggle('trial', flags >= 0 && !!(flags & 16));
       if (flags >= 0) {
         // Bit layout matches overlay::campus. Use the current vehicle's own exit key.

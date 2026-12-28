@@ -282,6 +282,16 @@ impl Layout {
                 }
                 stroke(0., -11., 0., 0.);
             }
+            7 => {
+                // Isometric building block
+                for sign in [-1., 1.] {
+                    stroke(0., -11., sign * 10., -6.);
+                    stroke(sign * 10., -6., 0., -1.);
+                    stroke(sign * 10., -6., sign * 10., 5.);
+                    stroke(sign * 10., 5., 0., 10.);
+                }
+                stroke(0., -1., 0., 10.);
+            }
             6 => {
                 // Trophy icon for Leaderboard
                 stroke(-6., -8., 6., -8.);
@@ -493,7 +503,7 @@ impl Menu {
             Pause => "游戏暂停",
             Return => "返回主菜单？",
             Exit => "退出游戏？",
-            Title => unreachable!(),
+            Title | Workshop(_) => unreachable!(),
         };
         let y = match self.page {
             Pause => 226.,
@@ -528,7 +538,13 @@ impl Menu {
         let r = self.page.row(i);
         let y = r.y + r.h * 0.5;
         let focus = i == self.selected;
-        let ink = if focus { c(NAVY) } else { WHITE };
+        let ink = if focus {
+            c(NAVY)
+        } else if icon == Some(7) {
+            c(0x82f7d7)
+        } else {
+            WHITE
+        };
         let active = if focus {
             traversal::ease(self.glow) * 6.
         } else {
@@ -620,13 +636,15 @@ impl Menu {
                 5 => "轻柔模式只减弱镜头晃动，保留车轮和悬挂反馈",
                 6 => "流畅模式关闭动态阴影、水面倒影和实时后视镜",
                 7 => "左右切换 91 / 78 / 67 / 13 FPS，不改变画质",
-                8 => "恢复初始设置，保留校园徽章和挑战纪录",
+                8 => "查看操作说明",
+                9 => "恢复初始设置，保留校园徽章和挑战纪录",
                 _ => "设置自动保存到本机",
             }
         };
         l.text(font, hint, 3., 557., 15., c(PALE));
-        self.button(l, font, 8, "恢复默认", None);
-        self.button(l, font, 9, "返回", None);
+        self.button(l, font, 8, "操作指南", None);
+        self.button(l, font, 9, "恢复默认", None);
+        self.button(l, font, 10, "返回", None);
     }
     fn routes(&self, l: &Layout, font: &Font) {
         l.text(font, "选好路线，再选择游玩模式", 2., 183., 16., c(PALE));
@@ -1601,12 +1619,19 @@ impl Menu {
         let l = Layout::new();
         clear_background(c(NAVY));
         self.background(&l);
+        if let Workshop(mode) = self.page {
+            #[cfg(target_arch = "wasm32")]
+            crate::controls::nanhu_touch(-2);
+            g.draw_workshop_menu(font, mode);
+            return;
+        }
         if self.page == Title {
             self.summer(&l, g.calm);
         }
         self.school(&l, font);
         self.heading(&l, font, g.mode, controls.paused_for_focus);
         match self.page {
+            Workshop(_) => unreachable!(),
             Title | Pause => {
                 let items = if self.page == Title {
                     [
@@ -1614,15 +1639,15 @@ impl Menu {
                         ("校园挑战", 1),
                         ("云端排行榜", 6),
                         ("游戏设置", 2),
-                        ("操作指南", 3),
+                        ("创意工坊", 7),
                         ("退出游戏", 4),
                     ]
                 } else {
                     [
                         ("继续游戏", 0),
                         ("游戏设置", 2),
-                        ("操作指南", 3),
                         ("返回主菜单", 5),
+                        ("", 0),
                         ("", 0),
                         ("", 0),
                     ]
@@ -1688,7 +1713,12 @@ impl Menu {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        if crate::controls::nanhu_touch(if self.page == Title { -1 } else { -2 }) != 0 {
+        if crate::controls::nanhu_touch(match self.page {
+            Title => -1,
+            Guide => -5,
+            _ => -2,
+        }) != 0
+        {
             if self.page == Title {
                 self.update_badge(&l, font);
                 self.title_notice_capsule(&l, font, cloud_font, has_cloud_font);

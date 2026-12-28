@@ -7,6 +7,7 @@ use options::Options;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Title,
+    Workshop(PlayMode),
     Pause,
     Routes,
     Modes(Option<usize>),
@@ -26,9 +27,11 @@ impl Page {
         match self {
             Title if !cfg!(target_arch = "wasm32") => 6,
             Title => 5,
-            Pause | Routes => 4,
+            Workshop(_) => 0, // The shared workshop picker handles its own focus and hits.
+            Pause => 3,
+            Routes => 4,
             Leaderboard => 5,
-            Settings => 10,
+            Settings => 11,
             Guide => 1,
             Modes(None) => 4,
             Modes(Some(_)) => 3,
@@ -67,7 +70,7 @@ impl Page {
             Update => Rect::new(0., 582., 234., 48.),
             Routes if i < 3 => Rect::new(0., 205. + i as f32 * 100., 470., 88.),
             Settings if i < 8 => Rect::new(0., 165. + i as f32 * 46., 480., 44.),
-            Settings if i == 8 => Rect::new(246., 577., 234., 48.),
+            Settings => Rect::new((i - 8) as f32 * 164., 577., 152., 48.),
             Return | Exit => Rect::new(i as f32 * 224., 411., 212., 54.),
             _ => Rect::new(0., 577., 218., 48.),
         }
@@ -162,6 +165,8 @@ impl Menu {
     }
     fn back(&mut self) {
         match self.page {
+            // The guide is nested. Keep the original title/pause caller for Settings.
+            Guide => self.change(Settings, 8),
             Modes(None) => self.change(Title, 0),
             Modes(Some(route)) => self.change(Routes, route),
             Notice(route, mode) => self.change(
@@ -245,6 +250,33 @@ impl Menu {
                 Title | Pause => {}
                 _ => self.back(),
             }
+            return Action::Stay;
+        }
+        if let Workshop(mode) = self.page {
+            use workshop::PickerAction;
+            match g.workshop_menu_input() {
+                PickerAction::Back => self.back(),
+                PickerAction::Switch => {
+                    let next = if mode == PlayMode::Sightseeing {
+                        PlayMode::Daily
+                    } else {
+                        PlayMode::Sightseeing
+                    };
+                    self.change(Workshop(next), 0);
+                }
+                PickerAction::Start => {
+                    g.mode = mode;
+                    g.start_workshop();
+                    *hide = false;
+                    return Action::Play;
+                }
+                PickerAction::Stay => {}
+            }
+            return Action::Stay;
+        }
+        if self.page == Title && is_key_pressed(KeyCode::Key7) {
+            self.selected = 4;
+            self.open(Workshop(PlayMode::Sightseeing));
             return Action::Stay;
         }
         if matches!(self.page, Title | Pause) && is_key_pressed(KeyCode::U) {
@@ -459,9 +491,9 @@ impl Menu {
                 self.open(Leaderboard);
             }
             (Title, 3) | (Pause, 1) => self.open(Settings),
-            (Title, 4) | (Pause, 2) => self.open(Guide),
+            (Title, 4) => self.open(Workshop(PlayMode::Sightseeing)),
             (Title, 5) => self.open(Exit),
-            (Pause, 3) => self.open(Return),
+            (Pause, 2) => self.open(Return),
             (Routes, i @ 0..=2) => self.change(Modes(Some(i)), 0),
             (Modes(None), 2) => {
                 #[cfg(target_arch = "wasm32")]
@@ -493,7 +525,8 @@ impl Menu {
                 *hide = false;
                 return Action::Play;
             }
-            (Settings, 8) => self.adjust(8, 0, None, g, controls, music),
+            (Settings, 8) => self.change(Guide, 0),
+            (Settings, 9) => self.adjust(8, 0, None, g, controls, music),
             (Update, 0) => match (self.updater.state(), self.updater.download_state()) {
                 (_, update::DownloadState::ReadyToInstall { .. }) => {
                     if self.updater.install_and_restart() {

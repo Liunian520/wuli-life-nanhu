@@ -117,6 +117,18 @@ impl Paper {
             c(n),
         );
     }
+    fn frame(&self, tint: u32) {
+        panel(
+            0.,
+            0.,
+            screen_width(),
+            screen_height(),
+            Color::new(0.008, 0.026, 0.044, 0.68),
+        );
+        self.rect(0., 0., 846., 534., 0x102130);
+        self.rect(0., 0., 846., 4., tint);
+        self.rect(332., 76., 1., 396., 0x30495d);
+    }
     fn cursor(&self) -> Vec2 {
         (Vec2::from(mouse_position()) - pt(self.x, self.y)) / self.s
     }
@@ -275,19 +287,10 @@ impl Game {
         let ink = 0x102130;
         let white = WHITE_SMOKE;
         let text = |v: &str, x, y, size, n| p.label(f, v, x, y, size, n);
-        panel(
-            0.,
-            0.,
-            screen_width(),
-            screen_height(),
-            Color::new(0.008, 0.026, 0.044, 0.68),
-        );
-        p.rect(0., 0., 846., 534., ink);
-        p.rect(0., 0., 846., 4., tint);
-        p.rect(332., 76., 1., 396., muted);
+        p.frame(tint);
         if self.workshop_allowed() {
             if j.workshop.browsing {
-                self.workshop_panel(&p, f);
+                self.workshop_panel(&p, f, None);
                 return;
             }
             self.workshop_tab(&p, f);

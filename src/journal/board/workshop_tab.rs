@@ -66,6 +66,32 @@ impl Game {
             }
             return Some(true);
         }
+        let picked = self.pick_workshop(p, click);
+        if picked && active != Some(self.journal.workshop.selected) {
+            self.start_workshop();
+        }
+        Some(picked)
+    }
+    pub(crate) fn workshop_menu_input(&mut self) -> workshop::PickerAction {
+        use workshop::PickerAction::*;
+        let p = Paper::new();
+        let click = is_mouse_button_pressed(MouseButton::Left);
+        if click && QUIT.contains(p.cursor()) {
+            return Back;
+        }
+        if is_key_pressed(KeyCode::Key7) || click && TAB.contains(p.cursor()) {
+            return Switch;
+        }
+        if self.pick_workshop(&p, click) {
+            Start
+        } else {
+            Stay
+        }
+    }
+    fn pick_workshop(&mut self, p: &Paper, click: bool) -> bool {
+        use KeyCode::*;
+        let hit = |r: Rect| click && r.contains(p.cursor());
+        let w = &mut self.journal.workshop;
         let page = w.selected / PAGE;
         let pages = PACKS.len().div_ceil(PAGE);
         for (i, key) in [Key1, Key2, Key3, Key4].into_iter().enumerate() {
@@ -93,16 +119,15 @@ impl Game {
         if is_key_pressed(Left) {
             w.preview = (w.preview + count - 1) % count;
         }
-        if is_key_pressed(Enter) || click && p.button() {
-            if active != Some(w.selected) {
-                self.start_workshop();
-            }
-            return Some(true);
-        }
-        Some(false)
+        is_key_pressed(Enter) || click && p.button()
     }
 
-    pub(super) fn workshop_panel(&self, p: &Paper, f: &Font) {
+    pub(crate) fn draw_workshop_menu(&self, f: &Font, mode: PlayMode) {
+        let p = Paper::new();
+        p.frame(0x70dfcb);
+        self.workshop_panel(&p, f, Some(mode));
+    }
+    pub(super) fn workshop_panel(&self, p: &Paper, f: &Font, launch: Option<PlayMode>) {
         let w = &self.journal.workshop;
         let active = w.current().map(|(_, r)| r.pack);
         let mint = 0x70dfcb;
@@ -112,11 +137,18 @@ impl Game {
         let text = |s: &str, x, y, size, n| p.label(f, s, x, y, size, n);
         text("创意工坊", 28., 46., 27., white);
         text(&format!("{} 个作品", PACKS.len()), 178., 44., 16., sub);
-        self.workshop_tab(p, f);
+        if let Some(mode) = launch {
+            let key = if controls::touch_screen() { "" } else { "7  " };
+            p.chip(f, TAB, &format!("{key}切换  /  {}", mode.label()), mint);
+        } else {
+            self.workshop_tab(p, f);
+        }
         p.chip(
             f,
             QUIT,
-            if active.is_some() {
+            if launch.is_some() {
+                "返回主菜单"
+            } else if active.is_some() {
                 "结束工坊活动"
             } else {
                 "返回漫游"

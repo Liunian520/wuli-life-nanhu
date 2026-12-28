@@ -24,7 +24,7 @@ unsafe extern "C" {
     fn nanhu_event(active: i32);
     pub(crate) safe fn nanhu_touch(state: i32) -> i32;
 }
-// Negative states distinguish the title (-1), submenus (-2) and a read-only
+// Negative states distinguish the title (-1), submenus (-2), guide (-5) and a read-only
 // query (-3). Non-negative values carry HUD flags to the browser.
 pub(crate) fn touch_screen() -> bool {
     #[cfg(target_arch = "wasm32")]
