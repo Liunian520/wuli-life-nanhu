@@ -1805,10 +1805,10 @@ try {
     }
 }
 
-pub(crate) fn open_workshop(proposal: bool) {
+pub(crate) fn open_workshop(_proposal: bool) {
     #[cfg(target_arch = "wasm32")]
     unsafe {
-        wasm::nanhu_open_workshop(i32::from(proposal));
+        wasm::nanhu_open_workshop(i32::from(_proposal));
     }
 }
 

@@ -3,7 +3,7 @@ use std::path::Path;
 #[path = "src/workshop/compiler.rs"]
 mod workshop;
 
-fn main() {
+fn main() {`r`n    println!("cargo:rustc-check-cfg=cfg(pro_edition)");
     println!("cargo:rerun-if-changed=src/workshop/compiler.rs");
     println!("cargo:rerun-if-changed=workshop/packs");
     let catalog = workshop::compile(Path::new("workshop/packs"))
@@ -51,3 +51,4 @@ fn main() {
         }
     }
 }
+
