@@ -1480,11 +1480,7 @@ impl Game {
         let q = self.p - library::CENTER;
         if q.x.abs() <= library::BASE_X + 0.4 && q.y.abs() <= library::STAIR_END + 0.4 {
             let in_hall = q.x.abs() < 15.5 && q.y.abs() < library::DOOR + 0.05;
-            let side = if in_hall {
-                (goal.y - library::CENTER.y).signum()
-            } else {
-                q.y.signum()
-            };
+            let side = (goal.y - library::CENTER.y).signum();
             let point = |x, z| library::CENTER + pt(x, z);
             // The recessed lower doors lead back out to ground level. Their
             // paths must clear the full podium before joining the street grid.
@@ -1512,12 +1508,25 @@ impl Game {
                     return;
                 }
                 if in_hall {
-                    // Walk around the checkout desk before turning into the south door.
-                    if side > 0. && q.y < 27.5 {
-                        let x = if q.x < 0. { -3.85 } else { 3.85 };
-                        self.path.extend([point(x, q.y), point(x, 28.)]);
+                    if side < 0. {
+                        let sx = if q.x.abs() < 1. {
+                            library::NORTH_STAIR_X
+                        } else {
+                            q.x.signum() * library::NORTH_STAIR_X
+                        };
+                        self.path.extend([
+                            point(q.x.signum() * 8., q.y),
+                            point(sx, -32.),
+                            point(sx, library::NORTH_LANDING_Z),
+                            point(0., -68.),
+                        ]);
+                    } else {
+                        let x = if q.x < 0. { -8. } else { 8. };
+                        self.path
+                            .extend([point(x, q.y), point(x, 32.), point(0., 47.)]);
                     }
-                    self.path.push(point(0., 32. * side));
+                } else if q.x.abs() < library::WING_EDGE && q.x.abs() > library::STAIR_X {
+                    library::wing_exit(&mut self.path, q, side);
                 } else if q.x.abs() > library::HALF_WIDTH {
                     self.path.push(point(50. * q.x.signum(), side * 46.));
                 }
@@ -2772,7 +2781,7 @@ async fn main() {
                 }
                 menu.draw(&font, notice_font.as_ref(), &g, &controls, &music);
                 #[cfg(not(target_arch = "wasm32"))]
-                perf.draw(&font);
+                perf.draw(&font, 0);
                 #[cfg(not(target_arch = "wasm32"))]
                 pacer.wait(g.fps_index);
                 next_frame().await;
@@ -3535,7 +3544,7 @@ async fn main() {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if !scripted {
-            perf.draw(&font);
+            perf.draw(&font, 0);
             pacer.wait(g.fps_index);
         }
         #[cfg(all(feature = "frame-benchmark", target_os = "windows"))]

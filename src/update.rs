@@ -1805,6 +1805,13 @@ try {
     }
 }
 
+pub(crate) fn open_workshop(proposal: bool) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        wasm::nanhu_open_workshop(i32::from(proposal));
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     #[link(wasm_import_module = "env")]
@@ -1815,6 +1822,7 @@ mod wasm {
         pub(super) fn nanhu_update_size() -> u32;
         pub(super) fn nanhu_update_code() -> u32;
         pub(super) fn nanhu_open_update();
+        pub(super) fn nanhu_open_workshop(proposal: i32);
         pub(super) fn nanhu_update_notice_title(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_notice_body(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_notice_has_url() -> i32;
