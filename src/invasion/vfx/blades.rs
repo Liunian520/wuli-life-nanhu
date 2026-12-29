@@ -794,5 +794,3 @@ fn wrist_stays_aligned_and_spins_clear_the_sleeve() {
         }
     }
 }
-
-
