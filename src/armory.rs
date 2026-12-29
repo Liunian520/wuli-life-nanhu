@@ -326,7 +326,6 @@ impl Armory {
         (self.blade, self.glove, self.skin) = (blade, glove, skin);
         format!("已装备 {}    /    永久保留", KNIVES[usize::from(blade)])
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn encode(&self, bank: u32) -> String {
         let mut row = vec![bank, self.knives, u32::from(self.blade)];
         row.extend(self.selected.map(|i| i as u32));
@@ -346,7 +345,6 @@ impl Armory {
             row.iter().map(u32::to_string).collect::<Vec<_>>().join(" ")
         )
     }
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn decode(text: &str) -> Option<(u32, Self)> {
         let mut words = text.split_whitespace();
         let version = words.next()?;

@@ -2488,22 +2488,165 @@ mod tests {
         }
     }
     #[test]
+    fn library_both_wings_walk_the_full_floor_and_keep_the_facade_solid() {
+        let scene = world();
+        for sign in [-1., 1.] {
+            let mut g = Game {
+                p: library::CENTER + pt(0., -30.6),
+                h: library::DECK,
+                ..Default::default()
+            };
+            for (x, z) in [
+                (35.7, -30.6),
+                (35.7, 30.6),
+                (27.1, 30.6),
+                (27.1, 8.5),
+                (18.65, 8.5),
+                (18.65, -30.6),
+                (-35.7, -30.6),
+            ] {
+                let target = library::CENTER + pt(sign * x, z);
+                let delta = target - g.p;
+                g.face = delta.x.atan2(-delta.y);
+                let frames = (delta.length() * 60. / 7.7).round() as usize;
+                for i in (0..frames).step_by(24) {
+                    g.nearby_solids(&scene);
+                    advance(&mut g, 24.min(frames - i), 7.7, false);
+                }
+                assert!(
+                    g.p.distance(target) < 0.22 && (g.h - library::DECK).abs() < 0.03,
+                    "expected {target:?}, got {:?} at {}",
+                    g.p,
+                    g.h
+                );
+            }
+            g.nearby_solids(&scene);
+            advance(&mut g, 60, 7.7, false);
+            let x = (g.p - library::CENTER).x.abs();
+            assert!((36.25..library::WING_EDGE).contains(&x), "outside {x}");
+        }
+    }
+
+    #[test]
+    fn library_wing_guidance_reaches_the_portal_from_reading_aisles() {
+        let scene = world();
+        for (x, z, goal) in [
+            (35.7, 17.8, 2),
+            (-27.1, -24., 0),
+            (24.3, -13., 0),
+            (-31.7, 8.5, 2),
+        ] {
+            let mut g = Game {
+                p: library::CENTER + pt(x, z),
+                h: library::DECK,
+                goal,
+                ..Default::default()
+            };
+            g.library.open = true;
+            g.library.step(1.);
+            let side = if goal == 0 { 1. } else { -1. };
+            for _ in 0..1800 {
+                if (g.p - library::CENTER).y * side > 35.4 {
+                    break;
+                }
+                g.navigate(&scene.walls);
+                let delta = g.path[1] - g.p;
+                g.face = delta.x.atan2(-delta.y);
+                g.nearby_solids(&scene);
+                advance(&mut g, 1, 4.2, false);
+            }
+            assert!(
+                (g.p - library::CENTER).y * side > 35.4,
+                "from {x} {z}, stalled at {:?} via {:?}",
+                g.p,
+                g.path
+            );
+        }
+    }
+    #[test]
+    fn library_gallery_has_two_walkable_stairs_and_a_continuous_balcony() {
+        let scene = world();
+        for sign in [-1., 1.] {
+            for pace in [4.2, 7.7] {
+                let mut g = Game {
+                    p: library::CENTER + pt(sign * 8.52, -11.15),
+                    h: library::DECK,
+                    ..Default::default()
+                };
+                let mut walk = |x: f32, z: f32, dh: f32| {
+                    let target = library::CENTER + pt(sign * x, z);
+                    let delta = target - g.p;
+                    g.face = delta.x.atan2(-delta.y);
+                    let frames = (delta.length() * 60. / pace).round() as usize;
+                    for i in (0..frames).step_by(24) {
+                        g.nearby_solids(&scene);
+                        advance(&mut g, 24.min(frames - i), pace, false);
+                    }
+                    assert!(
+                        g.p.distance(target) < 0.23 && (g.h - library::DECK - dh).abs() < 0.22,
+                        "expected {target:?} at +{dh}, got {:?} at {} ({pace} m/s)",
+                        g.p,
+                        g.h
+                    );
+                };
+                walk(8.52, 2.84, 5.10);
+                walk(13.95, 2.84, 5.10);
+                walk(13.95, -18.90, 5.10);
+                walk(-13.95, -18.90, 5.10);
+                walk(-13.95, 2.84, 5.10);
+                walk(-8.52, 2.84, 5.10);
+                walk(-8.52, -11.15, 0.);
+            }
+        }
+    }
+    #[test]
     fn stairways_reach_the_raised_doors_from_both_squares() {
         let s = world();
-        for side in [-1., 1.] {
+        for (side, x) in [
+            (-1., -library::NORTH_STAIR_X),
+            (-1., library::NORTH_STAIR_X),
+            (1., -6.2),
+            (1., 6.2),
+        ] {
             for pace in [4.2, 7.7] {
                 let mut g = Game {
                     p: library::CENTER + pt(0., side * library::ARRIVAL),
-                    face: if side > 0. { 0. } else { PI },
                     ..Default::default()
                 };
-                let walk = |g: &mut Game| {
-                    for _ in 0..11 {
+                let walk = |g: &mut Game, frames: usize| {
+                    for i in (0..frames).step_by(40) {
                         g.nearby_solids(&s);
-                        advance(g, 40, pace, false);
+                        advance(g, (frames - i).min(40), pace, false);
                     }
                 };
-                walk(&mut g);
+                let walk_to = |g: &mut Game, target: Vec2| {
+                    let delta = library::CENTER + target - g.p;
+                    g.face = delta.x.atan2(-delta.y);
+                    walk(g, (delta.length() * 60. / pace).round() as usize);
+                    assert!(
+                        g.p.distance(library::CENTER + target) < 0.2,
+                        "{target:?} at {:?}",
+                        g.p
+                    );
+                };
+                let (lower, upper, doorway) = if side > 0. {
+                    (
+                        pt(x, library::NAME_END + 1.),
+                        pt(x, library::APRON - 1.),
+                        pt(0., 37.),
+                    )
+                } else {
+                    (
+                        pt(x, -library::ARRIVAL),
+                        pt(x, library::NORTH_LANDING_Z),
+                        pt(0., library::NORTH_LANDING_Z),
+                    )
+                };
+                walk_to(&mut g, lower);
+                walk_to(&mut g, upper);
+                walk_to(&mut g, doorway);
+                g.face = if side > 0. { 0. } else { PI };
+                walk(&mut g, 440);
                 assert!(
                     (g.h - library::DECK).abs() < 0.01 && g.library_hint().is_some(),
                     "{:?} {}",
@@ -2511,11 +2654,104 @@ mod tests {
                     g.h
                 );
                 assert!(g.library_action());
-                g.face += PI;
-                walk(&mut g);
+                walk_to(&mut g, doorway);
+                walk_to(&mut g, upper);
+                walk_to(&mut g, lower);
+                walk_to(&mut g, pt(0., side * library::ARRIVAL));
                 assert_eq!(g.h, 0.);
                 assert!((g.p - library::CENTER).y * side > library::STAIR_END);
             }
+        }
+    }
+    #[test]
+    fn south_library_exit_guidance_leads_from_the_hall_to_the_square() {
+        let scene = world();
+        follow_library_exit(&scene, pt(0., 23.), library::DECK, 0, 1000);
+    }
+    #[test]
+    fn north_library_exit_guidance_uses_the_stairs_from_both_levels() {
+        let scene = world();
+        follow_library_exit(&scene, pt(0., 29.), library::DECK, 2, 4000);
+        for side in [-1., 1.] {
+            follow_library_exit(&scene, pt(side * 8., -49.), library::DECK, 2, 2800);
+            follow_library_exit(&scene, pt(side * 42., -55.9), 2.7, 2, 1800);
+            follow_library_exit(&scene, pt(side * 2., -56.), 0.9, 2, 1800);
+            follow_library_exit(&scene, pt(side * 30., -49.), 0., 2, 2000);
+        }
+    }
+    fn follow_library_exit(scene: &Scene, start: Vec2, h: f32, goal: usize, frames: usize) {
+        let mut g = Game {
+            p: library::CENTER + start,
+            h,
+            goal,
+            ..Default::default()
+        };
+        g.library.open = true;
+        g.library.step(1.);
+        for _ in 0..frames {
+            g.navigate(&scene.walls);
+            let delta = g.path[1] - g.p;
+            g.face = delta.x.atan2(-delta.y);
+            g.nearby_solids(scene);
+            advance(&mut g, 1, 4.2, false);
+            let q = g.p - library::CENTER;
+            if goal == 2 && h >= library::DECK * 0.5 && (-library::STAIR_END..-53.).contains(&q.y) {
+                assert!((q.x.abs() - library::NORTH_STAIR_X).abs() < library::NORTH_STAIR_HALF);
+                if start.x != 0. {
+                    assert_eq!(q.x.signum(), start.x.signum());
+                }
+            }
+            if g.p.distance(stop(goal)) < 0.5 {
+                assert_eq!(g.h, 0.);
+                return;
+            }
+        }
+        panic!("from {start:?}, stalled at {:?} via {:?}", g.p, g.path);
+    }
+    #[test]
+    fn north_library_short_steps_reach_the_inscription_but_not_the_hall() {
+        let scene = world();
+        for x in [-14., 0., 14.] {
+            for pace in [4.2, 7.7] {
+                let mut g = Game {
+                    p: library::CENTER + pt(x, -library::ARRIVAL),
+                    face: PI,
+                    ..Default::default()
+                };
+                for _ in 0..11 {
+                    g.nearby_solids(&scene);
+                    advance(&mut g, 40, pace, false);
+                }
+                let q = g.p - library::CENTER;
+                if x == 0. {
+                    assert!((q.y + library::STAIR_END).abs() < 0.5, "{q:?}");
+                    assert_eq!(g.h, 0.);
+                } else {
+                    assert!((-54. ..-52.).contains(&q.y), "{q:?}");
+                    assert!((g.h - 0.9).abs() < 0.01);
+                }
+            }
+        }
+    }
+    #[test]
+    fn south_library_inscription_blocks_the_central_approach() {
+        let s = world();
+        for pace in [4.2, 7.7] {
+            let mut g = Game {
+                p: library::CENTER + pt(0., library::ARRIVAL),
+                face: 0.,
+                ..Default::default()
+            };
+            for _ in 0..11 {
+                g.nearby_solids(&s);
+                advance(&mut g, 40, pace, false);
+            }
+            let q = g.p - library::CENTER;
+            assert!(
+                q.x.abs() < 0.1 && (library::NAME_END..library::NAME_END + 0.5).contains(&q.y),
+                "{q:?}"
+            );
+            assert!(g.h > 0. && g.h < library::DECK);
         }
     }
     #[test]

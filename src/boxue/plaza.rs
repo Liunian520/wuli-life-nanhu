@@ -3,7 +3,7 @@ use super::*;
 const PALE: u32 = 0xd4c7b4;
 const STONE_JOINT: u32 = 0x968577;
 const INLAY: u32 = 0xbba490;
-const WALK: u32 = 0xc7bcae;
+const WALK: u32 = 0xdedcd5;
 
 fn pave(s: &mut Scene, x: f32, z: f32, w: f32, d: f32, y: f32, col: u32) {
     let p = vec3(x, y, z);
@@ -249,6 +249,15 @@ const TREE_ROWS: [f32; 10] = [
     -203., -195.5, -188., -142., -134., -126., -118., -106., -98., -90.,
 ];
 const RECTANGLES: [(f32, f32); 3] = [(-195.75, 24.5), (-139.7, 11.6), (-97., 21.5)];
+// The lower drives have short returns next to the library. Keep the clear
+// crosswalk in front of the two side stairs, including the western offset.
+fn drive_bed(z: f32, side: f32) -> (f32, f32) {
+    if z > -100. && side > 0. {
+        (62.65, 19.5)
+    } else {
+        (58.6, 27.6)
+    }
+}
 fn extent(z: f32, side: f32) -> f32 {
     if z < -100. {
         13.5
@@ -283,18 +292,26 @@ pub(crate) fn beds(out: &mut Vec<campus::Bed>) {
         for z in access::DRIVES {
             for sign in [-1., 1.] {
                 let w = extent(z, sign);
-                add(58.6, z + sign * (4.28 + w) * 0.5, 27.6, w - 4.28);
+                let (x, span) = drive_bed(z, sign);
+                add(x, z + sign * (4.28 + w) * 0.5, span, w - 4.28);
             }
             add(45.76, z, 1.95, 8.5);
         }
         for z in [-203.5, -188.] {
             add(13.6, z, 13.1, 7.8);
         }
+        // Narrow grass strips alternate with stone seats around the open
+        // paved rectangle. The gaps all the way through are intentional.
+        for z in MAST_Z {
+            for dz in [-12., -4., 4., 12.] {
+                add(MAST_X, z + dz, 1.88, 6.5);
+            }
+        }
     }
 }
 
-fn lawn(s: &mut Scene, x: f32, z: f32, w: f32, d: f32) {
-    let t = if w > 9. { 0.86 } else { 0.54 };
+fn tree_box(s: &mut Scene, x: f32, z: f32, j: usize) {
+    let (w, d, t) = (4.8, 5.4, 0.54);
     for k in [-1., 1.] {
         hedge(s, x, z + k * (d - t - 0.36) * 0.5, w - 0.36, t, 0.53);
         hedge(
@@ -306,6 +323,14 @@ fn lawn(s: &mut Scene, x: f32, z: f32, w: f32, d: f32) {
             0.53,
         );
     }
+    // Stone tree collars and clipped hedging around the outer double rows.
+    // Raise the trunk with the crown of the planted bed, not the pavement.
+    s.origin.y = campus::grade(pt(x, z));
+    s.cube(x, 0.12, z, 2.64, 0.24, 2.64, 0xb0ab9e);
+    s.floor(x, z, 2.27, 2.27, 0.246, 0x615644);
+    s.origin.y += 0.24;
+    s.scaled_tree(x, z, [1, 4, 7, 5, 4][j % 5], 0.59);
+    s.origin.y = 0.;
 }
 
 // The planting strip on each side of a ramp ends before its flared mouth.
@@ -329,17 +354,22 @@ fn planting(s: &mut Scene, k: f32) {
     hedge(s, k * 57.5, -122., 0.62, 10., 0.62);
     hedge(s, k * 34., -207.2, 13., 0.83, 0.55);
     hedge(s, k * 51.5, -128.7, 12.2, 0.83, 0.55);
-    for (z, d) in RECTANGLES {
-        lawn(s, k * 51.5, z, 13., d);
+    // On the October 2026 aerial the inner lawns are open turf. The two
+    // closest to the library contain a small grid of young trees.
+    for x in [47.85, 55.15] {
+        for (i, z) in [-104.8, -99.6, -94.4, -89.2].into_iter().enumerate() {
+            let p = pt(k * x, z);
+            s.origin.y = campus::grade(p);
+            s.oval(p.x, 0.03, z, 0.61, 0.61, 0x736245);
+            s.scaled_tree(p.x, z, [4, 1, 7, 0][i], 0.32);
+            s.origin.y = 0.;
+        }
     }
     // Adjacent double rows are small clipped trees. The taller and denser
     // row at the road has real breaks for the four vehicle approaches.
     for x in [62., 69.] {
         for (j, z) in TREE_ROWS.into_iter().enumerate() {
-            lawn(s, k * x, z, 4.8, 5.4);
-            s.origin.y = campus::grade(pt(k * x, z));
-            s.scaled_tree(k * x, z, [1, 4, 7, 5, 4][(j + x as usize) % 5], 0.63);
-            s.origin.y = 0.;
+            tree_box(s, k * x, z, j + x as usize);
         }
     }
     for (j, z) in [
@@ -357,22 +387,15 @@ fn planting(s: &mut Scene, k: f32) {
         for side in [-1., 1.] {
             let width = extent(z, side);
             let center = z + side * (4.28 + width) * 0.5;
-            hedge(s, k * 58.6, z + side * (width - 0.59), 27.15, 0.84, 0.62);
-            hedge(s, k * 58.6, z + side * 4.89, 27.1, 0.74, 0.71);
-            for x in [45.42, 71.78] {
+            let (x, span) = drive_bed(z, side);
+            hedge(s, k * x, z + side * 4.89, span - 0.5, 0.74, 0.71);
+            for x in [x - span * 0.5 + 0.62, x + span * 0.5 - 0.62] {
                 hedge(s, k * x, center, 0.77, width - 5.1, 0.66);
             }
             if width > 10. {
-                for i in 0..6 {
-                    let x = k * (47.8 + 4.22 * i as f32);
-                    shrub(
-                        s,
-                        pt(x, z + side * (if i % 2 == 0 { 7.4 } else { 9.7 })),
-                        1.23,
-                        i,
-                    );
-                }
-                hedge(s, k * 57.8, z + side * 11., 22., 0.97, 0.64);
+                // The ridged glazing sits in a low, square clipped border.
+                hedge(s, k * 54.1, z + side * 9.95, 16.9, 0.85, 0.55);
+                hedge(s, k * 61.98, z + side * 7.42, 0.85, 4.26, 0.55);
             }
         }
         hedge(s, k * 45.69, z, 1.07, 8.56, 0.81);
@@ -384,7 +407,6 @@ fn planting(s: &mut Scene, k: f32) {
     {
         street_tree(s, k * x, -209.26, j);
     }
-    hedge(s, k * 29.5, -67.9, 16.4, 2.85, 0.82);
     access::build(s, k);
 }
 
@@ -399,12 +421,55 @@ fn promenade(s: &mut Scene, k: f32) {
         s.wall(x, z, 0.84, 0.84);
         s.cube(x, 0.23, z, 0.84, 0.46, 0.84, BASE);
         s.rod(vec3(x, 0.4, z), vec3(x, 15.45, z), 0.17, 0.064, 0xf2f1e6, 8);
-        s.cube(x, 15.51, z, 0.26, 0.21, 0.26, FRAME);
-        s.cube(x, 15.27, z, 0.34, 0.15, 0.34, 0xfff4cb);
-        for t in [-12., -4., 4., 12.] {
-            s.cube(x, 0.17, z + t, 1.12, 0.34, 4.9, 0xdad3c4);
-            hedge(s, x, z + t, 1., 4.7, 0.57);
+        s.cube(x, 15.51, z, 0.26, 0.21, 0.26, WHITE);
+        for side in [-1., 1.] {
+            // White, paired lamp heads with downward-facing luminous panels.
+            s.cube(x + side * 0.32, 15.24, z, 0.63, 0.082, 0.09, WHITE);
+            s.cube(x + side * 0.65, 15.27, z, 0.42, 0.18, 0.75, WHITE);
+            s.cube(x + side * 0.65, 15.16, z, 0.34, 0.06, 0.62, 0xfff4cb);
         }
+        // Pale slab seats on the inner edge of the grass strips. Leave
+        // breaks for walking from the colonnade into the square.
+        for t in [-8., 8.] {
+            s.cube(x, 0.19, z + t, 1.6, 0.38, 1.09, BASE);
+            s.cube(x, 0.42, z + t, 1.86, 0.09, 1.33, TRIM);
+        }
+    }
+}
+
+// The three unequal masts stand on the small stepped plinth between the
+// four northern lawn panels. The October overview shows bare poles.
+fn flag_court(s: &mut Scene) {
+    let z = -195.75;
+    for i in 0..3 {
+        let inset = 0.62 * i as f32;
+        s.cube(
+            0.,
+            0.09 + 0.18 * i as f32,
+            z,
+            6.4 - inset,
+            0.18,
+            3.18 - inset,
+            WALK,
+        );
+    }
+    s.cube(0., 0.69, z, 4.9, 0.3, 1.09, 0x918c81);
+    s.cube(0., 0.88, z, 5., 0.08, 1.22, WHITE);
+    s.wall(0., z, 5., 1.22);
+    for i in [-1., 0., 1.] {
+        let x = i * 1.92;
+        let top = if i == 0. { 14.4 } else { 13.36 };
+        s.cube(x, 1.03, z, 0.37, 0.22, 0.37, FRAME);
+        s.rod(vec3(x, 1.14, z), vec3(x, top, z), 0.105, 0.047, 0xd3d6d5, 8);
+        s.rod(
+            vec3(x - 0.16, 1.43, z),
+            vec3(x - 0.085, top - 0.12, z),
+            0.012,
+            0.012,
+            FRAME,
+            4,
+        );
+        s.ball(vec3(x, top, z), Vec3::splat(0.087), 0xb5ada0);
     }
 }
 
@@ -427,9 +492,29 @@ fn square(s: &mut Scene) {
 pub fn plaza_and_forecourt(s: &mut Scene) {
     forecourt(s);
     square(s);
+    flag_court(s);
     for k in [-1., 1.] {
         promenade(s, k);
         planting(s, k);
+    }
+}
+
+#[test]
+fn open_square_connects_both_library_stairs() {
+    let mut scene = Scene::default();
+    plaza_and_forecourt(&mut scene);
+    assert!(!clear(&scene.walls, pt(0., -195.75), 0.1));
+    for x in -48..=42 {
+        let p = pt(x as f32, -68.);
+        assert!(clear(&scene.walls, p, 1.1));
+        assert_eq!(campus::grade(p) + access::grade(p), 0.);
+    }
+    for x in -34..=34 {
+        for z in -176..=-72 {
+            let p = pt(x as f32, z as f32);
+            assert_eq!(campus::grade(p) + access::grade(p), 0.);
+            assert!(clear(&scene.walls, p, 1.0), "obstruction at {p:?}");
+        }
     }
 }
 

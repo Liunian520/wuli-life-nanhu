@@ -5,6 +5,7 @@ use crate::wardrobe::{GLOVES, SKINS};
 
 const PARTS: [&str; 3] = ["手套", "刀皮", "刀型"];
 const PREVIEW: Rect = Rect::new(24., 149., 544., 308.);
+const COMPARE: Rect = Rect::new(200., 160., 126., 44.);
 const INSPECT: Rect = Rect::new(442., 160., 114., 44.);
 const ZOOM: Rect = Rect::new(335., 160., 100., 44.);
 const RESTORE: Rect = Rect::new(590., 585., 130., 49.);
@@ -189,7 +190,9 @@ impl Fitting {
             msg.clear();
             self.inspect = None;
         }
-        if pressed(V) || hit(ZOOM) {
+        if hit(COMPARE) {
+            self.drag = None;
+        } else if pressed(V) || hit(ZOOM) {
             self.detail = !self.detail;
             self.inspect = None;
             self.drag = None;
@@ -220,7 +223,8 @@ impl Fitting {
                 self.inspect = None;
             }
         }
-        self.compare = input.compare;
+        self.compare =
+            input.compare || (input.down && self.drag.is_none() && COMPARE.contains(input.local));
         self.draft = Some(look);
         if self.compare {
             return;
@@ -260,6 +264,13 @@ impl Fitting {
         } else {
             self.stage.worn(l, PREVIEW, viewed, frame);
         }
+        button(
+            l,
+            f,
+            COMPARE,
+            "按住对比",
+            if self.compare { MINT } else { TILE },
+        );
         button(
             l,
             f,
@@ -426,11 +437,11 @@ impl Fitting {
         let caption = if !msg.is_empty() {
             msg
         } else if self.compare {
-            "松开 C 返回试穿"
+            "松开返回试穿"
         } else if active {
             "选择任意款式，免费试穿"
         } else {
-            "按住 C 对比已装备外观"
+            "按住对比查看已装备外观"
         };
         l.text(
             f,
@@ -440,7 +451,18 @@ impl Fitting {
             16.,
             c(if msg.is_empty() { PALE } else { SUN }),
         );
-        l.text(f, "Q / E 切换部位    W / S 挑选", text_x, 629., 14., c(DIM));
+        l.text(
+            f,
+            if controls::touch_screen() {
+                "点部位和款式试穿，按住对比"
+            } else {
+                "Q / E 切换部位    W / S 挑选"
+            },
+            text_x,
+            629.,
+            14.,
+            c(DIM),
+        );
         button(l, f, RESTORE, "恢复   R", TILE);
         let (title, color) = if active {
             ("已装备".into(), TILE)
@@ -527,6 +549,19 @@ mod tests {
     }
     fn key(d: &mut Depot, g: &mut Game, k: KeyCode) {
         assert!(!d.act(g, Vec2::ZERO, false, false, 0., |x| x == k));
+    }
+    #[test]
+    fn hold_comparison_releases_without_purchase() {
+        let (mut d, mut g) = setup();
+        let before = (g.store, g.extraction_bank);
+        click(&mut d, &mut g, card(1));
+        let draft = d.room.draft;
+        click(&mut d, &mut g, COMPARE);
+        assert!(d.room.compare);
+        d.act(&mut g, COMPARE.center(), false, false, 0., |_| false);
+        assert!(!d.room.compare);
+        assert_eq!(d.room.draft, draft);
+        assert_eq!((g.store, g.extraction_bank), before);
     }
     #[test]
     fn preview_drag_compare_restore_and_cancel_leave_inventory_untouched() {

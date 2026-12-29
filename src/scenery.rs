@@ -1,7 +1,7 @@
 //! Scenic sky dome, seasonal garden & lake flora, hero art sculptures, campus
 //! street props, and animated wildlife rendered with WebGL1-safe `#version 100`
 //! shaders that match `campus.frag` lighting and atmospheric fog.
-use crate::{boxue, campus, lake, landmarks, pt, xyz};
+use crate::{boxue, campus, lake, landmarks, library, pt, xyz};
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Comparison, CullFace, Equation, PipelineParams,
     UniformDesc, UniformType,
@@ -676,7 +676,7 @@ impl SceneryData {
         };
 
         // 1. Houde Square main flowerbeds (matching `library/houde.rs`).
-        let lib_x = -3.25_f32;
+        let lib_x = library::CENTER.x;
         for (side_idx, k) in [-1.0_f32, 1.0].iter().enumerate() {
             let bx = lib_x + k * 42.4;
             for i in 0..14 {
@@ -758,7 +758,12 @@ impl SceneryData {
                 let ax = 52.5 + r * 2.7;
                 let az = 48.0 + r * 3.0;
                 let h = (5.0 - r) * 1.08 + 0.25;
-                let w = ax + 2.7 - 20.65;
+                let corner = if library::LANTERN_LEVELS.contains(&level) {
+                    2.7
+                } else {
+                    0.
+                };
+                let w = ax + 2.7 - 20.65 - corner;
                 let count = ((w - 2.0) / 5.4).floor().max(2.0) as usize;
                 for j in 0..count {
                     let frac = (j as f32 + 0.5) / count as f32;
@@ -767,8 +772,8 @@ impl SceneryData {
                     let h_r = hash_unit(1200 + (side_idx * 41 + level * 13 + j * 7) as u32);
                     push_flora(
                         vec3(x, h, z),
-                        2.1 + h_r * 0.5,
-                        1.45 + h_r * 0.65,
+                        1.8 + h_r * 0.5,
+                        0.55 + h_r * 0.45,
                         h_r * TAU,
                         GardenKind::from_idx(level + j),
                         0xffffff,
@@ -779,22 +784,7 @@ impl SceneryData {
 
         // 2. Boxue Promenade side beds (`z = -208..-90, |x| >= 11.5`) & 4 forecourt shrub edges.
         for (side_idx, k) in [-1.0_f32, 1.0].iter().enumerate() {
-            // Inner Promenade beds near z = -203.5 and -188.0 (`|x| = 12..19`).
-            for (bi, bz) in [-203.5_f32, -188.0].into_iter().enumerate() {
-                for j in 0..3 {
-                    let x = k * (12.2 + j as f32 * 3.1);
-                    let p = pt(x, bz);
-                    let h_r = hash_unit(1500 + (side_idx * 19 + bi * 7 + j * 3) as u32);
-                    push_flora(
-                        xyz(p, ground(p)),
-                        2.15 + h_r * 0.5,
-                        1.5 + h_r * 0.6,
-                        h_r * TAU,
-                        GardenKind::from_idx(bi + j + side_idx),
-                        0xffffff,
-                    );
-                }
-            }
+            // Keep the four turf panels beside the flag plinth clear.
             // Mid beds around `x = ±34.0` (avoid stair opening at `z = -202`).
             for z in [-206.6_f32, -196.2, -191.2, -185.6] {
                 for dx in [-4.0_f32, 4.0] {
@@ -812,28 +802,8 @@ impl SceneryData {
                     );
                 }
             }
-            // Outer Boxue beds at `x = ±51.5`.
-            for (ri, (z_mid, depth)) in [(-195.75_f32, 24.5_f32), (-139.7, 11.6), (-97.0, 21.5)]
-                .into_iter()
-                .enumerate()
-            {
-                let count = (depth / 5.5).round().max(2.0) as usize;
-                for j in 0..count {
-                    let z = z_mid - depth * 0.36
-                        + depth * 0.72 * (j as f32 / (count - 1).max(1) as f32);
-                    let x = k * (51.5 + if j % 2 == 0 { -2.4 } else { 2.4 });
-                    let p = pt(x, z);
-                    let h_r = hash_unit(2100 + (side_idx * 47 + ri * 17 + j * 11) as u32);
-                    push_flora(
-                        xyz(p, ground(p)),
-                        2.35 + h_r * 0.65,
-                        1.65 + h_r * 0.8,
-                        h_r * TAU,
-                        GardenKind::from_idx(ri + j + side_idx * 2),
-                        0xffffff,
-                    );
-                }
-            }
+            // Shrubs flank each glazed stair. The lawns beyond them
+            // remain open, with the young trees baked into boxue::plaza.
             for z in [-127.8_f32, -114.8] {
                 let p = pt(k * 51.5, z);
                 let h_r = hash_unit(2400 + (z.abs() as u32) + side_idx as u32 * 23);
@@ -1057,19 +1027,18 @@ impl SceneryData {
         }
 
         // 9. Iconic hero sculptures on tiered stone plinths.
+        let square_art = |side| {
+            let p = library::sculpture_pos(side);
+            SculptureSpot {
+                pos: xyz(p, ground(p)),
+                yaw: 0.,
+                scale: library::SCULPTURE_SCALE,
+                whale: side < 0.,
+            }
+        };
         let sculptures = vec![
-            SculptureSpot {
-                pos: xyz(pt(-19.8, 65.5), ground(pt(-19.8, 65.5))),
-                yaw: 0.08,
-                scale: 1.0,
-                whale: true,
-            },
-            SculptureSpot {
-                pos: xyz(pt(13.3, 65.5), ground(pt(13.3, 65.5))),
-                yaw: -0.08,
-                scale: 1.0,
-                whale: false,
-            },
+            square_art(-1.),
+            square_art(1.),
             SculptureSpot {
                 pos: xyz(pt(100.8, -382.5), ground(pt(100.8, -382.5))),
                 yaw: -0.45,
@@ -1086,7 +1055,7 @@ impl SceneryData {
         for k in [-1.0_f32, 1.0] {
             for off in [12.6_f32, 36.6, 60.6] {
                 let x = lib_x + k * off;
-                let z = 79.8;
+                let z = library::STREET_Z;
                 banners.push(BannerSpot {
                     pole: vec3(x, 2.7, z),
                     arm_dir: pt(k, 0.0),
@@ -1095,38 +1064,27 @@ impl SceneryData {
                     has_pole: false,
                     pole_top: 5.64,
                 });
-                halos.push(HaloSpot {
-                    pos: vec3(x, 5.58, z + 0.72),
-                    size: 1.85,
-                    alpha: 0.42,
-                    color: 0xffdf9a,
-                });
+                for side in [-1., 1.] {
+                    halos.push(HaloSpot {
+                        pos: library::lamp_glow(x, side),
+                        size: 1.36,
+                        alpha: 0.36,
+                        color: 0xffdf9a,
+                    });
+                }
             }
-            // Library stair light posts (`x = -3.25 ± 10.57, z = 49.0, 58.0`).
-            for z in [49.0_f32, 58.0] {
-                let z_rel = z + 1.0;
-                let run = 15.0 / 36.0;
-                let step = ((63.0 - z_rel) / run).ceil().clamp(0.0, 36.0);
-                let base_y = (5.4 / 36.0) * step;
-                let x = lib_x + k * 10.57;
-                banners.push(BannerSpot {
-                    pole: vec3(x, base_y + 2.35, z),
-                    arm_dir: pt(k, 0.0),
-                    w: 0.92,
-                    h: 1.85,
-                    has_pole: false,
-                    pole_top: base_y + 5.88,
-                });
+            // South stair lamps. No banners suspended in the gaps between posts.
+            for post in library::stair_posts(k) {
                 halos.push(HaloSpot {
-                    pos: vec3(x - k * 0.14, base_y + 5.1, z),
-                    size: 1.65,
+                    pos: xyz(library::CENTER, 5.1) + post + Vec3::Z * 0.14,
+                    size: 1.34,
                     alpha: 0.38,
                     color: 0xffe4aa,
                 });
             }
-            // Boxue Promenade avenue posts (`x = ±11.2, z = -182, -152, -122, -92`).
-            for z in [-182.0_f32, -152.0, -122.0, -92.0] {
-                let x = k * 11.2;
+            // Set the short campus banners and lamps on the outer path.
+            for z in [-180.0_f32, -147.0, -110.0, -86.0] {
+                let x = k * 58.85;
                 banners.push(BannerSpot {
                     pole: vec3(x, 2.75, z),
                     arm_dir: pt(k, 0.0),
@@ -1142,19 +1100,9 @@ impl SceneryData {
                     color: 0xffe2a0,
                 });
             }
-            // Boxue flag masts (`x = ±37.5, z = -157, -125, -93`).
+            // The tall lights already carry the fabric in identity::Signs.
             for z in boxue::MAST_Z {
                 let x = k * boxue::MAST_X;
-                for dir_x in [-1.0_f32, 1.0] {
-                    banners.push(BannerSpot {
-                        pole: vec3(x, 6.2, z),
-                        arm_dir: pt(dir_x, 0.0),
-                        w: 1.45,
-                        h: 3.1,
-                        has_pole: false,
-                        pole_top: 15.45,
-                    });
-                }
                 halos.push(HaloSpot {
                     pos: vec3(x, 15.27, z),
                     size: 2.75,
@@ -1186,10 +1134,10 @@ impl SceneryData {
 
         // 11. Six double-sided wooden student club bulletin boards.
         let boards = [
-            (pt(-19.2, 74.5), 0.22),
-            (pt(12.7, 74.5), -0.22),
-            (pt(-22.0, -138.0), FRAC_PI_2 - 0.14),
-            (pt(22.0, -138.0), -FRAC_PI_2 + 0.14),
+            (pt(lib_x - 23.9, 78.1), 0.22),
+            (pt(lib_x + 23.9, 78.1), -0.22),
+            (pt(-43.65, -138.0), FRAC_PI_2),
+            (pt(43.65, -138.0), -FRAC_PI_2),
             (pt(-386.5, 69.5), 0.25),
             (pt(95.5, -334.0), -0.35),
         ]
@@ -1218,12 +1166,12 @@ impl SceneryData {
 
         // 13. Slatted redwood park benches beside Boxue terraces and Longyun Lake walks.
         let benches = [
-            (pt(-24.8, -162.0), FRAC_PI_2),
-            (pt(-24.8, -140.0), FRAC_PI_2),
-            (pt(-24.8, -108.0), FRAC_PI_2),
-            (pt(24.8, -162.0), -FRAC_PI_2),
-            (pt(24.8, -140.0), -FRAC_PI_2),
-            (pt(24.8, -108.0), -FRAC_PI_2),
+            (pt(-39.4, -162.0), FRAC_PI_2),
+            (pt(-39.4, -140.0), FRAC_PI_2),
+            (pt(-39.4, -108.0), FRAC_PI_2),
+            (pt(39.4, -162.0), -FRAC_PI_2),
+            (pt(39.4, -140.0), -FRAC_PI_2),
+            (pt(39.4, -108.0), -FRAC_PI_2),
             (pt(-19.5, -194.0), FRAC_PI_2),
             (pt(19.5, -194.0), -FRAC_PI_2),
             (pt(-44.0, -372.0), -0.32),
@@ -1763,7 +1711,7 @@ fn emit_solids(
             0xb89652,
         );
     }
-    // Slender lamp posts for Boxue Promenade banner posts (no mesh exists at x = ±11.2).
+    // Slender lamp posts on the outer walk by the double tree rows.
     for bn in &data.banners {
         if bn.has_pole
             && in_view(

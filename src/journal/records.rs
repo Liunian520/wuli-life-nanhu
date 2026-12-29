@@ -1,8 +1,11 @@
-//! Keep medals and personal bests separate from the optional native solo balance. Value 0 means no time yet.
+//! Keep medals and personal bests separate from the single-player inventory. Value 0 means no time yet.
 use super::*;
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
+    fn nanhu_bank_load(out: *mut u8, capacity: usize) -> i32;
+    fn nanhu_bank_save(ptr: *const u8, len: usize);
+    safe fn nanhu_bank_invalid();
     fn nanhu_record(i: u32) -> u32;
     fn nanhu_store(badges: u32, lap: u32, trial: u32) -> i32;
 }
@@ -28,9 +31,41 @@ fn write(row: [u32; 3]) -> std::io::Result<()> {
     std::fs::rename(temp, file)?;
     Ok(())
 }
-#[cfg(not(target_arch = "wasm32"))]
 type StockRow = (u32, crate::armory::Armory);
 impl Game {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn load_web_bank(&mut self) -> Option<StockRow> {
+        // Even 54 maximum-width u32s plus the version fit in 1 KiB.
+        let mut buf = [0u8; 1024];
+        // SAFETY: The synchronous host copies at most buf.len() bytes.
+        let n = unsafe { nanhu_bank_load(buf.as_mut_ptr(), buf.len()) };
+        if n != 0 {
+            let row = buf
+                .get(..n as usize)
+                .and_then(|v| std::str::from_utf8(v).ok())
+                .and_then(crate::armory::Armory::decode);
+            let Some(row) = row else {
+                nanhu_bank_invalid();
+                self.stash_warning = true;
+                return None;
+            };
+            (self.extraction_bank, self.store) = row;
+        }
+        self.stash_warning = false;
+        Some((self.extraction_bank, self.store))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn sync_web_bank(&self, last: &mut Option<StockRow>) {
+        let row = (self.extraction_bank, self.store);
+        if last.is_some_and(|previous| previous != row) {
+            let text = self.store.encode(self.extraction_bank);
+            // SAFETY: JS copies the string before returning. It owns retries.
+            unsafe { nanhu_bank_save(text.as_ptr(), text.len()) };
+            *last = Some(row);
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn load_bank(&mut self) -> Option<(std::path::PathBuf, SaveState<StockRow>)> {
         self.read_store(path()?.with_file_name("extraction-v3.txt"))

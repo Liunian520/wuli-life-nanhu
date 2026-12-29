@@ -101,6 +101,21 @@ fn center(l: &Layout, f: &Font, name: &str, x: f32, y: f32, px: f32, col: u32) {
     );
 }
 fn button(l: &Layout, f: &Font, r: Rect, label: &str, fill: u32) {
+    // Separate keyboard shortcuts from labels on the touch layout.
+    let label = if controls::touch_screen() {
+        label
+            .rsplit_once("  ")
+            .and_then(|(text, shortcut)| {
+                matches!(
+                    shortcut,
+                    "V" | "F" | "X" | "R" | "B" | "E" | "O" | "Esc" | "Enter"
+                )
+                .then_some(text.trim_end())
+            })
+            .unwrap_or(label)
+    } else {
+        label
+    };
     let hot = r.contains(l.local(mouse_position().into()));
     let center_pt = r.center();
     l.rect(r, c(fill));
@@ -388,6 +403,8 @@ impl Depot {
             self.msg.as_str()
         } else if self.section == 0 {
             "成功撤离带回装备和剩余物资。失败损失带入物品，近战武器永久保留。"
+        } else if controls::touch_screen() {
+            "点选物品查看详情，拖动预览可旋转。"
         } else if self.section == 7 {
             "解锁后永久保留，可随时换装。按 3 切刀，F 检视，按住连续检视。"
         } else {
@@ -402,7 +419,18 @@ impl Depot {
             px,
             c(if self.msg.is_empty() { PALE } else { MINT }),
         );
-        l.text(f, "A / D 分类     W / S 选择", 799., 628., 16., c(DIM));
+        l.text(
+            f,
+            if controls::touch_screen() {
+                "点分类和物品进行选择"
+            } else {
+                "A / D 分类     W / S 选择"
+            },
+            799.,
+            628.,
+            16.,
+            c(DIM),
+        );
     }
     fn loadout(&self, l: &Layout, f: &Font, g: &Game) {
         let a = &g.store;

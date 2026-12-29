@@ -40,11 +40,37 @@ fn device() -> String {
     String::from("renderer unavailable")
 }
 
+// Only stabilize the displayed number. Keep frame times and benchmarks raw.
+// Match the browser's whole-FPS readout within two frames of the active cap.
+fn fps_label(measured: f64, cap: u32) -> String {
+    if (measured.round() - f64::from(cap)).abs() <= 2. {
+        cap.to_string()
+    } else {
+        format!("{measured:.1}")
+    }
+}
+
+#[test]
+fn snaps_only_near_the_selected_limit() {
+    for cap in frame_pacing::CAPS {
+        for fps in cap - 2..=cap + 2 {
+            assert_eq!(fps_label(fps.into(), cap), cap.to_string());
+        }
+        for fps in [cap - 3, cap + 3] {
+            assert_eq!(fps_label(fps.into(), cap), format!("{fps}.0"));
+        }
+    }
+    assert_eq!(fps_label(60., 91), "60.0");
+    assert_eq!(fps_label(77.7, 91), "77.7");
+    assert_eq!(fps_label(90.4, 91), "91");
+}
+
 pub(super) struct Meter {
     renderer: String,
     visible: bool,
     start: Instant,
     frames: usize,
+    cap: u32,
     line: String,
 }
 
@@ -59,19 +85,25 @@ impl Meter {
             visible: false,
             start: Instant::now(),
             frames: 0,
+            cap: 0,
             line: String::new(),
         }
     }
 
     pub(super) fn toggle(&mut self) {
         self.visible = !self.visible;
-        self.frames = 0;
-        self.line = format!("FPS  --    /    {}", self.renderer);
+        self.cap = 0;
     }
 
-    pub(super) fn draw(&mut self, font: &Font) {
+    pub(super) fn draw(&mut self, font: &Font, fps_index: u8) {
         if !self.visible {
             return;
+        }
+        let cap = frame_pacing::CAPS[fps_index as usize];
+        if cap != self.cap {
+            self.cap = cap;
+            self.frames = 0;
+            self.line = format!("FPS  --    /    {}", self.renderer);
         }
         let now = Instant::now();
         // Measure complete intervals between draws, excluding any load that
@@ -83,7 +115,8 @@ impl Meter {
         if seconds >= 0.4 {
             let fps = self.frames as f64 / seconds;
             self.line = format!(
-                "{fps:.1} FPS    /    {:.2} ms    /    {}",
+                "{} FPS    /    {:.2} ms    /    {}",
+                fps_label(fps, cap),
                 1000. / fps,
                 self.renderer
             );

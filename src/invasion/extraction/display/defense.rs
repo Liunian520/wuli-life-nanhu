@@ -117,7 +117,8 @@ fn build(ui: &Hud<'_>, d: &Defense) {
     let track = (l.w - 502.).min(500.);
     let cell = track / 3.;
     let compact = cell < 119.;
-    let y = l.h - 96.;
+    let touch = controls::touch_screen();
+    let y = l.h - if touch { 194. } else { 96. };
     ui.surface(mid - track * 0.5, y, track, 76.);
     for (i, (key, label, short)) in [
         ("4", "两路门禁", "门禁"),
@@ -133,10 +134,12 @@ fn build(ui: &Hud<'_>, d: &Defense) {
         let active = level < 3 && d.points > 0;
         let w = if compact { cell - 12. } else { cell - 30. };
         let left = x - w * 0.5;
-        ui.key(key, left, y + 12., 22., active);
+        if !touch {
+            ui.key(key, left, y + 12., 22., active);
+        }
         ui.center(
             if compact { short } else { label },
-            x + 13.,
+            if touch { x } else { x + 13. },
             y + 29.,
             16.,
             if active { PAPER } else { MUTED },
@@ -219,7 +222,9 @@ pub(super) fn hud(r: &Raid, ui: &Hud<'_>, run: &Sortie, d: &Defense) {
         format!("剩余 {} 只", d.pending + alive)
     };
     ui.line(&count, pt(right + 16., 75.), 15., PAPER, 80., false);
-    ui.key("M", right + 97., 58., 23., false);
+    if !controls::touch_screen() {
+        ui.key("M", right + 97., 58., 23., false);
+    }
     ui.line("地图", pt(right + 126., 75.), 15., MUTED, 42., false);
     let width = (l.w - 500.).min(365.);
     if preparing {
@@ -234,7 +239,11 @@ pub(super) fn hud(r: &Raid, ui: &Hud<'_>, run: &Sortie, d: &Defense) {
             width - 50.,
         );
         let tip = if d.points > 0 {
-            "按数字键建造或升级设施"
+            if controls::touch_screen() {
+                "点「装备」建造或升级设施"
+            } else {
+                "按数字键建造或升级设施"
+            }
         } else {
             "前往博学广场，拦截两路奶蛙"
         };
@@ -271,12 +280,15 @@ pub(super) fn hud(r: &Raid, ui: &Hud<'_>, run: &Sortie, d: &Defense) {
         } else {
             "等待进入广场".to_owned()
         };
-        let y = l.h - 72.;
+        let touch = controls::touch_screen();
+        let y = l.h - if touch { 177. } else { 72. };
         ui.surface(mid - 83., y, 166., 47.);
-        ui.key("6", mid - 68., y + 12., 27., ready);
+        if !touch {
+            ui.key("6", mid - 68., y + 12., 27., ready);
+        }
         ui.center(
             &text,
-            mid + 18.,
+            if touch { mid } else { mid + 18. },
             y + 30.,
             17.,
             if ready { VIOLET } else { MUTED },

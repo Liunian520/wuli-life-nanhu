@@ -206,6 +206,129 @@ fn draw_heat_bracket(
 }
 
 impl Raid {
+    fn draw_report(&self, font: &Font) {
+        let touch = controls::touch_screen();
+        let win = self.outcome == Result::Won;
+        let (title, accent) = if win {
+            ("防卫胜利", overlay::SUN)
+        } else if self.life <= 0. {
+            ("生命耗尽", overlay::CORAL)
+        } else {
+            ("南湖校区沦陷", overlay::CORAL)
+        };
+        let report = overlay::report::Report::new(
+            font,
+            660.,
+            if touch { 316. } else { 360. },
+            touch,
+            accent,
+        );
+        let (ui, x, y) = (&report.ui, report.x, report.y);
+        let mode = if win {
+            "奶蛙入侵  /  守住南湖"
+        } else {
+            "奶蛙入侵  /  防卫失败"
+        };
+        report.heading(
+            mode,
+            title,
+            &format!("{}    ·    {}", self.major().name, self.group().weapon),
+        );
+
+        let (grade, score, integrity) = self.victory_grade();
+        let (label, value) = if win {
+            ("本局评分", format!("{grade}  {score} 分"))
+        } else {
+            (
+                "奶蛙剩余血量",
+                format!("{:.0}%", self.boss_hp_ratio() * 100.),
+            )
+        };
+        let seconds = self.fight_duration_ms().saturating_add(500) / 1000;
+        ui.tile(
+            x - 306.,
+            y + 129.,
+            612.,
+            72.,
+            9.,
+            overlay::tint(accent, 0.08),
+        );
+        for (offset, name, value, color) in [
+            (
+                -204.,
+                "战斗时长",
+                format!("{:02}:{:02}", seconds / 60, seconds % 60),
+                overlay::PAPER,
+            ),
+            (0., label, value, accent),
+            (204., "全校完整度", format!("{integrity}%"), MINT),
+        ] {
+            ui.center(name, x + offset, y + 153., 16., overlay::MUTED, 188.);
+            ui.center(&value, x + offset, y + 187., 27., color, 188.);
+        }
+        for dx in [-102., 102.] {
+            ui.tile(
+                x + dx,
+                y + 144.,
+                1.5,
+                42.,
+                0.,
+                overlay::tint(overlay::PAPER, 0.2),
+            );
+        }
+        let (intact, total) = self.intact_buildings_count();
+        let collapsed = self.collapsed_buildings_count();
+        let (frogs, students) = (self.mini_frogs_defeated(), self.students_rescued());
+        ui.center(
+            &format!("完好 {intact}/{total}    ·    坍塌 {collapsed} 处    ·    击败小奶蛙 {frogs} 只    ·    解救同学 {students} 人"),
+            x, y + 230., 17., overlay::PAPER, 610.,
+        );
+        ui.center(
+            &format!(
+                "破招 {} 次    ·    弱点暴击 {} 次    ·    拾取结晶 {} 枚    ·    最终战斗评级 {}",
+                self.breaks,
+                self.crits,
+                self.crystals_collected,
+                self.style_rank().0
+            ),
+            x,
+            y + 257.,
+            17.,
+            overlay::PAPER,
+            610.,
+        );
+        ui.tile(
+            x - 294.,
+            y + 274.,
+            588.,
+            1.,
+            0.,
+            overlay::tint(overlay::PAPER, 0.18),
+        );
+        if !touch {
+            let retry = if self.restart_ready() {
+                "Enter / R  再战"
+            } else {
+                "准备中…"
+            };
+            for (dx, action, color) in [
+                (-194., retry, overlay::SUN),
+                (0., "M / Tab  切换专业", overlay::PAPER),
+                (194., "Esc  暂停菜单", overlay::PAPER),
+            ] {
+                ui.center(action, x + dx, y + 307., 18., color, 186.);
+            }
+        }
+        ui.center(
+            "大小奶蛙模型来源  ·  Naiwa Hub  /  naiwahub.com/zh/assets/3d-models",
+            x,
+            y + if touch { 299. } else { 340. },
+            14.,
+            overlay::MUTED,
+            602.,
+        );
+    }
+
     #[allow(dead_code)]
     pub(crate) fn hud(&self, font: &Font, first_person: bool, icons: &Texture2D) {
         self.hud_with_traits(font, first_person, icons, None, None, None, None);
@@ -448,6 +571,10 @@ impl Raid {
             self.sortie_hud(font, first_person, cam);
             return;
         }
+        if self.finished() {
+            self.draw_report(font);
+            return;
+        }
         let (w, h) = (screen_width(), screen_height());
         let k = (w / 1160.).min(h / 710.).clamp(0.35, 1.45);
         let mid = w * 0.5;
@@ -467,112 +594,6 @@ impl Raid {
         let major = self.major();
         let group = self.group();
         let ir_a = self.ir_blend().clamp(0.0, 1.0);
-
-        if self.finished() {
-            panel(0., 0., w, h, Color::new(0.02, 0.06, 0.1, 0.56));
-            let win = self.outcome == Result::Won;
-            let accent = if win { MINT } else { RED };
-            let (intact, total_b) = self.intact_buildings_count();
-            let collapsed = self.collapsed_buildings_count();
-            let (grade, score, integrity_pct) = self.victory_grade();
-            let k = (w / 666.).min(h / 382.).min(1.45);
-            let text = |msg: &str, x: f32, y: f32, size: f32, n: u32| {
-                ui.center(msg, x / l.k, y / l.k, size * k / l.k, n, 578. * k / l.k);
-            };
-            let y = h * 0.5 - 168. * k;
-            ui.surface(
-                (mid - 310. * k) / l.k,
-                y / l.k,
-                620. * k / l.k,
-                336. * k / l.k,
-            );
-            panel(mid - 310. * k, y, 620. * k, 4. * k, c(accent));
-            text(
-                "武理人生-南湖    /    奶蛙入侵 · 全校防卫战报",
-                mid,
-                y + 38. * k,
-                15.,
-                CREAM,
-            );
-            text(
-                if win {
-                    "守住南湖校区！"
-                } else if self.life <= 0. {
-                    "血量耗尽"
-                } else {
-                    "南湖校区沦陷"
-                },
-                mid,
-                y + 92. * k,
-                38.,
-                accent,
-            );
-            let mut summary = format!("参战专业：{}  ·  {}", major.name, group.weapon);
-            if win {
-                summary.push_str(&format!("  ·  评分 {grade}（{score} 分）"));
-            }
-            text(
-                &summary,
-                mid,
-                y + 132. * k,
-                16.,
-                if win { 0xffe45e } else { group.tint },
-            );
-            text(
-                &format!(
-                    "战斗 {:.0} 秒    全校完整度 {}%    完好 {} / {}    坍塌 {} 处",
-                    (self.time - INTRO).max(0.),
-                    integrity_pct,
-                    intact,
-                    total_b,
-                    collapsed,
-                ),
-                mid,
-                y + 168. * k,
-                15.5,
-                0xffffff,
-            );
-            text(
-                &format!(
-                    "击败小奶蛙 {} 只    ·    解救同化同学 {} 人    ·    奶蛙剩余血量 {:.0}%",
-                    self.mini_frogs_defeated(),
-                    self.students_rescued(),
-                    self.boss_hp_ratio() * 100.,
-                ),
-                mid,
-                y + 200. * k,
-                15.,
-                MINT,
-            );
-            text(
-                &format!(
-                    "破招 {} 次    ·    弱点暴击 {} 次    ·    拾取结晶 {} 枚    ·    战斗评级 {}",
-                    self.breaks,
-                    self.crits,
-                    self.crystals_collected,
-                    self.style_rank().0
-                ),
-                mid,
-                y + 232. * k,
-                14.5,
-                group.tint,
-            );
-            text(
-                "回车 / R  再战        M / Tab  切换专业        Esc  菜单",
-                mid,
-                y + 286. * k,
-                15.,
-                CREAM,
-            );
-            text(
-                "大小奶蛙模型来源  ·  Naiwa Hub  /  naiwahub.com/zh/assets/3d-models",
-                mid,
-                y + 317. * k,
-                13.,
-                MINT,
-            );
-            return;
-        }
 
         // Tactical FLIR Infrared Thermal Scope full-screen lens, scanlines, heat-lock brackets & scale bar.
         if ir_a > 0.05 && !self.player_in_vehicle {

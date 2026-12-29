@@ -39,8 +39,43 @@ pub(crate) struct Pack {
 }
 pub(crate) static PACKS: &[Pack] = include!(concat!(env!("OUT_DIR"), "/workshop.rs"));
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Guide {
+    Play,
+    Invite,
+    Submit,
+}
+
+impl Guide {
+    pub fn step(self, forward: bool) -> Self {
+        match (self, forward) {
+            (Self::Play, true) | (Self::Submit, false) => Self::Invite,
+            (Self::Invite, true) | (Self::Play, false) => Self::Submit,
+            _ => Self::Play,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct GuideScroll {
+    // UTF-8 byte offset in the unwrapped text. MAX follows the end of the guide.
+    pub anchor: std::cell::Cell<usize>,
+    pub step: std::cell::Cell<i8>,
+    pub layout: std::cell::RefCell<GuideLayout>,
+}
+
+// A single set of slices into the guide's static text, released on close/tab change.
+#[derive(Default)]
+pub(crate) struct GuideLayout {
+    pub key: Option<(Guide, f32, f32, f32)>,
+    pub lines: Vec<(&'static str, u32)>,
+    pub caption: &'static str,
+}
+
 #[derive(Default)]
 pub(crate) struct Session {
+    pub guide: Option<Guide>,
+    pub guide_scroll: GuideScroll,
     pub browsing: bool,
     pub selected: usize,
     pub preview: usize,
@@ -66,6 +101,20 @@ enum Event {
 }
 
 impl Session {
+    pub fn set_guide(&mut self, page: Option<Guide>) {
+        self.guide_scroll = GuideScroll::default();
+        self.guide = page;
+        #[cfg(target_arch = "wasm32")]
+        controls::nanhu_workshop_guide(page.is_some() as i32);
+    }
+    pub fn close_guide(&mut self) -> bool {
+        if self.guide.is_none() {
+            return false;
+        }
+        self.set_guide(None);
+        true
+    }
+
     pub fn current(&self) -> Option<(&'static Pack, &Run)> {
         self.active.as_ref().map(|run| (&PACKS[run.pack], run))
     }
@@ -222,6 +271,28 @@ mod tests {
             s.stop();
             assert!(s.done(i));
         }
+    }
+
+    #[test]
+    fn guide_navigation_preserves_selection_and_active_progress() {
+        let mut s = Session::default();
+        s.select(index("liunian520.campus"));
+        s.start();
+        sample(&mut s, 1., true, Travel::Walk);
+        let other = index("liunian520.ride");
+        s.select(other);
+        s.set_guide(Some(Guide::Play));
+        for expected in [Guide::Invite, Guide::Submit, Guide::Play] {
+            let page = s.guide.unwrap();
+            assert_eq!(page.step(true), expected);
+            assert_eq!(expected.step(false), page);
+            s.set_guide(Some(expected));
+        }
+        assert!(s.close_guide());
+        assert!(!s.close_guide());
+        assert_eq!(s.selected, other);
+        assert_eq!(s.current().unwrap().1.held, 1.);
+        assert_eq!(sample(&mut s, 1., true, Travel::Walk), Some(Event::Next));
     }
 
     #[test]

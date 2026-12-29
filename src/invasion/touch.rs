@@ -68,19 +68,38 @@ impl Magazine {
 #[cfg(target_arch = "wasm32")]
 impl super::Raid {
     pub(crate) fn touch_flags(&self) -> i32 {
+        // A finished round only needs the result controls. Bit 9 now gates retry.
+        // For solo runs bits 4/5 identify defense and inventory mode, including results.
+        let solo = (i32::from(self.defending()) << 4) | (i32::from(self.extracting()) << 5);
+        if self.finished() {
+            return 64 | solo | 256 | (i32::from(!self.restart_ready()) << 9);
+        }
         let mut flags = 64
-            | (i32::from(self.extracting()) << 5)
+            | solo
             | (i32::from(self.ads_toggled) << 7)
-            | (i32::from(self.finished()) << 8)
             | (i32::from(self.magazine.pending.is_some()) << 9)
-            | (i32::from(self.time < super::INTRO) << 30);
+            | (i32::from(if self.extracting() {
+                self.dropping()
+            } else {
+                self.time < super::INTRO
+            }) << 30);
+        #[link(wasm_import_module = "env")]
+        unsafe extern "C" {
+            safe fn nanhu_solo_item(ptr: *const u8, len: usize, reserve: u16);
+        }
         if let Some(kind) = self.equipped_firearm {
             let (loaded, reserve) = self.magazine.counts(kind, self.ammo[kind.index()]);
+            if let Some(id) = self.gun_id(kind) {
+                let name = crate::armory::GUNS[id].name;
+                nanhu_solo_item(name.as_ptr(), name.len(), reserve);
+            }
             flags |= ((kind.index() as i32 + 1) << 10)
                 | (i32::from(loaded) << 14)
                 | (i32::from(reserve.min(255)) << 22);
         }
         if let Some(blade) = self.blade_pose() {
+            let name = crate::armory::KNIVES[usize::from(blade.kind)];
+            nanhu_solo_item(name.as_ptr(), name.len(), 0);
             flags |= (9 << 10) | (i32::from(blade.kind) << 14);
         }
         flags

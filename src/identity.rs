@@ -355,7 +355,8 @@ pub fn finish_texture(rt: &RenderTarget) {
     );
 }
 
-const PYLONS: [(f32, f32); 3] = [(-16.8, -123.), (26.2, -169.), (-25., -191.)];
+// Keep the wayfinding panels on the side walks, off the open event floor.
+const PYLONS: [(f32, f32); 3] = [(-40.7, -127.), (40.7, -127.), (-25., -191.)];
 
 const FLAG_HEIGHT: f32 = 4.76;
 const POLE_REACH: f32 = 0.52;
@@ -429,18 +430,21 @@ pub fn fixtures(s: &mut Scene) {
                 s.cube(x, y, z, 0.268, 0.103, 0.273, 0x48525a);
             }
         }
-        // Keep the header beneath the bronze beams, over the sliding doors.
-        s.origin = xyz(library::CENTER, 0.);
-        s.cube(
-            0.,
-            library::SIGN_HEIGHT,
-            k * library::SIGN_Z,
-            8.95,
-            1.19,
-            0.23,
-            0x2f424b,
-        );
-        s.origin = Vec3::ZERO;
+        // Keep the wayfinding strip within the south door frame, clear of
+        // the projecting bronze beams. The north lintel has its own lettering.
+        if k > 0. {
+            s.origin = xyz(library::CENTER, 0.);
+            s.cube(
+                0.,
+                library::SIGN_HEIGHT,
+                library::SIGN_Z,
+                4.86,
+                0.83,
+                0.23,
+                0x2f424b,
+            );
+            s.origin = Vec3::ZERO;
+        }
         // The sign on the rear of the guard shelter sits above the window.
         for (p, angle, _) in GATES {
             s.origin = xyz(p, 0.);
@@ -663,15 +667,16 @@ impl Signs {
             for (i, z) in boxue::MAST_Z.into_iter().enumerate() {
                 out.flag(FLAG[(i + n) % 2], k * (boxue::MAST_X - POLE_REACH), z);
             }
-            let yaw = if k > 0. { 0. } else { PI };
-            out.panel(
-                LIB,
-                xyz(library::CENTER, library::SIGN_HEIGHT)
-                    + Vec3::Z * (library::SIGN_Z + 0.133) * k,
-                yaw,
-                8.83,
-                1.1,
-            );
+            if k > 0. {
+                out.panel(
+                    LIB,
+                    xyz(library::CENTER, library::SIGN_HEIGHT)
+                        + Vec3::Z * (library::SIGN_Z + 0.133),
+                    0.,
+                    4.75,
+                    0.62,
+                );
+            }
             // Grandstand ribbons attach to the rail and the canopy truss.
             let yaw = SIDEWAYS * k + landmarks::TRACK_ANGLE;
             let rail = xyz(landmarks::track(pt(k * (sports::FENCE - 0.09), 0.)), 1.32);

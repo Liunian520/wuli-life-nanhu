@@ -407,7 +407,7 @@ impl Tool<'_> {
         for i in 0..3 {
             let y = 0.099 + i as f32 * 0.047;
             for side in [-1., 1.] {
-                let station = |offset: f32, radius: f32| {
+                let station = |offset, radius: f32| {
                     if side > 0. {
                         (y + offset, radius, 0.028)
                     } else {

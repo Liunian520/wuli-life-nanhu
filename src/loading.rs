@@ -113,6 +113,11 @@ fn draw_pill(x: f32, y: f32, w: f32, h: f32, col: Color) {
 
 fn load_cover(theme: LoadTheme) -> Texture2D {
     let bytes: &[u8] = match theme {
+        #[cfg(target_arch = "wasm32")]
+        LoadTheme::Campus => return Texture2D::empty(),
+        #[cfg(target_arch = "wasm32")]
+        LoadTheme::Extraction => include_bytes!("../assets/loading_cover.png"),
+        #[cfg(not(target_arch = "wasm32"))]
         LoadTheme::Campus | LoadTheme::Extraction => {
             include_bytes!("../assets/loading_cover_campus.png")
         }
@@ -144,7 +149,11 @@ pub(crate) struct Loader {
 
 impl Loader {
     pub(crate) fn new(ui_font: Font, theme: LoadTheme, animated: bool, log_timings: bool) -> Self {
-        let title_font = load_ttf_font_from_bytes(include_bytes!("../assets/title.ttf")).ok();
+        let title_font = if cfg!(target_arch = "wasm32") && theme == LoadTheme::Campus {
+            None
+        } else {
+            load_ttf_font_from_bytes(include_bytes!("../assets/title.ttf")).ok()
+        };
         let cover = load_cover(theme);
         Self {
             theme,
@@ -281,6 +290,10 @@ impl Loader {
             return;
         }
         if cfg!(target_arch = "wasm32") {
+            if self.theme == LoadTheme::Campus {
+                // The last task already yielded with all stages complete.
+                return;
+            }
             self.progress_shown = 1.;
             self.draw_frame();
             next_frame().await;
@@ -327,6 +340,33 @@ impl Loader {
     }
 
     fn draw_frame(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.theme == LoadTheme::Campus {
+            // The browser owns one continuous startup view, including the download.
+            // Report the next task before it blocks, and only credit completed work.
+            #[link(wasm_import_module = "env")]
+            unsafe extern "C" {
+                safe fn nanhu_scene_progress(
+                    ptr: *const u8,
+                    len: usize,
+                    completed: usize,
+                    total: usize,
+                    fraction: f32,
+                );
+            }
+            let label = self
+                .stages
+                .get(self.stage_idx)
+                .map_or(self.theme.ready_label(), |s| s.label);
+            nanhu_scene_progress(
+                label.as_ptr(),
+                label.len(),
+                self.stage_idx,
+                self.stages.len(),
+                self.completed_weight / self.total_weight.max(0.001),
+            );
+            return;
+        }
         let w = screen_width();
         let h = screen_height();
         let accent = self.theme.accent();

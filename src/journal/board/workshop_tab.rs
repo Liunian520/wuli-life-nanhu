@@ -1,8 +1,10 @@
 //! Journal tab. The same rectangles are used for keyboard, touch and pointer input.
 use super::*;
 use workshop::PACKS;
+mod help;
 const PAGE: usize = 4;
 const TAB: Rect = Rect::new(340., 10., 204., 50.);
+const INVITE: Rect = Rect::new(24., 324., 284., 62.);
 const QUIT: Rect = Rect::new(600., 10., 216., 50.);
 const PREV: Rect = Rect::new(24., 398., 128., 60.);
 const NEXT: Rect = Rect::new(180., 398., 128., 60.);
@@ -12,25 +14,38 @@ fn row(i: usize) -> Rect {
 }
 impl Paper {
     fn chip(&self, f: &Font, r: Rect, title: &str, color: u32) {
-        self.rect(
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            if r.contains(self.cursor()) {
-                WHITE_SMOKE
-            } else {
-                color
-            },
-        );
-        label(
-            f,
+        self.workshop_button(f, r, title, color, (20. * self.s).round().max(1.) as u16);
+    }
+
+    fn workshop_button(&self, f: &Font, r: Rect, title: &str, color: u32, px: u16) {
+        let over = r.contains(self.cursor());
+        let secondary = color == 0xb6cbda;
+        let bg = if over {
+            WHITE_SMOKE
+        } else if secondary {
+            0x24445a
+        } else {
+            color
+        };
+        let ink = if secondary && !over {
+            WHITE_SMOKE
+        } else {
+            0x092438
+        };
+        self.rect(r.x, r.y, r.w, r.h, bg);
+        let width = text_width(f, title, px).max(1.);
+        let scale = ((r.w - 14.) * self.s / width).min(1.);
+        draw_text_ex(
             title,
-            self.x + (r.x + r.w / 2.) * self.s,
-            self.y + (r.y + r.h / 2. + 7.) * self.s,
-            (19. * self.s).round() as u16,
-            c(0x102130),
-            true,
+            self.x + (r.x + r.w * 0.5) * self.s - width * scale * 0.5,
+            self.y + (r.y + r.h * 0.5) * self.s + 0.36 * px as f32 * scale,
+            TextParams {
+                font: Some(f),
+                font_size: px,
+                font_scale: scale,
+                color: c(ink),
+                ..Default::default()
+            },
         );
     }
 }
@@ -51,6 +66,9 @@ impl Game {
         }
         let hit = |r: Rect| click && r.contains(p.cursor());
         let w = &mut self.journal.workshop;
+        if w.browsing && w.guide_input(p, click) {
+            return Some(false);
+        }
         if is_key_pressed(Key7) || hit(TAB) {
             w.browsing = !w.browsing;
             return Some(false);
@@ -76,6 +94,9 @@ impl Game {
         use workshop::PickerAction::*;
         let p = Paper::new();
         let click = is_mouse_button_pressed(MouseButton::Left);
+        if self.journal.workshop.guide_input(&p, click) {
+            return Stay;
+        }
         if click && QUIT.contains(p.cursor()) {
             return Back;
         }
@@ -124,19 +145,32 @@ impl Game {
 
     pub(crate) fn draw_workshop_menu(&self, f: &Font, mode: PlayMode) {
         let p = Paper::new();
-        p.frame(0x70dfcb);
+        p.frame(0xffcf68);
         self.workshop_panel(&p, f, Some(mode));
     }
     pub(super) fn workshop_panel(&self, p: &Paper, f: &Font, launch: Option<PlayMode>) {
         let w = &self.journal.workshop;
         let active = w.current().map(|(_, r)| r.pack);
+        if let Some(page) = w.guide {
+            p.guide(f, page, &w.guide_scroll);
+            return;
+        }
         let mint = 0x70dfcb;
         let gold = 0xffcf68;
         let sub = 0xb6cbda;
         let white = WHITE_SMOKE;
         let text = |s: &str, x, y, size, n| p.label(f, s, x, y, size, n);
         text("创意工坊", 28., 46., 27., white);
-        text(&format!("{} 个作品", PACKS.len()), 178., 44., 16., sub);
+        p.chip(
+            f,
+            help::HELP,
+            if controls::touch_screen() {
+                "玩法与共创"
+            } else {
+                "H  玩法与共创"
+            },
+            gold,
+        );
         if let Some(mode) = launch {
             let key = if controls::touch_screen() { "" } else { "7  " };
             p.chip(f, TAB, &format!("{key}切换  /  {}", mode.label()), mint);
@@ -175,6 +209,9 @@ impl Game {
             );
             if sel {
                 p.rect(r.x, r.y, 5., r.h, mint);
+                for dy in [-7., 7.] {
+                    p.line((282., r.y + 24. + dy), (289., r.y + 24.), 2., mint);
+                }
             }
             text(
                 pack.title,
@@ -204,6 +241,25 @@ impl Game {
             };
             text(status, 235., r.y + 53., 15., gold);
         }
+        if PACKS.len() < PAGE {
+            let r = INVITE;
+            p.rect(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                if r.contains(p.cursor()) {
+                    0x285269
+                } else {
+                    0x193246
+                },
+            );
+            for dy in [-7., 7.] {
+                p.line((282., r.y + 28. + dy), (289., r.y + 28.), 2., gold);
+            }
+            text("邀请你来共创校园活动", 36., 349., 20., gold);
+            text("点击查看共创邀请和投稿步骤", 36., 375., 17., white);
+        }
         if PACKS.len() > PAGE {
             p.chip(f, PREV, "上一页", 0xb6cbda);
             p.chip(f, NEXT, "下一页", 0xb6cbda);
@@ -222,12 +278,12 @@ impl Game {
             text("活动进度仅限本轮", 34., 449., 16., sub);
         }
         let pack = &PACKS[w.selected];
-        text(pack.title, 358., 110., 25., mint);
+        text(pack.title, 358., 110., 26., white);
         text(
             &format!("@{}   v{}", pack.author, pack.version),
             358.,
             142.,
-            13.,
+            16.,
             sub,
         );
         text(pack.summary, 358., 178., 18., white);
@@ -241,6 +297,7 @@ impl Game {
         {
             let y = 208. + (i % PAGE) as f32 * 42.;
             p.rect(358., y, 456., 37., 0x193246);
+            p.rect(358., y, 44., 37., 0x204557);
             text(&format!("{:02}", i + 1), 371., y + 25., 16., mint);
             text(STOPS[step.place].0, 419., y + 25., 18., white);
             text(step.travel.label(), 583., y + 25., 17., sub);
@@ -266,13 +323,18 @@ impl Game {
         } else {
             "开始活动"
         };
-        p.chip(f, Rect::new(358., 406., 456., 48.), action, mint);
+        p.chip(f, Rect::new(358., 406., 456., 48.), action, gold);
         p.rect(24., 476., 798., 1., 0x365266);
         if controls::touch_screen() {
             return;
         }
         text(
-            &format!("{} / {}    仅限本轮", page + 1, PACKS.len().div_ceil(PAGE)),
+            &format!(
+                "{} / {}    共 {} 个作品",
+                page + 1,
+                PACKS.len().div_ceil(PAGE),
+                PACKS.len()
+            ),
             30.,
             511.,
             16.,

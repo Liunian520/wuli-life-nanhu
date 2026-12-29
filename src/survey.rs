@@ -527,6 +527,85 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
     if std::env::args().any(|a| a == "--doors") {
         return doors(&folder);
     }
+    if std::env::args().any(|a| a == "--interior") {
+        let base = xyz(library::CENTER, library::DECK);
+        return [
+            (
+                "threshold",
+                vec3(0., 1.64, -32.4),
+                vec3(0., 2.46, -5.),
+                1.03,
+            ),
+            ("court", vec3(0., 1.64, -15.55), vec3(0., 6.75, 2.), 1.18),
+            ("light", vec3(2., 1.64, -9.), vec3(-1.4, 12., 0.3), 1.28),
+            ("seats", vec3(1.6, 1.63, 11.3), vec3(-3.1, 2.55, -5.), 1.08),
+            (
+                "shelves",
+                vec3(17.82, 1.62, -17.59),
+                vec3(13.86, 1.33, -14.),
+                1.09,
+            ),
+            (
+                "reading",
+                vec3(17.46, 1.64, -8.6),
+                vec3(13.99, 1.39, -3.7),
+                1.12,
+            ),
+            (
+                "tower",
+                vec3(10.62, 1.62, -3.1),
+                vec3(14.8, 1.87, 0.45),
+                1.05,
+            ),
+            (
+                "service",
+                vec3(3.76, 1.65, 31.),
+                vec3(-0.6, 1.88, 25.),
+                1.12,
+            ),
+            (
+                "gallery",
+                vec3(9.6, 6.74, 2.3),
+                vec3(-0.6, 6.36, -10.5),
+                1.27,
+            ),
+            (
+                "mezzanine",
+                vec3(15.95, 6.74, 16.8),
+                vec3(7.9, 6.68, 19.6),
+                1.22,
+            ),
+            (
+                "east-wing",
+                vec3(18.6, 1.64, -26.6),
+                vec3(28., 2., -5.),
+                1.10,
+            ),
+            (
+                "west-wing",
+                vec3(-35., 1.64, 24.),
+                vec3(-25., 1.95, 3.),
+                1.10,
+            ),
+            ("upper", vec3(-4.2, 8.15, 14.55), vec3(0., 4., -1.), 1.29),
+        ]
+        .into_iter()
+        .map(|(name, eye, aim, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position: base + eye,
+                    target: base + aim,
+                    up: Vec3::Y,
+                    fovy,
+                    z_near: 0.047,
+                    z_far: 700.,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
     let library = std::env::args().any(|a| a == "--library");
     let sports = std::env::args().any(|a| a == "--sports");
     let north = std::env::args().any(|a| a == "--north");
@@ -705,6 +784,31 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
                 ("library-crown", eye, vec3(-3., 55., 2.), 0.198),
                 ("library-entry", eye, vec3(-3., 13., 41.), 0.149),
                 ("library-houde", eye, vec3(-3., 2., 60.), 318. / 1000.),
+                // Walk-up checks for the two entrances and the corner of the plinth.
+                (
+                    "library-walk",
+                    vec3(-3.25, 1.68, 79.),
+                    vec3(-3.25, 11.4, 40.),
+                    0.81,
+                ),
+                (
+                    "library-landing",
+                    vec3(-9.6, 7.08, 46.4),
+                    vec3(-3.25, 12.5, 34.),
+                    1.1,
+                ),
+                (
+                    "library-lanterns",
+                    vec3(70.4, 1.68, 64.),
+                    vec3(56., 4.8, 55.),
+                    0.85,
+                ),
+                (
+                    "library-north-walk",
+                    vec3(3.5, 1.68, -78.),
+                    vec3(-3.25, 10., -41.),
+                    0.81,
+                ),
                 (
                     "library-axis",
                     vec3(-3.25, 3., 113.),
@@ -716,6 +820,31 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
                     vec3(-43., 29., -134.),
                     vec3(-3., 29., -10.),
                     0.76,
+                ),
+                // Matched views of the north entrance and Boxue Square.
+                (
+                    "library-north-air",
+                    vec3(48., 142., -231.),
+                    vec3(-3., 6., -108.),
+                    1.,
+                ),
+                (
+                    "library-north-wall",
+                    vec3(-3.25, 1.68, -101.),
+                    vec3(-3.25, 6.95, -53.),
+                    0.71,
+                ),
+                (
+                    "library-north-side",
+                    vec3(56., 14., -89.),
+                    vec3(26., 4., -57.),
+                    0.86,
+                ),
+                (
+                    "library-north-square",
+                    vec3(16., 65., -45.),
+                    vec3(0., 4., -144.),
+                    1.14,
                 ),
                 (
                     "library-screen",

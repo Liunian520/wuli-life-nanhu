@@ -41,6 +41,8 @@ const SITES: [Opening; 4] = [
 const CURB: u32 = 0xa6a293;
 const IRON: u32 = 0x385354;
 const PAINT: u32 = 0xf6cc51;
+const ALUMINIUM: u32 = 0xd4e5e2;
+const GLAZING: u32 = 0x93c1bb;
 
 impl Opening {
     fn drive(self) -> bool {
@@ -243,6 +245,42 @@ fn stair(s: &mut Scene, o: Opening, k: f32) {
     }
 }
 
+// Transverse strips of glazing meet the middle run of the long ramp
+// covers. Their footprint stays in the planted returns, off the walks.
+fn roof_wing(s: &mut Scene, o: Opening, k: f32, side: f32) {
+    let x = k * o.x(0.5);
+    let pane = |u: f32, v: f32| {
+        vec3(
+            x + k * u * 2.36,
+            2.53 + u * 0.17 + v * 0.72,
+            o.z + side * (o.half + 0.56 + 6.9 * v),
+        )
+    };
+    for i in -2i32..=2 {
+        let u = i as f32 * 0.5;
+        s.rod(pane(u, 0.), pane(u, 1.), 0.06, 0.06, ALUMINIUM, 5);
+        if i.abs() == 2 {
+            let q = pane(u, 0.93);
+            let base = vec3(q.x, campus::grade(q.xz()), q.z);
+            s.wall(q.x, q.z, 0.20, 0.20);
+            s.rod(base, q, 0.092, 0.092, ALUMINIUM, 6);
+        }
+    }
+    for i in 0..=6 {
+        let v = i as f32 / 6.;
+        s.rod(pane(-1., v), pane(1., v), 0.052, 0.052, ALUMINIUM, 5);
+        if i < 6 {
+            let w = (i + 1) as f32 / 6.;
+            s.quad(
+                [pane(-1., v), pane(1., v), pane(1., w), pane(-1., w)],
+                c(GLAZING),
+                12.,
+            );
+            s.collider(pane(0., (v + w) * 0.5), vec3(4.72, 0.25, 6.9 / 6.));
+        }
+    }
+}
+
 fn shelter(s: &mut Scene, o: Opening, k: f32) {
     let drive = o.drive();
     let w = o.half;
@@ -344,21 +382,21 @@ fn shelter(s: &mut Scene, o: Opening, k: f32) {
         for j in [-1., 1.] {
             for u in [0.02, 0.5, 0.98] {
                 let q = roof(u, j * 0.90);
-                s.rod(vec3(q.x, 0.43, q.z), q, 0.081, 0.081, IRON, 6);
+                s.rod(vec3(q.x, 0.43, q.z), q, 0.081, 0.081, ALUMINIUM, 6);
             }
             for f in [0., 0.5, 1.] {
-                s.rod(roof(0., f * j), roof(1., f * j), 0.067, 0.067, IRON, 5);
+                s.rod(roof(0., f * j), roof(1., f * j), 0.067, 0.067, ALUMINIUM, 5);
             }
             for b in 0..=7 {
                 let u = b as f32 / 7.;
                 let v = (b + 1) as f32 / 7.;
-                s.rod(roof(u, 0.), roof(u, j), 0.052, 0.052, FRAME, 5);
+                s.rod(roof(u, 0.), roof(u, j), 0.052, 0.052, ALUMINIUM, 5);
                 if b == 7 {
                     continue;
                 }
                 s.quad(
                     [roof(u, 0.), roof(v, 0.), roof(v, j), roof(u, j)],
-                    shade(0x66a897, if b % 2 == 0 { 0.99 } else { 1.08 }),
+                    shade(GLAZING, if b % 2 == 0 { 0.99 } else { 1.05 }),
                     12.,
                 );
                 s.rod(
@@ -366,7 +404,7 @@ fn shelter(s: &mut Scene, o: Opening, k: f32) {
                     roof(v, j) - Vec3::Y * 0.08,
                     0.105,
                     0.105,
-                    IRON,
+                    ALUMINIUM,
                     5,
                 );
                 if j > 0. {
@@ -379,6 +417,10 @@ fn shelter(s: &mut Scene, o: Opening, k: f32) {
         }
     }
     if drive {
+        if o.z == DRIVES[0] {
+            roof_wing(s, o, k, -1.);
+            roof_wing(s, o, k, 1.);
+        }
         let x = k * o.start;
         s.cube(x, 3.36, o.z, 0.21, 0.72, 2. * w + 1.14, IRON);
         s.cube(x + sign * 0.115, 3.36, o.z, 0.03, 0.58, 5.8, 0x25556a);

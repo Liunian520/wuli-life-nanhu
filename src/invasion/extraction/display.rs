@@ -326,13 +326,24 @@ impl Raid {
         };
         ui.center(&cargo, x, y + 25., 21., accent, 350.);
         ui.center(
-            &format!("余额   {}      B  仓库 / 商店", run.bank),
+            &format!(
+                "余额   {}    {}",
+                run.bank,
+                if controls::touch_screen() {
+                    ""
+                } else {
+                    "B  仓库 / 商店"
+                }
+            ),
             x,
             y + 54.,
             16.,
             PAPER,
             350.,
         );
+        if controls::touch_screen() {
+            return;
+        }
         ui.key("R", x - 146., y + 98., 28., true);
         ui.text("再出发", x - 109., y + 115., 16., PAPER);
         ui.key("M / Tab", x + 2., y + 98., 68., false);
@@ -466,7 +477,9 @@ impl Raid {
             );
         }
         if run.notice_time > 0. && !run.notice.is_empty() {
-            if run.defense.is_some() && l.w < 900. {
+            if controls::touch_screen() && run.defense.is_some() {
+                ui.toast(run.notice, l.h - 245., PAPER);
+            } else if run.defense.is_some() && l.w < 900. {
                 let width = (l.w - 316.).min(530.);
                 ui.surface(mid - width * 0.5, l.h - 152., width, 42.);
                 ui.center(run.notice, mid, l.h - 124., 18., PAPER, width - 24.);
@@ -496,6 +509,15 @@ impl Raid {
                     46.,
                 );
             }
+            ui.surface(right, 140., 180., 32.);
+            ui.center(
+                &format!("急救包 ×{}", run.kit.meds),
+                right + 90.,
+                162.,
+                16.,
+                MINT,
+                152.,
+            );
             return;
         }
         let bottom = l.h - 101.;

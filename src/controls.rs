@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn nanhu_mode(mode: i32);
     fn nanhu_resume();
     fn nanhu_event(active: i32);
+    pub(crate) safe fn nanhu_workshop_guide(open: i32);
     pub(crate) safe fn nanhu_touch(state: i32) -> i32;
 }
 // Negative states distinguish the title (-1), submenus (-2), guide (-5) and a read-only
@@ -341,6 +342,9 @@ impl Controls {
         let esc = is_key_pressed(KeyCode::Escape);
         let m = is_key_pressed(KeyCode::M);
         if !active {
+            if self.mode == Mode::Journal {
+                g.journal.workshop.close_guide();
+            }
             self.paused_for_focus = true;
             self.mode = Mode::Paused;
         } else {
@@ -350,7 +354,10 @@ impl Controls {
                     self.mode = tutor::input(page, click).map_or(Mode::Playing, Mode::Lesson);
                 }
                 Mode::Journal => {
-                    if esc || is_key_pressed(KeyCode::F2) || g.journal_input(click) {
+                    let back = esc || is_key_pressed(KeyCode::F2);
+                    if !(back && g.journal.workshop.close_guide())
+                        && (back || g.journal_input(click))
+                    {
                         self.mode = Mode::Playing;
                     }
                 }
