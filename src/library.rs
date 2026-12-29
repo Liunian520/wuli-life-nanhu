@@ -6,7 +6,7 @@ mod envelope;
 mod houde;
 mod reading;
 mod wings;
-pub(crate) use wings::{inside, wing_exit};
+pub(crate) use wings::inside;
 const BLUE: u32 = 0x27547a;
 const BRASS: u32 = 0xc49d65;
 const OAK: u32 = 0x966941;
@@ -41,10 +41,8 @@ pub const SIGN_HEIGHT: f32 = DECK + 4.2;
 pub const SIGN_Z: f32 = 34.68;
 pub const SQUARE_Z: f32 = 76.;
 pub const ARRIVAL: f32 = STAIR_END + 4.;
+pub(crate) use houde::beds;
 pub use houde::square;
-pub(crate) use houde::{
-    LANTERN_LEVELS, SCULPTURE_SCALE, STREET_Z, beds, lamp_glow, sculpture_pos, stair_posts,
-};
 
 pub fn map_footprint(mid: Vec2, k: f32) {
     let origin = mid + CENTER * k;
