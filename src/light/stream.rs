@@ -83,7 +83,7 @@ fn pin_visible(pages: &mut [Page], visible: &[bool], clock: u64, mut budget: usi
 // Scene::emit_quad builds contiguous untextured quad meshes. Each dynamic
 // mesh is uploaded once for both the shadow and the main view, with the
 // same immutable index buffer as the map. Bound high-water memory at 32 MiB.
-const ACTOR_VERTS: usize = 3200;
+const ACTOR_VERTS: usize = geometry::MESH_VERTICES;
 struct Actors {
     buffers: Vec<mq::BufferId>,
     shader: mq::ShaderId,

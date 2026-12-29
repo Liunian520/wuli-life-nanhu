@@ -25,50 +25,70 @@ impl Scene {
         }
         .normalize();
         let u = r.cross(axis);
-        for j in 0..sides {
-            let point = |i: i32, k: usize| {
-                let (t, width) = profile[k];
-                let theta = TAU * i as f32 / sides as f32;
-                let v = r * theta.cos() + u * theta.sin();
-                let ripple = (theta * 5. + t * 11.).sin();
-                let p =
-                    start.lerp(end, t) + v * width * (1. + 0.034 * ripple) + axis * 0.0045 * ripple;
-                let dh = profile[(k + 1).min(profile.len() - 1)].1 - profile[k.saturating_sub(1)].1;
-                let n = (v + axis * (ripple * 0.105 - dh * 3.)).normalize();
-                (p, n)
-            };
-            let mut a = point(j, 0);
-            let mut b = point(j + 1, 0);
+        let point = |(v, phase): (Vec3, f32), k: usize| {
+            let (t, width) = profile[k];
+            let ripple = (phase + t * 11.).sin();
+            let p = start.lerp(end, t) + v * width * (1. + 0.034 * ripple) + axis * 0.0045 * ripple;
+            let dh = profile[(k + 1).min(profile.len() - 1)].1 - profile[k.saturating_sub(1)].1;
+            let n = (v + axis * (ripple * 0.105 - dh * 3.)).normalize();
+            (p, n)
+        };
+        let mut rim = geometry::circle(sides)
+            .enumerate()
+            .map(|(i, (sin, cos))| (r * cos + u * sin, TAU * i as f32 / sides as f32 * 5.));
+        let Some(mut left) = rim.next() else { return };
+        for right in rim {
+            let mut a = point(left, 0);
+            let mut b = point(right, 0);
             for k in 1..profile.len() {
-                let next_a = point(j, k);
-                let next_b = point(j + 1, k);
+                let next_a = point(left, k);
+                let next_b = point(right, k);
                 let q = [a, b, next_b, next_a];
                 a = next_a;
                 b = next_b;
                 self.tailored(q.map(|x| x.0), q.map(|x| x.1), colour(k));
             }
+            left = right;
         }
     }
     fn loft(&mut self, x: f32, rings: &[(f32, f32, f32, f32)], n: u32, sides: i32) {
-        let sample = |j: usize, i: i32| {
+        if rings.len() < 2 || sides <= 0 {
+            return;
+        }
+        let sample = |j: usize, (sin, cos): (f32, f32)| {
             let (y, z, w, d) = rings[j];
-            let a = TAU * i as f32 / sides as f32;
-            let point =
-                |(_, z, w, d): (f32, f32, f32, f32)| vec3(x + w * a.sin(), 0., z + d * a.cos());
+            let point = |(_, z, w, d): (f32, f32, f32, f32)| vec3(x + w * sin, 0., z + d * cos);
             let l = rings[j.saturating_sub(1)];
             let h = rings[(j + 1).min(rings.len() - 1)];
-            let tangent = vec3(w.max(0.01) * a.cos(), 0., -d.max(0.01) * a.sin());
+            let tangent = vec3(w.max(0.01) * cos, 0., -d.max(0.01) * sin);
             let normal = tangent
                 .cross(point(h) - point(l) + Vec3::Y * (h.0 - l.0))
                 .normalize_or_zero();
             (point((y, z, w, d)) + Vec3::Y * y, normal)
         };
+        // Adjacent bands share a ring. Replace samples only after reading
+        // them, keeping the original face order and the full seam endpoint.
+        let mut stack = [(Vec3::ZERO, Vec3::ZERO); geometry::CIRCLE_SAMPLES];
+        let mut extra;
+        let row = if (sides as usize) < stack.len() {
+            &mut stack[..=sides as usize]
+        } else {
+            extra = vec![(Vec3::ZERO, Vec3::ZERO); sides as usize + 1];
+            &mut extra[..]
+        };
+        let angles = geometry::circle(sides);
+        for (slot, angle) in row.iter_mut().zip(angles.clone()) {
+            *slot = sample(0, angle);
+        }
         for j in 1..rings.len() {
-            let mut a = sample(j - 1, 0);
-            let mut b = sample(j, 0);
-            for i in 0..sides {
-                let next_a = sample(j - 1, i + 1);
-                let next_b = sample(j, i + 1);
+            let mut rim = angles.clone();
+            let mut a = row[0];
+            let mut b = sample(j, rim.next().unwrap());
+            row[0] = b;
+            for (slot, angle) in row[1..].iter_mut().zip(rim) {
+                let next_a = *slot;
+                let next_b = sample(j, angle);
+                *slot = next_b;
                 let q = [a, next_a, next_b, b];
                 a = next_a;
                 b = next_b;

@@ -193,7 +193,15 @@ impl Scene {
                         * ((v[0] + v[2]) * 0.5 - p)
                             .normalize_or_zero()
                             .dot(vec3(-0.6, 0.75, 0.25));
-                self.face(v, shade(n, k));
+                // At the north pole v[0] == v[1]. Only the second triangle
+                // has area, so use its normal without changing the UVs.
+                let color = shade(n, k);
+                if j == 0 {
+                    let normal = (v[2] - v[0]).cross(v[3] - v[0]).normalize_or_zero();
+                    self.emit_quad(v, color, 0., [normal; 4]);
+                } else {
+                    self.face(v, color);
+                }
             }
         }
     }

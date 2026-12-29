@@ -942,46 +942,43 @@ pub(super) fn head(
         return false;
     }
     // The swept fringe ends higher over the forehead than over the nape.
-    let strand = |i: i32, j: usize| {
-        let (sin, cos) = (TAU * i as f32 / detail as f32).sin_cos();
+    let strand = |(sin, cos): (f32, f32)| {
         let fringe = (-cos).max(0.).powi(2);
         let start = 1.566
             + 0.052 * sin.abs()
             + fringe * (if faculty { 0.141 } else { 0.12 })
             + sin * 0.012
             + 0.006 * (5. * sin + id as f32).cos();
-        let (y, r, shift) = [
+        let profile = [
             (start - 0.013, 0.72 + 0.13 * fringe, 0.),
             (start, 0.89 + 0.08 * fringe, 0.),
             (1.723, 1., 0.),
             (1.767, 0.89, 0.006),
             (1.798, 0.55, 0.013),
             (1.808, 0., 0.016),
-        ][j];
-        let n = vec3(sin, [-1., 0., 0.1, 0.6, 1.35, 8.][j], cos).normalize();
-        (
-            vec3(0.109 * r * sin + shift, y, -0.045 + cos * r * 0.146),
-            n,
-        )
+        ];
+        std::array::from_fn::<_, 6, _>(|j| {
+            let (y, r, shift) = profile[j];
+            let n = vec3(sin, [-1., 0., 0.1, 0.6, 1.35, 8.][j], cos).normalize();
+            (
+                vec3(0.109 * r * sin + shift, y, -0.045 + cos * r * 0.146),
+                n,
+            )
+        })
     };
-    for i in 0..detail {
+    let mut strands = geometry::circle(detail).map(strand);
+    let mut left = strands.next().unwrap();
+    for (i, right) in strands.enumerate() {
+        let color = if i % 4 == 0 {
+            dim_hex(hair, 0.81)
+        } else {
+            hair
+        };
         for j in 0..5 {
-            let q = [
-                strand(i, j),
-                strand(i + 1, j),
-                strand(i + 1, j + 1),
-                strand(i, j + 1),
-            ];
-            s.tailored(
-                q.map(|p| p.0),
-                q.map(|p| p.1),
-                if i % 4 == 0 {
-                    dim_hex(hair, 0.81)
-                } else {
-                    hair
-                },
-            );
+            let q = [left[j], right[j], right[j + 1], left[j + 1]];
+            s.tailored(q.map(|p| p.0), q.map(|p| p.1), color);
         }
+        left = right;
     }
     if near && !hat && (long || bun) {
         for side in [-1., 1.] {

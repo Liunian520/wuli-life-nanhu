@@ -1,6 +1,23 @@
 use super::*;
 use light::Seed;
 
+pub(crate) const MESH_VERTICES: usize = 3200;
+pub(crate) const CIRCLE_SAMPLES: usize = 33;
+
+// Shared by rigid sections and animated silhouettes. Include the original
+// TAU endpoint (not a copy of sample zero) to preserve seam rounding.
+pub(crate) fn circle(sides: i32) -> impl Iterator<Item = (f32, f32)> + Clone {
+    use std::sync::OnceLock;
+    type Samples = OnceLock<Vec<(f32, f32)>>;
+    static TABLE: [Samples; CIRCLE_SAMPLES] = [const { OnceLock::new() }; CIRCLE_SAMPLES];
+    let count = if sides > 0 { sides as usize + 1 } else { 0 };
+    let sample = move |i: usize| (i as f32 * TAU / sides as f32).sin_cos();
+    let cached = TABLE
+        .get(sides as usize)
+        .map(|cell| cell.get_or_init(|| (0..count).map(sample).collect()));
+    (0..count).map(move |i| cached.map_or_else(|| sample(i), |row| row[i]))
+}
+
 pub fn surface(n: u32) -> f32 {
     match n {
         0xfff4cb => 15.,
@@ -65,10 +82,21 @@ impl Scene {
         kind: f32,
         normals: [Vec3; 4],
     ) {
-        if self.parts.last().is_none_or(|m| m.vertices.len() >= 3200) {
+        if self
+            .parts
+            .last()
+            .is_none_or(|m| m.vertices.len() >= MESH_VERTICES)
+        {
+            // After one full mesh the scene is large. Allocate subsequent
+            // parts at the split size instead of growing past it to 4096.
+            let capacity = if self.render_only || !self.parts.is_empty() {
+                MESH_VERTICES
+            } else {
+                256
+            };
             let mut m = self.part_pool.pop().unwrap_or_else(|| Mesh {
-                vertices: Vec::with_capacity(if self.render_only { 3200 } else { 256 }),
-                indices: Vec::with_capacity(if self.render_only { 4800 } else { 384 }),
+                vertices: Vec::with_capacity(capacity),
+                indices: Vec::with_capacity(capacity / 4 * 6),
                 texture: None,
             });
             m.vertices.clear();
@@ -110,19 +138,17 @@ impl Scene {
         let d = (q - p).normalize_or_zero();
         let a = d.any_orthonormal_vector();
         let b = d.cross(a);
-        let f = |i: i32| {
-            let u = i as f32 * TAU / sides as f32;
-            a * u.sin() + b * u.cos()
-        };
-        for i in 0..sides {
-            let u = f(i);
-            let v = f(i + 1);
+        let mut rim = circle(sides).map(|(sin, cos)| a * sin + b * cos);
+        let Some(mut u) = rim.next() else { return };
+        let kind = surface(n);
+        for v in rim {
             let k = 0.77 + 0.23 * ((u + v) * 0.5).dot(vec3(-0.6, 0.65, 0.45));
             self.quad(
                 [p + u * r, p + v * r, q + v * top, q + u * top],
                 shade(n, k),
-                surface(n),
+                kind,
             );
+            u = v;
         }
     }
     // Layered crowns with alternating light and shade. Use fewer branch
@@ -225,39 +251,73 @@ impl Scene {
 impl Scene {
     pub fn cluster(&mut self) {
         self.contacts_grid = self.solids.as_deref().map(traversal::ContactGrid::new);
-        let mut bins = std::collections::BTreeMap::new();
-        for part in self.parts.drain(..) {
+        // Count first so the persistent mesh storage fits its contents. The
+        // temporary face IDs let us drain input meshes as we fill the bins.
+        #[derive(Default)]
+        struct Bin {
+            remaining: usize,
+            meshes: Vec<(Mesh, Vec3, Vec3)>,
+        }
+        let mut order = std::collections::BTreeMap::new();
+        let mut bins = Vec::<Bin>::new();
+        let mut ids = Vec::with_capacity(self.parts.iter().map(|m| m.vertices.len() / 4).sum());
+        let mut last = None;
+        for part in &self.parts {
             for face in part.vertices.as_chunks::<4>().0 {
                 let p = (face[0].position + face[2].position) * 0.5;
                 let key = ((p.x / 32.).floor() as i32, (p.z / 32.).floor() as i32);
-                let bucket: &mut Vec<Mesh> = bins.entry(key).or_default();
-                if bucket.last().is_none_or(|m| m.vertices.len() >= 3200) {
-                    bucket.push(Mesh {
-                        vertices: Vec::new(),
-                        indices: Vec::new(),
-                        texture: None,
-                    });
+                let id = match last {
+                    Some((prev, id)) if prev == key => id,
+                    _ => *order.entry(key).or_insert_with(|| {
+                        bins.push(Bin::default());
+                        bins.len() - 1
+                    }),
+                };
+                last = Some((key, id));
+                bins[id].remaining += 1;
+                ids.push(id);
+            }
+        }
+        let mut ids = ids.into_iter();
+        for part in self.parts.drain(..) {
+            for face in part.vertices.as_chunks::<4>().0 {
+                let bin = &mut bins[ids.next().unwrap()];
+                let bucket = &mut bin.meshes;
+                if bucket
+                    .last()
+                    .is_none_or(|(m, ..)| m.vertices.len() >= MESH_VERTICES)
+                {
+                    let faces = bin.remaining.min(MESH_VERTICES / 4);
+                    bin.remaining -= faces;
+                    bucket.push((
+                        Mesh {
+                            vertices: Vec::with_capacity(faces * 4),
+                            indices: Vec::with_capacity(faces * 6),
+                            texture: None,
+                        },
+                        Vec3::splat(f32::MAX),
+                        Vec3::splat(f32::MIN),
+                    ));
                 }
-                let m = bucket.last_mut().unwrap();
+                let (m, min, max) = bucket.last_mut().unwrap();
+                // Accumulate bounds while the vertices are still in cache.
+                for v in face {
+                    *min = min.min(v.position);
+                    *max = max.max(v.position);
+                }
                 let i = m.vertices.len() as u16;
                 m.vertices.extend_from_slice(face);
                 m.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
             }
         }
-        self.parts = bins.into_values().flatten().collect();
-        self.bounds = self
-            .parts
-            .iter()
-            .map(|m| {
-                let mut min = Vec3::splat(f32::MAX);
-                let mut max = Vec3::splat(f32::MIN);
-                for v in &m.vertices {
-                    min = min.min(v.position);
-                    max = max.max(v.position);
-                }
-                ((max + min) * 0.5, (max - min) * 0.5)
-            })
-            .collect();
+        drop(ids);
+        self.bounds.clear();
+        for id in order.into_values() {
+            for (mesh, min, max) in bins[id].meshes.drain(..) {
+                self.parts.push(mesh);
+                self.bounds.push(((max + min) * 0.5, (max - min) * 0.5));
+            }
+        }
     }
     pub fn visible(&self, cam: &Camera3D) {
         let view = Frustum::new(cam);
@@ -318,6 +378,67 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sphere_caps_have_the_visible_triangles_normal() {
+        let mut s = Scene::render_only();
+        s.ball(vec3(1., 2., 3.), vec3(0.08, 0.15, 0.1), 0xabcdef);
+        let faces = s.parts[0].vertices.as_chunks::<4>().0;
+        assert_eq!(faces.len(), 28);
+        for face in faces {
+            let [a, b, c, d] = face.map(|v| v.position);
+            let expected = if a == b {
+                (c - a).cross(d - a)
+            } else {
+                (b - a).cross(c - a)
+            }
+            .normalize();
+            for v in face {
+                assert!(expected.dot(v.normal.truncate()) > 0.9999);
+            }
+        }
+    }
+
+    #[test]
+    fn circle_preserves_seams_and_uncached_resolutions() {
+        for sides in [3, 7, 12, 20, 24, 28, 32, 40] {
+            let original = (0..=sides).map(|i| {
+                let a = i as f32 * TAU / sides as f32;
+                (a.sin(), a.cos())
+            });
+            assert!(circle(sides).eq(original));
+        }
+        assert_eq!(circle(0).count(), 0);
+    }
+
+    #[test]
+    fn clustering_preserves_tile_order_face_order_and_split_bounds() {
+        let mut s = Scene::default();
+        let limit = MESH_VERTICES / 4;
+        for i in 0..=limit {
+            s.floor(4., 1., 2., 2., i as f32, 0x123456);
+            if i == 2 {
+                // Spans multiple cells but is sorted by its centre.
+                s.floor(-1., 1., 80., 2., 9., 0x123456);
+            }
+        }
+        for _ in 0..2 {
+            s.cluster();
+            assert_eq!(s.parts.len(), 3);
+            assert_eq!(s.bounds.len(), 3);
+            assert_eq!(s.bounds[0], (vec3(-1., 9., 1.), vec3(40., 0., 1.)));
+            assert_eq!(s.bounds[2], (vec3(4., limit as f32, 1.), vec3(1., 0., 1.)));
+            for (m, count) in s.parts.iter().zip([1, limit, 1]) {
+                assert_eq!(m.vertices.len(), count * 4);
+                assert_eq!(m.indices.len(), count * 6);
+                assert_eq!(m.vertices.capacity(), m.vertices.len());
+                assert_eq!(m.indices.capacity(), m.indices.len());
+            }
+            for (i, face) in s.parts[1].vertices.chunks_exact(4).enumerate() {
+                assert_eq!(face[0].position.y, i as f32);
+            }
+        }
+    }
 
     #[test]
     fn walkers_outside_the_view_still_cast_nearby_shadows() {
