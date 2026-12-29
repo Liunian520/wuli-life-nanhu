@@ -103,6 +103,9 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad.raid #extras button:not(.raid-only):is([data-code="KeyL"],[data-code="KeyK"],[data-code="KeyT"],[data-code="KeyR"],[data-code="Enter"],[data-code="KeyI"],[data-code="F3"],[data-code="F4"]) {display:none}
 #pad.raid #play .top {top:37%; left:2%; transform:none; gap:4px}
 #pad.raid #play .top button {padding:0 8px}
+#pad.solo #skills, #pad.solo #spells,
+#pad.solo #extras button:not([data-code="F1"],[data-code="KeyM"],[data-code="KeyP"],[data-code="F5"],[data-full]),
+#pad.solo #panels button:not([data-code="Escape"]) {display:none}
 #pad.raid #stick {bottom:6%; left:4%}
 #pad.raid #jump {right:3%; bottom:4%; width:calc(var(--ring)*.44)}
 #pad #fire {

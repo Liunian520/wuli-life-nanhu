@@ -8,6 +8,7 @@ use std::f32::consts::TAU;
 pub(crate) enum LoadTheme {
     Campus,
     Invasion,
+    Extraction,
 }
 
 impl LoadTheme {
@@ -15,6 +16,7 @@ impl LoadTheme {
         match self {
             Self::Campus => "武汉理工大学南湖校区 · 3D 校园探索",
             Self::Invasion => "奶蛙入侵模式 · 全南湖校区防卫战",
+            Self::Extraction => "图书馆攻防 · 博学广场",
         }
     }
 
@@ -22,6 +24,7 @@ impl LoadTheme {
         match self {
             Self::Campus => "正在初始化校园环境…",
             Self::Invasion => "正在切入全校防卫战…",
+            Self::Extraction => "正在准备空降…",
         }
     }
 
@@ -29,6 +32,7 @@ impl LoadTheme {
         match self {
             Self::Campus => "准备就绪，欢迎来到南湖校区",
             Self::Invasion => "防线部署完成，巨型奶蛙来袭！",
+            Self::Extraction => "直升机就位，准备索降！",
         }
     }
 
@@ -36,6 +40,12 @@ impl LoadTheme {
         match self {
             Self::Campus => &CAMPUS_TIPS,
             Self::Invasion => &INVASION_TIPS,
+            Self::Extraction => &[
+                "先清除图书馆内的奶蛙，再挡住从博学广场发起的反攻",
+                "搜打撤中，击败 3 只奶蛙并带上 1 个掉落包后前往绿色撤离区",
+                "按住右键瞄准，松开恢复视野。用滚轮或 Tab 切换武器",
+                "按 R 换弹，按 H 使用急救包，按 F 检视当前武器",
+            ],
         }
     }
 
@@ -43,6 +53,7 @@ impl LoadTheme {
         match self {
             Self::Campus => 0xffcc6e,
             Self::Invasion => 0xff8e42,
+            Self::Extraction => 0x79f1c6,
         }
     }
 
@@ -50,6 +61,7 @@ impl LoadTheme {
         match self {
             Self::Campus => (0x2fb9d8, 0x5be3d0, 0xffca66),
             Self::Invasion => (0x2fb9d8, 0xf29f38, 0xff5e2b),
+            Self::Extraction => (0x46b4dd, 0x79f1c6, 0xe4f5bc),
         }
     }
 }
@@ -63,7 +75,7 @@ const CAMPUS_TIPS: [&str; 4] = [
     "提示：按 C 开车、F 骑电动车、X 骑滑板车自由通行",
     "提示：按 F1 切换第一/第三人称，Shift+F4 切换黄昏、晴空与樱花晨光",
     "提示：按 M 打开南湖全校地图，L 查看校园地点目录与传送",
-    "提示：进入主菜单可选择观光游览、日常体验或奶蛙入侵模式",
+    "从主菜单进入观光、日常、奶蛙入侵或图书馆攻防模式",
 ];
 
 const INVASION_TIPS: [&str; 4] = [
@@ -101,7 +113,9 @@ fn draw_pill(x: f32, y: f32, w: f32, h: f32, col: Color) {
 
 fn load_cover(theme: LoadTheme) -> Texture2D {
     let bytes: &[u8] = match theme {
-        LoadTheme::Campus => include_bytes!("../assets/loading_cover_campus.png"),
+        LoadTheme::Campus | LoadTheme::Extraction => {
+            include_bytes!("../assets/loading_cover_campus.png")
+        }
         LoadTheme::Invasion => include_bytes!("../assets/loading_cover.png"),
     };
     let tex = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));

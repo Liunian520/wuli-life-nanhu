@@ -485,6 +485,258 @@ fn glasses(s: &mut Scene) {
     );
 }
 
+// Small curved ribbons sit on the cheek and forehead rather than crossing
+// the face as straight rods. Each section runs from its lower to upper rim.
+fn feature(s: &mut Scene, color: u32, steps: i32, section: impl Fn(f32) -> [Vec3; 2]) {
+    let mut left = section(0.);
+    for i in 1..=steps {
+        let right = section(i as f32 / steps as f32);
+        let [a, b] = if left[0].x < right[0].x {
+            [left, right]
+        } else {
+            [right, left]
+        };
+        let points = [a[0], a[1], b[1], b[0]];
+        s.tailored(
+            points,
+            points.map(|p| vec3(p.x * 11., 0., -1.).normalize()),
+            color,
+        );
+        left = right;
+    }
+}
+
+fn ear(s: &mut Scene, side: f32, skin: u32) {
+    // Roll the helix back into a shallow concha around the existing earbud.
+    let profile = [
+        (0.088, 0.66, -0.5),
+        (0.099, 1., 0.14),
+        (0.111, 0.88, 0.77),
+        (0.112, 0.69, 0.95),
+        (0.102, 0.48, 0.66),
+        (0.099, 0., 1.),
+    ];
+    let section = |i: i32| {
+        let (sn, cs) = (side * TAU * i as f32 / 12.).sin_cos();
+        profile.map(|(x, width, outer)| {
+            let y = cs * width;
+            let p = vec3(
+                side * (x + 0.005 * y),
+                1.609 + 0.032 * y,
+                -0.043 + 0.018 * width * sn * (1. + 0.13 * cs) + 0.004 * y,
+            );
+            let n = vec3(side * outer, 0.55 * cs, sn);
+            let n = if width == 0. {
+                Vec3::X * side
+            } else {
+                n.normalize()
+            };
+            (p, n)
+        })
+    };
+    let mut a = section(0);
+    for i in 1..=12 {
+        let b = section(i);
+        for (j, pigment) in [dim_hex(skin, 0.93), skin, skin, 0xcd9075, 0xb97661]
+            .into_iter()
+            .enumerate()
+        {
+            let q = [a[j], b[j], b[j + 1], a[j + 1]];
+            s.tailored(q.map(|p| p.0), q.map(|p| p.1), pigment);
+        }
+        a = b;
+    }
+}
+
+fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)]) {
+    let front = |x: f32, y: f32, lift: f32| {
+        let i = profile.partition_point(|ring| ring.0 < y);
+        let (lo, z, w, d) = profile[i - 1];
+        let (hi, z1, w1, d1) = profile[i];
+        let t = (y - lo) / (hi - lo);
+        let u = x / (w + (w1 - w) * t);
+        vec3(
+            x,
+            y,
+            z + (z1 - z) * t - (d + (d1 - d) * t) * (1. - u * u).sqrt() - lift,
+        )
+    };
+    let blink = (1. - ((s.actor_time % 3.83) - 2.65).abs() / 0.088).max(0.);
+    let open = 1. - blink * blink;
+    for side in [-1., 1.] {
+        ear(s, side, skin);
+        // The lids clip the iris during the blink. Keep the low point of
+        // the eye and the centre of the pupil stationary as the lid falls.
+        let eye = |u: f32| {
+            let shape = (1. - u * u).max(0.).powf(0.74);
+            let bottom = 1.635 + 0.0016 * u - 0.0064 * shape;
+            let top = bottom + 0.0158 * open * shape;
+            (
+                side * (0.039 + 0.019 * u),
+                bottom,
+                top,
+                0.0011 + 0.0031 * shape,
+            )
+        };
+        if open > 0.1 {
+            feature(s, 0xfff2df, 12, |t| {
+                let (x, lo, hi, z) = eye(2. * t - 1.);
+                [front(x, lo, z), front(x, hi, z)]
+            });
+            for (radius, lift, tint) in [(0.0088, 0.0011, 0x59392a), (0.0056, 0.0022, 0x211d22)] {
+                feature(s, tint, 10, |t| {
+                    let u = t * 2. - 1.;
+                    let (x, lo, hi, z) = eye((u * radius - 0.0008) / 0.019);
+                    let h = radius * (1. - u * u).sqrt();
+                    [1.636 - h, 1.636 + h].map(|y| front(x, y.clamp(lo, hi), z + lift))
+                });
+            }
+            if open > 0.77 {
+                let p = front(side * 0.0382 - 0.0024, 1.638, 0.0071);
+                s.ball(p, Vec3::splat(0.00185), 0xfffaf1);
+            }
+        }
+        feature(s, 0x372529, 12, |t| {
+            let (x, _, top, z) = eye(t * 2. - 1.);
+            let w = 0.0006 + 0.0012 * (PI * t).sin() + 0.00042 * t;
+            [front(x, top - w, z + 0.003), front(x, top + w, z + 0.003)]
+        });
+        feature(s, 0x392b29, 9, |t| {
+            let x = side * (0.017 + 0.051 * t);
+            let y = 1.662 + 0.0055 * (t * PI).sin() - 0.0018 * t;
+            let w = (0.0035 + 0.0011 * (PI * t).sin()) * (1. - 0.9 * t.powi(4));
+            [front(x, y - w, 0.0015), front(x, y + w, 0.0015)]
+        });
+    }
+    s.loft(
+        0.,
+        &[
+            (1.585, -0.172, 0.009, 0.007),
+            (1.590, -0.176, 0.014, 0.011),
+            (1.598, -0.18, 0.012, 0.013),
+            (1.608, -0.177, 0.009, 0.011),
+            (1.635, -0.168, 0.008, 0.007),
+        ],
+        dim_hex(skin, 0.975),
+        10,
+    );
+    feature(s, 0xc08068, 10, |t| {
+        let u = 2. * t - 1.;
+        let x = 0.019 * u;
+        [
+            front(x, 1.559 - 0.005 * (1. - u * u), 0.0012),
+            front(x, 1.559, 0.002),
+        ]
+    });
+    feature(s, 0x894f42, 12, |t| {
+        let u = 2. * t - 1.;
+        let y = 1.559 + 0.0045 * u * u;
+        let w = 0.0016 - 0.0007 * u.abs();
+        [
+            front(0.024 * u, y - w, 0.0027),
+            front(0.024 * u, y + w, 0.0027),
+        ]
+    });
+}
+
+fn short_hair(s: &mut Scene) {
+    // Angle zero is the nape. Blend the close cut above the ears into the
+    // longer fringe, then move the crown across from the left-hand parting.
+    let ring = |a: f32, j: usize| {
+        let (sn, cs) = a.sin_cos();
+        let front = (-cs).max(0.).powi(2);
+        let line = 1.56 + 0.079 * sn.abs() + 0.141 * front + 0.003 * (a * 7.).sin();
+        let (y, radius, sweep, slope) = [
+            (line - 0.012, 0.69 + 0.105 * front, 0., -1.),
+            (line, 0.86 + 0.094 * front, 0., -0.34),
+            (line * 0.54 + 1.735 * 0.46, 0.965 + 0.025 * front, 0., -0.11),
+            (1.734, 1., 0., 0.09),
+            (1.772, 0.94, 0.004, 0.44),
+            (1.799, 0.742, 0.01, 0.92),
+            (1.816, 0.427, 0.013, 2.22),
+            (1.822, 0., 0.011, 10.),
+        ][j];
+        let p = vec3(
+            sn * 0.111 * radius + sweep,
+            y + radius * (0.004 * sn + 0.005 * front),
+            -0.045 + cs * radius * (0.139 + 0.009 * front),
+        );
+        let n = vec3(sn * 1.2, slope, cs).normalize();
+        (p, n)
+    };
+    let contours = |i: i32| std::array::from_fn::<_, 8, _>(|j| ring(TAU * i as f32 / 28., j));
+    let mut a = contours(0);
+    for i in 1..=28 {
+        let b = contours(i);
+        for j in 0..7 {
+            let q = [a[j], b[j], b[j + 1], a[j + 1]];
+            s.tailored(
+                q.map(|p| p.0),
+                q.map(|p| p.1),
+                if j < 2 { 0x211c20 } else { 0x292326 },
+            );
+        }
+        a = b;
+    }
+    // Broad, tapered locks roll off the same surface. Their edges sink
+    // back into the cap so they read as a haircut rather than separate rods.
+    let mut lock = |end: f32, bend: f32, length: f32, width: f32, tint: u32| {
+        let row = |j: usize| {
+            let (along, span) = [
+                (0., 0.),
+                (0.18, 0.76),
+                (0.39, 1.),
+                (0.66, 1.02),
+                (0.88, 0.95),
+                (1., 0.34),
+            ][j - 1];
+            [-1., 0., 1.].map(|u| {
+                let theta = end + along * bend + width * span * u;
+                let (p, n) = ring(theta, j);
+                let edge = vec3(theta.cos(), 0., -theta.sin());
+                let lift = if j == 1 {
+                    -0.004
+                } else {
+                    span * (0.009 - 0.011 * u * u)
+                };
+                let p = p + n * lift - Vec3::Y * if j == 1 { length } else { 0. };
+                (p, (n + edge * (0.52 * span * u)).normalize())
+            })
+        };
+        let mut lo = row(1);
+        for j in 2..=6 {
+            let hi = row(j);
+            for k in 0..2 {
+                let q = [lo[k], lo[k + 1], hi[k + 1], hi[k]];
+                s.tailored(q.map(|p| p.0), q.map(|p| p.1), tint);
+            }
+            lo = hi;
+        }
+    };
+    for i in -6..=6 {
+        let t = i as f32;
+        let angle = 0.293 * t + 0.039 * (2.23 * t).cos();
+        let length = 0.009 + 0.006 * (1.85 * t).sin();
+        let tint = [0x31292a, 0x282125, 0x352c2b, 0x2c2527][(i + 6) as usize % 4];
+        lock(angle, 0.31 + 0.14 * (t * 1.36).sin(), length, 0.208, tint);
+    }
+    for (offset, sweep, length, width, tint) in [
+        (-1.20, 0.26, 0.039, 0.15, 0x282225),
+        (-0.99, 0.47, 0.021, 0.18, 0x30292a),
+        (-0.75, 0.68, 0.03, 0.185, 0x362d2b),
+        (-0.48, 0.58, 0.038, 0.19, 0x2f2829),
+        (-0.23, 0.54, 0.021, 0.164, 0x382f2e),
+        (-0.034, 0.46, 0.027, 0.155, 0x30272a),
+        (0.19, 0.30, 0.017, 0.15, 0x332a29),
+        (0.51, -0.10, 0.023, 0.172, 0x302729),
+        (0.74, -0.20, 0.028, 0.17, 0x352b29),
+        (1.01, -0.28, 0.017, 0.179, 0x2d2527),
+        (1.21, -0.18, 0.036, 0.15, 0x2a2425),
+    ] {
+        lock(PI + offset, sweep, length, width, tint);
+    }
+}
+
 pub(super) fn head(
     s: &mut Scene,
     walker: Option<Walker>,
@@ -493,7 +745,14 @@ pub(super) fn head(
     hero: bool,
     hat: bool,
 ) -> bool {
-    let detail = if near { 20 } else { 8 };
+    let player = hero && !hat && walker.is_none();
+    let detail = if player {
+        28
+    } else if near {
+        20
+    } else {
+        8
+    };
     let faculty = matches!(walker, Some(Walker::Teacher(_)));
     let lecturer = matches!(walker, Some(Walker::Teacher(0)));
     let (id, bun, long) = match walker {
@@ -510,50 +769,51 @@ pub(super) fn head(
     } else {
         0x261f20
     };
-    s.loft(
-        0.,
-        &[
-            (1.502, -0.099, if lecturer { 0.018 } else { 0.021 }, 0.042),
-            (1.517, -0.088, if lecturer { 0.044 } else { 0.048 }, 0.073),
-            (
-                1.54,
-                -0.073,
-                if lecturer {
-                    0.066
-                } else if bun || long {
-                    0.064
-                } else {
-                    0.074
-                },
-                0.098,
-            ),
-            (
-                1.57,
-                -0.061,
-                if lecturer {
-                    0.081
-                } else if bun || long {
-                    0.08
-                } else {
-                    0.087
-                },
-                0.114,
-            ),
-            (1.596, -0.058, if lecturer { 0.089 } else { 0.094 }, 0.119),
-            (1.614, -0.058, if lecturer { 0.093 } else { 0.098 }, 0.121),
-            (1.656, -0.052, if lecturer { 0.094 } else { 0.098 }, 0.118),
-            (1.723, -0.045, if lecturer { 0.090 } else { 0.092 }, 0.113),
-            (
-                1.786,
-                -0.042,
-                if lecturer { 0.044 } else { 0.036 },
-                if lecturer { 0.058 } else { 0.052 },
-            ),
-            (1.798, -0.042, 0., 0.),
-        ],
-        skin,
-        detail,
-    );
+    let profile = [
+        (1.502, -0.099, if lecturer { 0.018 } else { 0.021 }, 0.042),
+        (1.517, -0.088, if lecturer { 0.044 } else { 0.048 }, 0.073),
+        (
+            1.54,
+            -0.073,
+            if lecturer {
+                0.066
+            } else if bun || long {
+                0.064
+            } else {
+                0.074
+            },
+            0.098,
+        ),
+        (
+            1.57,
+            -0.061,
+            if lecturer {
+                0.081
+            } else if bun || long {
+                0.08
+            } else {
+                0.087
+            },
+            0.114,
+        ),
+        (1.596, -0.058, if lecturer { 0.089 } else { 0.094 }, 0.119),
+        (1.614, -0.058, if lecturer { 0.093 } else { 0.098 }, 0.121),
+        (1.656, -0.052, if lecturer { 0.094 } else { 0.098 }, 0.118),
+        (1.723, -0.045, if lecturer { 0.090 } else { 0.092 }, 0.113),
+        (
+            1.786,
+            -0.042,
+            if lecturer { 0.044 } else { 0.036 },
+            if lecturer { 0.058 } else { 0.052 },
+        ),
+        (1.798, -0.042, 0., 0.),
+    ];
+    s.loft(0., &profile, skin, detail);
+    if player {
+        student_face(s, skin, &profile);
+        short_hair(s);
+        return false;
+    }
     if near {
         let clock = s.actor_time + walker.map_or(0., Walker::offset);
         let blink = (1. - ((clock % 3.83) - 2.65).abs() / 0.088).max(0.);
@@ -771,18 +1031,6 @@ pub(super) fn head(
                 hair,
                 detail,
             );
-        }
-    }
-    if hero && !hat {
-        for i in -6..=6 {
-            let a = i as f32 * 0.24;
-            let p = vec3(0.098 * a.sin(), 1.611, -0.045 + 0.134 * a.cos());
-            let tip = vec3(
-                0.086 * a.sin(),
-                1.55 + 0.037 * a.sin().abs() + 0.009 * (a * 13.).sin(),
-                -0.045 + 0.118 * a.cos(),
-            );
-            s.rod(p, tip, 0.016, 0.002, hair, 6);
         }
     }
     if near && !hat {

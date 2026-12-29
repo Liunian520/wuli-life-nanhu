@@ -226,6 +226,11 @@ impl Raid {
     }
 
     pub(crate) fn draw(&self, s: &mut Scene, lite: bool, _first_person: bool) {
+        if self.extracting() {
+            self.draw_sortie(s);
+            self.particles(s);
+            return;
+        }
         self.arena(s);
         self.frog(s);
         self.team(s, lite);

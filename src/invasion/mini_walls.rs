@@ -18,12 +18,17 @@ pub(super) fn radius(elite: bool) -> f32 {
 pub(super) struct Grid(Vec<Vec<Block>>);
 
 impl Grid {
-    pub(super) fn bake(scene: &Scene) -> Self {
+    pub(super) fn bake(scene: &Scene, defending: bool) -> Self {
         let mut barriers = Scene::default();
         barriers.walls.extend_from_slice(&scene.walls);
         for &solid in scene.solids.as_deref().unwrap_or_default() {
             let h = ground(solid.p);
             if solid.top > h + 0.25 && solid.base < h + 1.0 {
+                solid.guard_wall(&mut barriers);
+            }
+        }
+        if defending {
+            for solid in extraction::barricades() {
                 solid.guard_wall(&mut barriers);
             }
         }
@@ -139,7 +144,7 @@ mod tests {
     #[test]
     fn real_campus_waves_stay_clear_at_the_lowest_frame_rate() {
         let scene = world();
-        let grid = Grid::bake(&scene);
+        let grid = Grid::bake(&scene, false);
         let mut raid = Raid {
             mini_walls: Some(grid),
             ..Default::default()
@@ -161,7 +166,7 @@ mod tests {
         let mut scene = Scene::stage();
         let p = pt(0., -2.);
         scene.collider(xyz(p, ground(p) + 0.6), vec3(0.04, 1.2, 30.));
-        let grid = Grid::bake(&scene);
+        let grid = Grid::bake(&scene, false);
         for elite in [false, true] {
             assert!(!grid.can_hit(p - Vec2::X * 0.75, p + Vec2::X * 0.75));
             assert!(grid.spawn(p, elite).unwrap().x.abs() > radius(elite));

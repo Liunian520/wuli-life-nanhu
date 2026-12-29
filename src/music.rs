@@ -1,5 +1,11 @@
 //! One soundtrack per application, independent of fast travel or restarting a round.
 use super::*;
+mod arsenal;
+mod foley;
+mod footsteps;
+use foley::recording;
+mod sniper;
+mod steel;
 const DEFAULT_VOLUME: u8 = 8;
 const LIMIT: u8 = 30;
 pub(crate) const TRACK_COUNT: u8 = 2;
@@ -113,7 +119,13 @@ impl Output {
             self.active_track = next;
         }
     }
-    fn drive(&mut self, gain: f32, speed: f32) {
+    fn reset_drive(&mut self) {
+        if let Some(sink) = self.motor.take() {
+            sink.stop();
+        }
+        self.motor = rodio::Sink::try_new(&self.handle).ok();
+    }
+    fn drive(&mut self, gain: f32, speed: f32, waveform: fn() -> Vec<f32>) {
         use rodio::Source;
         let Some(sink) = &self.motor else { return };
         if gain <= 0. {
@@ -125,7 +137,7 @@ impl Output {
         sink.set_volume(gain);
         sink.set_speed(speed);
         if sink.empty() {
-            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, motor_loop()).repeat_infinite());
+            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, waveform()).repeat_infinite());
         }
         sink.play();
     }
@@ -163,12 +175,17 @@ impl Output {
         Some(Self(Vec::new()))
     }
     fn switch_track(&mut self, _track: u8, _gain: f32) {}
-    fn drive(&mut self, gain: f32, speed: f32) {
+    fn reset_drive(&mut self) {
+        // The Web Audio adapter stops its loop immediately on zero gain.
+        unsafe { nanhu_motor(self.0.as_ptr(), self.0.len(), RATE, 0., 1.) }
+        self.0.clear();
+    }
+    fn drive(&mut self, gain: f32, speed: f32, waveform: fn() -> Vec<f32>) {
         if self.0.is_empty() {
             if gain <= 0. {
                 return;
             }
-            self.0 = motor_loop();
+            self.0 = waveform();
         }
         // The browser copies the PCM only when starting a new loop.
         unsafe { nanhu_motor(self.0.as_ptr(), self.0.len(), RATE, gain, speed) }
@@ -267,6 +284,75 @@ fn motor_mix(g: &Game, gain: f32) -> (f32, f32) {
     (volume, 0.34 + 0.74 * speed)
 }
 
+// Five revolutions in 7/6 s match the four blades at 27 radians per second.
+// All tonal components complete whole cycles at the loop boundary.
+fn rotor_loop() -> Vec<f32> {
+    let count = (RATE * 7 / 6) as usize;
+    let mut seed = 0x42bd74a1_u32;
+    let mut pcm = (0..count)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed as i32 as f32 / i32::MAX as f32
+        })
+        .collect::<Vec<_>>();
+    let (mut low, mut air) = (0., 0.);
+    let mut wind = |n: f32| {
+        low += (n - low) * 0.032;
+        air += (n - air) * 0.22;
+        (low, air - low)
+    };
+    for &n in &pcm[count - 384..] {
+        wind(n);
+    }
+    for (i, sample) in pcm.iter_mut().enumerate() {
+        let (wash, hiss) = wind(*sample);
+        let phase = TAU * i as f32 / count as f32;
+        let shaft = 5. * phase;
+        let blade = 4. * shaft + 0.09 * shaft.sin();
+        let pulse = (0.5 + 0.5 * blade.cos()).powi(4) * (0.87 + 0.13 * shaft.cos());
+        let chop = (4. * blade).sin() + 0.48 * (7. * blade).sin();
+        let turbine = (717. * phase + 0.28 * (3. * phase).sin()).sin();
+        *sample = (0.10 + 0.39 * pulse) * chop
+            + 0.38 * wash
+            + (0.085 + 0.38 * pulse) * hiss
+            + 0.05 * (47. * phase).sin()
+            + 0.032 * turbine;
+    }
+    pcm
+}
+
+fn rotor_mix(t: f32, volume: u8) -> (f32, f32) {
+    let ease = |x: f32| {
+        let x = x.clamp(0., 1.);
+        x * x * (3. - 2. * x)
+    };
+    let distance = ease((t - 0.85) / 2.8);
+    let fade = ease(t / 0.22) * ease((4.1 - t) / 0.82);
+    let level = volume.min(LIMIT) as f32;
+    let gain = 0.70 * level / (level + 14.) * fade * (1. - 0.64 * distance);
+    (gain, 1.03 - 0.11 * distance)
+}
+
+// Offline mix for a complete, unskipped survey take. Playback below uses
+// the same loop and curves, driven by the actual cutscene clock.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+#[allow(dead_code)]
+pub(crate) fn insertion_pcm(volume: u8) -> Vec<f32> {
+    let pcm = rotor_loop();
+    let mut phase = 0.0_f64;
+    (0..RATE * 41 / 10)
+        .map(|i| {
+            let (gain, speed) = rotor_mix(i as f32 / RATE as f32, volume);
+            let index = phase as usize;
+            let a = pcm[index];
+            let b = pcm[(index + 1) % pcm.len()];
+            let sample = a + (b - a) * phase.fract() as f32;
+            phase = (phase + speed as f64) % pcm.len() as f64;
+            sample * gain
+        })
+        .collect()
+}
+
 // Low falling pitch followed by a short rattle of debris.
 fn tower_sound(gain: f32) -> Vec<f32> {
     let mut seed = 713_u32;
@@ -348,6 +434,10 @@ fn transient(hz: f32, duration: f32, crack: f32, body: f32, gain: f32) -> Vec<f3
         .collect()
 }
 
+fn blade_cue(event: u8, gain: f32) -> Vec<f32> {
+    steel::cue(event, gain)
+}
+
 fn gun_sound(kind: invasion::FirearmKind, gain: f32) -> Vec<f32> {
     use invasion::FirearmKind::*;
     let (hz, len, snap, body) = match kind {
@@ -373,12 +463,22 @@ fn impact_sound(surface: invasion::ImpactSound, gain: f32) -> Vec<f32> {
     }
 }
 
+// The projectile owns the cue even if the player has switched weapons.
+const SNIPER_HIT: u8 = 4;
+const SNIPER_KILL: u8 = 5;
+const SNIPER_SURFACE: u8 = 6;
+pub(crate) fn sniper_hit_sfx(killed: bool) -> u8 {
+    if killed { SNIPER_KILL } else { SNIPER_HIT }
+}
+
 pub struct Music {
     mix: Mix,
     track: u8,
     output: Option<Output>,
     tried_output: bool,
     available: bool,
+    rotor_active: bool,
+    previous_step: Option<f32>,
 }
 impl Music {
     pub fn new(scripted: bool) -> Self {
@@ -390,6 +490,8 @@ impl Music {
         };
         Self {
             available: output.is_some(),
+            rotor_active: false,
+            previous_step: None,
             tried_output: scripted || has_track,
             mix: Mix::default(),
             track: 0,
@@ -465,13 +567,35 @@ impl Music {
         let surface = g.raid.impact_sound.take();
         let impact = std::mem::take(&mut g.raid.sound);
         let hit_sfx = std::mem::take(&mut g.raid.hit_sfx);
+        let solo = g.raid.extracting();
+        let handling = g.raid.sniper_handling();
+        let blade = g.raid.take_blade_sound();
+        let bolt = if solo { g.raid.take_bolt_sound() } else { 0 };
+        let sniper_cue = solo && matches!(hit_sfx, SNIPER_HIT | SNIPER_KILL | SNIPER_SURFACE);
         let laugh = std::mem::take(&mut g.raid.laugh_audio);
         let muffled = g.raid.laugh_muffled;
         let hits = std::mem::take(&mut g.suspension.thumps);
         let has_track = cfg!(any(local_track, nanhu_bgm));
         if let Some(output) = &mut self.output {
-            let (gain, speed) = motor_mix(g, self.mix.gain);
-            output.drive(gain, speed);
+            // The bike and helicopter never coexist. Stop the old voice
+            // before reusing its channel, including on skipped insertions.
+            let insertion = g.raid.insertion_time();
+            if self.rotor_active != insertion.is_some() {
+                output.reset_drive();
+                self.rotor_active = insertion.is_some();
+            }
+            if let Some(t) = insertion {
+                let volume = if paused || g.map || self.mix.muted {
+                    0
+                } else {
+                    self.mix.volume
+                };
+                let (gain, speed) = rotor_mix(t, volume);
+                output.drive(gain, speed, rotor_loop);
+            } else {
+                let (gain, speed) = motor_mix(g, self.mix.gain);
+                output.drive(gain, speed, motor_loop);
+            }
             if has_track
                 && (self.mix.gain != old
                     || key.is_some()
@@ -480,20 +604,60 @@ impl Music {
             {
                 self.available = output.play(self.mix.gain, self.track);
             }
+            let fx = if paused || self.mix.muted {
+                0.
+            } else {
+                (self.mix.gain * 3.).min(0.54)
+            };
+            if let Some(contact) = footsteps::step(g, &mut self.previous_step, fx) {
+                output.thump(contact);
+            }
             if self.mix.gain > 0. && !g.map {
                 let gain = (self.mix.gain * 3.).min(0.54);
-                if let Some(kind) = shot {
-                    output.thump(gun_sound(kind, gain));
+                if blade != 0 {
+                    output.thump(blade_cue(blade, gain));
                 }
-                if let Some(surface) = surface {
-                    output.thump(impact_sound(surface, gain));
+                if let Some(kind) = shot {
+                    if solo && let Some(id) = g.raid.gun_id(kind) {
+                        let (indoors, _) = g.raid.sniper_report();
+                        let variant = g.raid.ammo[kind.index()];
+                        output.thump(arsenal::shot(id, gain, indoors, variant));
+                    } else {
+                        output.thump(gun_sound(kind, gain));
+                    }
+                }
+                if sniper_cue {
+                    // One confirmation replaces both the generic impact and tick.
+                    if hit_sfx == SNIPER_SURFACE {
+                        if let Some(surface) = surface {
+                            output.thump(sniper::surface(surface, gain));
+                        }
+                    } else {
+                        output.thump(sniper::confirmation(hit_sfx == SNIPER_KILL, gain));
+                    }
+                } else if let Some(surface) = surface {
+                    output.thump(if solo {
+                        foley::impact(surface, gain)
+                    } else {
+                        impact_sound(surface, gain)
+                    });
+                }
+                if handling > 0 && shot.is_none() && !paused && !g.raid.finished() {
+                    output.thump(sniper::handling(handling, gain));
+                }
+                if matches!(bolt, 1 | 2) {
+                    output.thump(sniper::bolt(bolt == 2, gain));
                 }
             }
             if impact > 0. && self.mix.gain > 0. {
                 output.thump(tower_sound(impact * self.mix.gain));
             }
-            if hit_sfx > 0 && self.mix.gain > 0. && !g.map {
-                output.thump(combat_tick_sound(hit_sfx, (self.mix.gain * 2.4).min(0.85)));
+            if !sniper_cue && hit_sfx > 0 && self.mix.gain > 0. && !g.map {
+                output.thump(if solo {
+                    foley::hit(hit_sfx >= 2, fx)
+                } else {
+                    combat_tick_sound(hit_sfx, (self.mix.gain * 2.4).min(0.85))
+                });
             }
             if laugh > 0.05 && self.mix.gain > 0. {
                 let full = laugh >= 0.8;
@@ -528,6 +692,52 @@ impl Music {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn butterfly_cues_are_short_separate_and_leave_mix_headroom() {
+        let peak = |x: &[f32]| x.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        let sounds = [2, 3, 6, 7, 8, 9].map(|event| {
+            let cue = blade_cue(event, 0.54);
+            assert!(cue.len() <= RATE as usize * 9 / 100);
+            assert!(cue.iter().all(|x| x.is_finite()));
+            assert_eq!((cue[0], cue[cue.len() - 1]), (0., 0.));
+            assert!((0.02..0.32).contains(&peak(&cue)));
+            assert_eq!(peak(&blade_cue(event, 0.)), 0.);
+            cue
+        });
+        assert!(peak(&sounds[0]) < peak(&sounds[1]));
+        for cue in &sounds[3..=4] {
+            assert!(peak(&cue[cue.len() / 3..cue.len() * 2 / 3]) > 0.04);
+        }
+        assert!(
+            sounds
+                .windows(2)
+                .all(|pair| pair[0][..120] != pair[1][..120])
+        );
+    }
+
+    #[test]
+    fn knife_inspect_swings_and_stops_have_distinct_envelopes() {
+        let peak = |x: &[f32]| x.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        let [spin, stop, heavy, snap, cloth] = [10, 11, 12, 13, 14].map(|event| {
+            let cue = blade_cue(event, 0.54);
+            assert!(cue.iter().all(|x| x.is_finite()));
+            assert!((0.02..0.32).contains(&peak(&cue)));
+            assert_eq!((cue[0], cue[cue.len() - 1]), (0., 0.));
+            assert_eq!(peak(&blade_cue(event, 0.)), 0.);
+            assert_eq!(cue, blade_cue(event, 1.));
+            cue
+        });
+        assert_eq!(spin.len(), RATE as usize * 198 / 1000);
+        assert!(heavy.len() > spin.len() && spin.len() > cloth.len());
+        assert!(peak(&stop) < peak(&snap) && peak(&cloth) < peak(&spin));
+        for cue in [spin, heavy, cloth] {
+            assert!(peak(&cue[..cue.len() / 8]) < 0.2 * peak(&cue));
+        }
+        for cue in [stop, snap] {
+            assert!(peak(&cue[..cue.len() / 4]) > 4. * peak(&cue[cue.len() / 2..]));
+        }
+    }
+
     #[test]
     fn gun_and_surface_transients_are_distinct_and_bounded() {
         use invasion::ImpactSound::*;
@@ -576,6 +786,26 @@ mod tests {
         let short = laugh_samples(false, 0.6, false);
         assert_eq!(short.len(), LAUGH_SHORT_BYTES);
         assert!(short.last().copied().unwrap_or(1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn insertion_sound_tracks_descent_and_fades_out() {
+        let samples = insertion_pcm(LIMIT);
+        assert_eq!(samples.len(), RATE as usize * 41 / 10);
+        assert_eq!(samples[0], 0.);
+        assert!(samples.last().unwrap().abs() < 0.00001);
+        assert!(samples.iter().all(|x| x.is_finite() && x.abs() < 0.65));
+        let power = |start: f32| {
+            let i = (start * RATE as f32) as usize;
+            samples[i..i + RATE as usize / 2]
+                .iter()
+                .map(|v| v * v)
+                .sum::<f32>()
+        };
+        assert!(power(0.45) > 2. * power(3.));
+        assert!(rotor_mix(0.45, 8).1 > rotor_mix(3., 8).1);
+        assert_eq!(rotor_mix(4.1, LIMIT).0, 0.);
+        assert_eq!(rotor_mix(1., 0).0, 0.);
     }
 
     #[test]

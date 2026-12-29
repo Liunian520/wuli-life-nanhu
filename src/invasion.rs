@@ -16,6 +16,8 @@ macro_rules! raid_asset {
     }};
 }
 mod draw;
+mod extraction;
+pub(crate) const DROP_NAMES: [&str; 3] = ["广场北沿", "广场西沿", "广场东沿"];
 mod footing;
 mod frog;
 mod hud;
@@ -25,7 +27,6 @@ mod mini_walls;
 mod naiwa;
 mod navigation;
 mod support;
-#[cfg(any(target_arch = "wasm32", test))]
 mod touch;
 pub(crate) mod vfx;
 #[cfg(target_arch = "wasm32")]
@@ -113,8 +114,15 @@ pub(crate) struct MiniFrog {
 
 impl MiniFrog {
     const SIZE: f32 = 0.32;
+    fn floor(&self) -> f32 {
+        if self.student == usize::MAX {
+            extraction::floor(self.pos)
+        } else {
+            ground(self.pos)
+        }
+    }
     fn origin(&self) -> Vec3 {
-        xyz(self.pos, ground(self.pos) + self.y)
+        xyz(self.pos, self.floor() + self.y)
     }
     fn scale(&self) -> f32 {
         Self::SIZE * if self.elite { 2.011125 } else { 1.557 }
@@ -923,6 +931,8 @@ struct Input {
     fire: bool,
     ads: bool,
     dash: bool,
+    reload: bool,
+    inspect: bool,
     cast: Option<usize>,
     ultimate: bool,
     professional: bool,
@@ -1081,7 +1091,8 @@ pub(crate) struct LivePlayer {
     pub(crate) cam_up: Vec3,
 }
 pub(crate) struct Raid {
-    #[cfg(target_arch = "wasm32")]
+    sortie: Option<Box<extraction::Sortie>>,
+    mantle: Option<(f32, f32, Vec3)>,
     magazine: touch::Magazine,
     time: f32,
     end_time: f32,
@@ -1276,7 +1287,8 @@ pub(crate) struct Raid {
 impl Default for Raid {
     fn default() -> Self {
         Self {
-            #[cfg(target_arch = "wasm32")]
+            sortie: None,
+            mantle: None,
             magazine: touch::Magazine::default(),
             time: 0.,
             end_time: 0.,
@@ -1500,6 +1512,10 @@ impl Raid {
 
 impl Game {
     pub(crate) fn start_invasion(&mut self, major: usize) {
+        self.setup_raid(major);
+        self.lb.begin_run(leaderboard::BoardKey::InvasionScore);
+    }
+    fn setup_raid(&mut self, major: usize) {
         let preferences = (
             self.raid.difficulty,
             self.raid.aim_assist,
@@ -1514,7 +1530,6 @@ impl Game {
         self.mode = PlayMode::Invasion;
         self.pursuit = None;
         self.lb_invasion_submitted = false;
-        self.lb.begin_run(leaderboard::BoardKey::InvasionScore);
         self.raid.career.id = major % majors::MAJORS.len();
         self.raid.unlocked[FirearmKind::AssaultRifle.index()] = true;
         self.raid.ammo[FirearmKind::AssaultRifle.index()] = 90;
@@ -1540,6 +1555,11 @@ impl Game {
             return;
         }
         self.raid.prepare_scene(scene);
+        if self.raid.extracting() {
+            self.raid.prepare_hall(scene);
+            self.raid.populate_sortie();
+            return;
+        }
         if let Some(grid) = self.raid.mini_walls.as_ref() {
             let walkers = [pt(-12., 18.), pt(14., 19.), pt(-8., 24.), pt(10., 26.)]
                 .into_iter()
@@ -1557,7 +1577,11 @@ impl Game {
         // Keep only the physical torso push-out around the roaming frog so players can roam the campus.
         let eye = self.h + self.motion.head_height() + street::ground(self.p);
         self.prepare_invasion_scene(scene);
-        let pushed = frog_collision(self.p, self.h, eye, &self.raid);
+        let pushed = if self.raid.extracting() {
+            self.p
+        } else {
+            frog_collision(self.p, self.h, eye, &self.raid)
+        };
         if pushed != self.p && self.raid.footing.visible(self.p, self.raid.frog_pos) {
             self.p = self
                 .raid
@@ -1569,11 +1593,19 @@ impl Game {
         // Only Milk-Frog is hostile in Invasion mode: guarantee no police/guard pursuit ever activates.
         self.pursuit = None;
         let first = self.eye_view();
-        let can_ads = !self.bird && !self.bike && !self.driving;
+        self.raid.mantle = if self.raid.extracting() {
+            self.motion.mantle_phase()
+        } else {
+            None
+        };
+        if self.raid.mantle.is_some() {
+            self.raid.ads = 0.;
+        }
+        let can_ads = !self.bird && !self.bike && !self.driving && self.raid.mantle.is_none();
         if !can_ads {
             self.raid.clear_ads();
         }
-        let wheel_y = if first && can_ads && !self.raid.ir_active() {
+        let wheel_y = if (first || self.raid.extracting()) && can_ads && !self.raid.ir_active() {
             mouse_wheel().1
         } else {
             0.
@@ -1587,17 +1619,26 @@ impl Game {
         } else {
             0
         };
-        if is_key_pressed(F3) {
+        if !self.raid.extracting() && is_key_pressed(F3) {
             self.raid.cycle_difficulty();
         }
-        if is_key_pressed(U) {
+        if !self.raid.extracting() && is_key_pressed(U) {
             self.raid.toggle_aim_assist();
         }
         let fire = keys.firing() && can_ads;
+        let reload = self.raid.extracting() && is_key_pressed(R);
+        #[cfg(target_arch = "wasm32")]
+        // The web adapter drains queued taps when read. Share one snapshot.
+        let buttons = if controls::touch_screen() {
+            controls::nanhu_touch(-4)
+        } else {
+            0
+        };
+        #[cfg(target_arch = "wasm32")]
+        let reload = reload || self.raid.extracting() && buttons & 4 != 0;
         #[cfg(target_arch = "wasm32")]
         let fire = if controls::touch_screen() {
-            let buttons = controls::nanhu_touch(-4);
-            if buttons & 2 != 0 && can_ads {
+            if buttons & 2 != 0 && can_ads && !self.raid.blade_active() {
                 self.raid.toggle_ads();
             }
             let equipped = self
@@ -1605,9 +1646,11 @@ impl Game {
                 .equipped_firearm
                 .filter(|_| can_ads && !self.raid.finished());
             let total = equipped.map_or(0, |kind| self.raid.ammo[kind.index()]);
-            self.raid
-                .magazine
-                .advance(equipped, total, dt, buttons & 4 != 0)
+            (self.raid.extracting()
+                || self
+                    .raid
+                    .magazine
+                    .advance(equipped, total, dt, buttons & 4 != 0))
                 && can_ads
                 && cycle_dir == 0
                 && (fire || buttons & 1 != 0)
@@ -1617,9 +1660,20 @@ impl Game {
         let input = Input {
             movement: Vec2::ZERO,
             fire,
-            // Live ADS is driven solely by `self.raid.ads_toggled` (click right-click / IR toggle in main.rs).
-            ads: false,
+            // In a solo run the aim button becomes a heavy strike while carrying a blade.
+            ads: self.raid.blade_active() && can_ads && {
+                #[cfg(target_arch = "wasm32")]
+                let tapped = buttons & 2 != 0;
+                #[cfg(not(target_arch = "wasm32"))]
+                let tapped = false;
+                tapped
+                    || is_mouse_button_down(MouseButton::Right)
+                    || is_mouse_button_pressed(MouseButton::Right)
+            },
             dash: false,
+            reload,
+            inspect: self.raid.blade_active()
+                && (is_key_pressed(F) || (is_key_down(F) && self.raid.looping_inspect())),
             cast: [Key1, Key2, Key3, Key4, Key5, Key6]
                 .into_iter()
                 .position(is_key_pressed),
@@ -1627,7 +1681,7 @@ impl Game {
             professional: is_key_pressed(E) && !(self.has_firearm_rig() && self.raid.ads_toggled),
             cycle_weapon: cycle_dir != 0,
             cycle_dir,
-            toggle_briefing: is_key_pressed(K),
+            toggle_briefing: !self.raid.extracting() && is_key_pressed(K),
             dismiss_briefing: is_key_pressed(Enter) || is_key_pressed(Space),
         };
         let cam = self.camera(&scene.walls);
@@ -1644,7 +1698,11 @@ impl Game {
             pitch: if first { self.head_pitch } else { self.pitch },
             speed: self.velocity.length(),
             dodging: self.dodge_timer > 0.,
-            airborne: self.h > ground(self.p) + 0.45,
+            airborne: if self.raid.extracting() {
+                !self.motion.grounded
+            } else {
+                self.h > ground(self.p) + 0.45
+            },
             first_person: first,
             in_vehicle: self.driving || self.bike,
             mouse_delta: keys.mouse,
@@ -1805,7 +1863,7 @@ impl Raid {
         });
     }
     fn apply_aim_assist(&self, ray_o: Vec3, ray_d: Vec3, fallback: Vec3) -> Vec3 {
-        if !self.aim_assist {
+        if !self.aim_assist || (self.extracting() && !controls::touch_screen()) {
             return fallback;
         }
         // Soft ~6.2 degree magnetic cone: assists tracking fast targets without wrestling mouse control.
@@ -3008,7 +3066,11 @@ impl Raid {
         }
         let student = f.student;
         // Overkill and repeated hits on a depleted target cannot multiply the link.
-        let linked = (actual * 0.6).min(self.hp.max(0.));
+        let linked = if self.sortie.is_some() {
+            0.
+        } else {
+            (actual * 0.6).min(self.hp.max(0.))
+        };
         self.hp -= linked;
         self.support.linked += linked;
         self.hit_flash = 0.095;
@@ -3018,20 +3080,30 @@ impl Raid {
         let pos = f.pos;
         let elite = f.elite;
         if dead {
+            let floor = f.floor();
             self.mini_frogs.swap_remove(idx);
             self.mini_frogs_defeated += 1;
-            self.restore(student, pos);
+            if let Some(run) = &mut self.sortie {
+                run.drop_pack(pos, elite);
+                self.hitmarker_crit = true;
+            } else {
+                self.restore(student, pos);
+            }
             self.add_style(if elite { 12. } else { 8. });
             self.mana = (self.mana + 6.).min(MAX_MANA);
             self.charge = (self.charge + 6.).min(100.);
             self.push_burst(
-                xyz(pos, ground(pos) + 1.1),
-                0.42,
-                4.2,
+                xyz(pos, floor + 1.1),
+                if self.extracting() { 0.28 } else { 0.42 },
+                if self.extracting() { 0.92 } else { 4.2 },
                 0x64ffbd,
                 BurstKind::Starburst,
             );
-            self.spawn_hit_sparks(xyz(pos, ground(pos) + 1.0), 0xffe066, 8);
+            self.spawn_hit_sparks(
+                xyz(pos, floor + 1.0),
+                0xffe066,
+                if self.extracting() { 3 } else { 8 },
+            );
             true
         } else {
             false
@@ -3248,6 +3320,14 @@ impl Raid {
         let base_fov = if first_person { 1.17f32 } else { 0.98f32 };
         ((self.view_fov(first_person) * 0.5).tan() / (base_fov * 0.5).tan()).clamp(0.16, 1.0)
     }
+    pub(crate) fn aim_available(&self) -> bool {
+        !self.blade_active()
+            && !(self.extracting()
+                && (self.magazine.reloading() || self.bolt_unscoped() || self.mantle.is_some()))
+            && !self.player_in_vehicle
+            && !self.finished()
+            && self.time >= 1.25
+    }
     pub(crate) fn ads_move_scale(&self) -> f32 {
         let target = self
             .equipped_firearm
@@ -3276,7 +3356,8 @@ impl Raid {
             let settle = if self.recoil_recover < 0.00005 {
                 self.recoil_recover
             } else {
-                self.recoil_recover * (1. - (-4.5 * dt).exp())
+                self.recoil_recover
+                    * (1. - (if self.cycling_bolt() { -10.0 } else { -4.5 } * dt).exp())
             };
             self.pending_pitch_kick += settle;
             self.recoil_recover -= settle;
@@ -3311,6 +3392,9 @@ impl Raid {
         )
     }
     pub(crate) fn carry_grips(&self) -> Option<[Vec3; 2]> {
+        if let Some(grips) = vfx::blade_grips(self) {
+            return Some(grips);
+        }
         let pose = vfx::compute_weapon_pose(self, self.equipped_firearm?, false, None);
         // Wrap the support palm around the rear of the handguard.
         let support = pose.grip_l + pose.rot * vec3(-0.022, -0.024, 0.062);
@@ -3350,6 +3434,10 @@ impl Raid {
                 break;
             }
             t += step;
+        }
+        if let Some(hit) = self.hall_hit(ray_o, best_p) {
+            best_t = hit.distance(ray_o);
+            best_p = hit;
         }
         if let Some(hit) = targets.first_hit(ray_o + ray_d * start_t, ray_o + ray_d * best_t) {
             best_t = hit.distance(ray_o);
@@ -3458,7 +3546,12 @@ impl Raid {
     pub(crate) fn equipped_firearm_info(&self) -> Option<FirearmKind> {
         self.equipped_firearm
     }
+
     fn handle_empty_firearm(&mut self, empty_kind: FirearmKind) {
+        if self.extracting() {
+            self.select_sortie_weapon(None, true);
+            return;
+        }
         let next = FirearmKind::ALL
             .into_iter()
             .find(|&k| k != empty_kind && self.unlocked[k.index()] && self.ammo[k.index()] > 0);
@@ -3982,21 +4075,28 @@ impl Raid {
         // Step Mini Milk-Frogs with anti-crowding Boids separation, melee slot limits, and elite pounce.
         let mut mini_player_dmg = 0.;
         let mut mini_bldg_hits: Vec<(usize, f32)> = Vec::new();
-        if let Some(grid) = &self.mini_walls {
-            // Also validate pre-existing actors on the first live frame.
-            self.mini_frogs.retain_mut(|f| {
-                let Some(pos) = grid.spawn(f.pos, f.elite) else {
-                    return false;
-                };
-                f.pos = pos;
-                true
-            });
-        }
+        let grid_for = |p| {
+            self.sortie
+                .as_ref()
+                .and_then(|s| s.indoor_grid(p))
+                .or(self.mini_walls.as_ref())
+        };
+        // Also validate pre-existing actors on the first live frame.
+        self.mini_frogs.retain_mut(|f| {
+            let Some(grid) = grid_for(f.pos) else {
+                return true;
+            };
+            let Some(pos) = grid.spawn(f.pos, f.elite) else {
+                return false;
+            };
+            f.pos = pos;
+            true
+        });
         // Keep routes bound to stable IDs across swap_remove. Avoid per-frame
         // snapshots and sorting allocations for a bounded wave.
         self.mini_routes
             .retain(|(id, _)| self.mini_frogs.iter().any(|f| f.id == *id));
-        let mut positions = [Vec2::ZERO; MAX_MINIS];
+        let mut positions = [Vec2::ZERO; extraction::ACTOR_CAP];
         let mut nearest = [(f32::INFINITY, usize::MAX); 2];
         for (i, f) in self.mini_frogs.iter().enumerate() {
             positions[i] = f.pos;
@@ -4016,6 +4116,15 @@ impl Raid {
             f.attack_cd = (f.attack_cd - dt).max(0.);
             let to_p = self.player - f.pos;
             let dist = to_p.length();
+            let grid = grid_for(f.pos);
+            if self.sortie.as_ref().is_some_and(|s| {
+                s.indoor_grid(self.player).is_some() != s.indoor_grid(f.pos).is_some()
+                    || dist > extraction::alert_radius(f) && f.hp >= f.max_hp
+            }) {
+                f.hop_phase += dt * 2.6;
+                f.y = 0.12 * f.hop_phase.sin().abs();
+                continue;
+            }
             let dir_to_p = to_p.try_normalize().unwrap_or(Vec2::Y);
             // Pairwise separation using squared distance (fast even with max swarm).
             let mut sep = Vec2::ZERO;
@@ -4039,18 +4148,20 @@ impl Raid {
                 if elite_pounce { 13.0 } else { 8.0 }
             } else {
                 6.2
-            } * if rate > 0. { 1. } else { 0.35 };
-            let approach = if dist <= 1.36
-                && self
-                    .mini_walls
-                    .as_ref()
-                    .is_some_and(|grid| !grid.can_hit(f.pos, self.player))
-            {
-                0.
+            } * if self.sortie.is_some() {
+                0.68
+            } else if rate > 0. {
+                1.
             } else {
-                1.36
+                0.35
             };
-            let waypoint = self.mini_walls.as_ref().and_then(|grid| {
+            let approach =
+                if dist <= 1.36 && grid.is_some_and(|grid| !grid.can_hit(f.pos, self.player)) {
+                    0.
+                } else {
+                    1.36
+                };
+            let waypoint = grid.and_then(|grid| {
                 let slot = self
                     .mini_routes
                     .iter()
@@ -4087,7 +4198,7 @@ impl Raid {
                 } else {
                     base_spd * dt
                 };
-                let desired_dir = if let Some(grid) = &self.mini_walls {
+                let desired_dir = if let Some(grid) = grid {
                     let old = f.pos;
                     f.pos = grid.advance(f, desired_dir * step_len);
                     (f.pos - old).try_normalize().unwrap_or(desired_dir)
@@ -4120,14 +4231,11 @@ impl Raid {
             if f.attack_cd <= 0.
                 && f.pos.distance_squared(self.player) < 1.72_f32.powi(2)
                 && player_overlaps_height(self.player_h, self.player_eye_h, f.vertical_span())
-                && self
-                    .mini_walls
-                    .as_ref()
-                    .is_none_or(|grid| grid.can_hit(f.pos, self.player))
+                && grid.is_none_or(|grid| grid.can_hit(f.pos, self.player))
             {
                 f.attack_cd = if f.elite { 2.2 } else { 2.8 };
                 mini_player_dmg += if f.elite { 1.8 } else { 1.0 };
-            } else if f.attack_cd <= 0. && rate > 0. {
+            } else if self.sortie.is_none() && f.attack_cd <= 0. && rate > 0. {
                 for b in &self.buildings {
                     if !b.broken && f.pos.distance(building_anchor(b.id)) < b.radius.max(12.) * 0.9
                     {
@@ -4139,7 +4247,11 @@ impl Raid {
             }
         }
         if mini_player_dmg > 0. {
-            self.hurt_typed(mini_player_dmg, DamageType::Physical, "小奶蛙");
+            self.hurt_typed(
+                mini_player_dmg * if self.extracting() { 16. } else { 1. },
+                DamageType::Physical,
+                "小奶蛙",
+            );
         }
         for (bid, dmg) in mini_bldg_hits {
             self.frog_damage_building(bid, dmg);
@@ -4340,10 +4452,15 @@ impl Raid {
         }
         self.ammo[idx] = self.ammo[idx].saturating_sub(1);
         #[cfg(target_arch = "wasm32")]
-        if controls::touch_screen() {
+        let mobile = controls::touch_screen();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mobile = false;
+        if self.extracting() || mobile {
             self.magazine.spent(kind);
         }
-        self.firearm_cd = kind.interval();
+        let model = self.gun_id(kind);
+        let profile = model.map(|id| crate::armory::GUNS[id]);
+        self.firearm_cd = profile.map_or_else(|| kind.interval(), |g| g.interval);
         self.muzzle_flash = match kind {
             FirearmKind::Minigun | FirearmKind::Smg => 0.06,
             FirearmKind::Flamethrower => 0.08,
@@ -4353,7 +4470,15 @@ impl Raid {
         let ads_k = ease(self.ads);
         let ir_k = ease(self.ir_blend);
         let zoom_damp = (1.0 / self.ir_zoom.max(1.0)).clamp(0.22, 1.0);
-        let kick = kind.recoil_kick();
+        let kick = match model {
+            Some(0..=7) => 0.065,
+            Some(8 | 9) => 0.154,
+            Some(17..=20) => 0.158,
+            Some(21..=22) => 0.083,
+            Some(23..=29) => 0.094,
+            Some(32..=33) => 0.122,
+            _ => kind.recoil_kick(),
+        };
         self.recoil_z = (self.recoil_z + kick * (0.58 - 0.24 * ads_k)).min(0.11);
         self.recoil_pitch = (self.recoil_pitch + kick * (0.62 - 0.44 * ads_k)).min(0.14);
         self.recoil_roll = (self.recoil_roll
@@ -4362,7 +4487,13 @@ impl Raid {
         // Keep optical ADS & IR scopes steady instead of violently whipping the camera pitch.
         let opt_damp = (1.0 - 0.78 * ads_k) * (1.0 - (1.0 - zoom_damp) * 0.75 * ir_k);
         // Only apply what the recovery can unwind, even during sustained fire.
-        let cam_kick = (kick * 0.17 * opt_damp).min((0.115 - self.recoil_recover).max(0.));
+        let sniper = matches!(model, Some(30 | 31));
+        let impulse = if sniper {
+            0.054 - 0.041 * ads_k
+        } else {
+            kick * 0.17 * opt_damp
+        };
+        let cam_kick = impulse.min((0.115 - self.recoil_recover).max(0.));
         self.pending_pitch_kick -= cam_kick;
         self.recoil_recover += cam_kick;
         if kind == FirearmKind::Shotgun {
@@ -4370,6 +4501,9 @@ impl Raid {
         }
         self.start_cast(traversal::CastKind::Fire, 0.22, kind.color());
         self.shot_sound = Some(kind);
+        if sniper {
+            self.begin_bolt();
+        }
         let (ray_o, ray_d) = self.aim_ray();
         let (world_aim, world_t) = self.resolve_aim_point(ray_o, ray_d);
         let chest = xyz(self.player, self.shoulder_height() - 0.08);
@@ -4412,7 +4546,28 @@ impl Raid {
             FirearmKind::RocketLauncher => (1, 0.004, 58., 2.5),
             FirearmKind::Flamethrower => (2, 0.11, 27., 0.62),
         };
-        let spread = base_spread * (1.0 + (kind.ads_spread_mult() - 1.0) * ads_k);
+        let (pellets, base_spread, spd, life) = if let Some(g) = profile {
+            let (spd, life) = match model {
+                Some(34) => (80., 0.085),
+                Some(17..=20) => (108., 0.55),
+                Some(21..=29) => (154., 1.15),
+                _ => (spd, life),
+            };
+            (g.pellets, g.spread, spd, life)
+        } else {
+            (pellets, base_spread, spd, life)
+        };
+        let spread = base_spread
+            * (1.0 + (kind.ads_spread_mult() - 1.0) * ads_k)
+            * if self.extracting() {
+                if self.player_airborne {
+                    2.3
+                } else {
+                    0.36 + 0.82 * (self.speed / 5.).min(1.)
+                }
+            } else {
+                1.
+            };
         for _ in 0..pellets {
             let jitter = vec3(
                 self.rand_signed() * spread,
@@ -4429,7 +4584,7 @@ impl Raid {
                 life,
             });
         }
-        if self.ammo[idx] == 0 {
+        if self.ammo[idx] == 0 && !sniper {
             self.handle_empty_firearm(kind);
         }
     }
@@ -4461,7 +4616,7 @@ impl Raid {
             .take(CAMPUS_BUILDING_COUNT)
             .skip(6)
         {
-            if b.broken {
+            if b.broken || (i == 6 && self.hall_volume(p)) {
                 continue;
             }
             let gy = ground(b.center);
@@ -4528,6 +4683,13 @@ impl Raid {
     }
 
     fn impact_audio(&mut self, kind: FirearmKind, surface: ImpactSound) {
+        if self.extracting()
+            && kind == FirearmKind::SniperRifle
+            && self.hit_sfx == 0
+            && matches!(surface, ImpactSound::Masonry | ImpactSound::Dirt)
+        {
+            self.hit_sfx = 6;
+        }
         self.impact_sound = self.impact_sound.max(Some(if kind.is_explosive() {
             ImpactSound::Blast
         } else {
@@ -4536,7 +4698,9 @@ impl Raid {
     }
 
     fn step_firearms(&mut self, dt: f32, cap: usize) {
-        self.resupply(dt, 1.);
+        if !self.extracting() {
+            self.resupply(dt, 1.);
+        }
         // One-time campus supply crate collection (never respawns once taken; works on foot or mounted).
         let mut collected: Vec<(FirearmKind, Vec2)> = Vec::new();
         let mut full_notice = false;
@@ -4594,8 +4758,24 @@ impl Raid {
             Ground(Vec3, FirearmKind),
         }
         let mut hits: Vec<HitEvent> = Vec::new();
+        // Save the exact collision point before the projectile disappears.
+        let mut stopped = Vec::new();
+        let solo = self.extracting();
+        let mut stop = |pr: &FirearmProj, ev: HitEvent| {
+            if solo && pr.kind == FirearmKind::SniperRifle {
+                let p = match &ev {
+                    HitEvent::Frog(p, _)
+                    | HitEvent::Mini(_, p, _)
+                    | HitEvent::Student(_, p, _)
+                    | HitEvent::Building(_, p, _)
+                    | HitEvent::Ground(p, _) => *p,
+                };
+                stopped.push(extraction::Wake::from_shot(pr, p));
+            }
+            hits.push(ev);
+        };
         let targets = naiwa::Targets::new(self);
-        let minis: [Option<_>; MAX_MINIS] = std::array::from_fn(|i| {
+        let minis: [Option<_>; extraction::ACTOR_CAP] = std::array::from_fn(|i| {
             self.mini_frogs
                 .get(i)
                 .map(|mf| (mf.id, little::Hop::new(mf)))
@@ -4647,30 +4827,34 @@ impl Raid {
             if let Some(q) = targets.first_hit(prev, pr.pos) {
                 offer(q, HitEvent::Frog(q, pr.kind));
             }
+            if let Some(q) = self.hall_hit(prev, pr.pos) {
+                offer(q, HitEvent::Building(6, q, pr.kind));
+            }
             if let Some((_, ev)) = best {
-                hits.push(ev);
+                stop(pr, ev);
                 return false;
             }
             // 4. Check all 14 Nanhu Campus building zones (Boxue + 8 landmarks).
             let mid = prev.lerp(pr.pos, 0.5);
             let mid_bid = self.hit_building_at(mid);
             if let Some(bid) = mid_bid.or_else(|| self.hit_building_at(pr.pos)) {
-                hits.push(HitEvent::Building(
-                    bid,
-                    if mid_bid.is_some() { mid } else { pr.pos },
-                    pr.kind,
-                ));
+                stop(
+                    pr,
+                    HitEvent::Building(bid, if mid_bid.is_some() { mid } else { pr.pos }, pr.kind),
+                );
                 return false;
             }
             // 5. Check ground impact.
             if pr.pos.y <= ground(pr.pos.xz()) + 0.12 {
-                hits.push(HitEvent::Ground(pr.pos, pr.kind));
+                stop(pr, HitEvent::Ground(pr.pos, pr.kind));
                 return false;
             }
             true
         });
         self.firearm_projs = projs;
-
+        for wake in stopped {
+            self.stop_wake(wake);
+        }
         for ev in hits {
             match ev {
                 HitEvent::Mini(_, _, k) | HitEvent::Student(_, _, k) | HitEvent::Frog(_, k) => {
@@ -4687,15 +4871,33 @@ impl Raid {
                         continue;
                     };
                     self.hitmarker_timer = self.hitmarker_timer.max(0.14);
+                    if self.extracting() {
+                        self.hitmarker_crit = false;
+                    }
                     let elite = self.mini_frogs.get(idx).is_some_and(|m| m.elite);
-                    let killed = self.damage_mini_frog(idx, kind.boss_damage() * 1.4);
+                    let damage = self.gun_id(kind).map_or_else(
+                        || kind.boss_damage() * 1.4,
+                        |id| crate::armory::GUNS[id].damage,
+                    );
+                    let killed = self.damage_mini_frog(idx, damage);
+                    if self.hit_sfx == 6 {
+                        self.hit_sfx = 0;
+                    }
+                    if self.extracting() && kind == FirearmKind::SniperRifle {
+                        self.sniper_hit(at, killed);
+                        self.hit_sfx = self.hit_sfx.max(crate::music::sniper_hit_sfx(killed));
+                    }
                     if killed && elite {
-                        self.hit_sfx = 3;
+                        self.hit_sfx = self.hit_sfx.max(3);
                         self.hitstop = self.hitstop.max(0.032);
                     } else {
                         self.hit_sfx = self.hit_sfx.max(if killed { 2 } else { 1 });
                     }
-                    self.push_burst(at, 0.25, 3.2, kind.color(), BurstKind::Starburst);
+                    if self.extracting() && kind == FirearmKind::SniperRifle {
+                        self.push_burst(at, 0.14, 0.36, 0xffd493, BurstKind::Starburst);
+                    } else {
+                        self.push_burst(at, 0.25, 3.2, kind.color(), BurstKind::Starburst);
+                    }
                 }
                 HitEvent::Student(id, at, kind) => {
                     let Some(idx) = self.assimilated_students.iter().position(|st| st.id == id)
@@ -4772,6 +4974,10 @@ impl Raid {
                     }
                 }
                 HitEvent::Building(sid, at, kind) => {
+                    if self.extracting() {
+                        self.spawn_hit_sparks(at, 0xb9d4e3, 3);
+                        continue;
+                    }
                     self.hitmarker_timer = self.hitmarker_timer.max(0.12);
                     let explosive = kind.is_explosive();
                     self.damage_building(sid, kind.building_damage(), true);
@@ -5017,13 +5223,23 @@ impl Raid {
             self.clear_ads();
         }
         // Smooth ADS, IR thermal blend (active right after Frog lands at 1.25s), recoil, equip, pump, and hitmarker.
-        let want_ads = (self.ads_toggled || input.ads)
-            && !self.player_in_vehicle
-            && !self.finished()
-            && self.time >= 1.25;
+        let want_ads = (self.ads_toggled || input.ads) && self.aim_available();
         self.ads_held = want_ads;
         let ads_target = if self.ads_held { 1.0 } else { 0.0 };
-        let ads_rate = self.equipped_firearm.map_or(8.0, FirearmKind::ads_speed);
+        let ads_rate = if self.bolt_unscoped() {
+            19.
+        } else if self.extracting() {
+            // Quick sight release. Heavier optics take longer to shoulder.
+            match self.equipped_firearm.and_then(|k| self.gun_id(k)) {
+                _ if !want_ads => 21.,
+                Some(0..=9) => 17.,
+                Some(10..=16) => 15.5,
+                Some(21..=22 | 30..=33) => 10.8,
+                _ => 13.,
+            }
+        } else {
+            self.equipped_firearm.map_or(8.0, FirearmKind::ads_speed)
+        };
         self.ads += (ads_target - self.ads) * (1. - (-dt * ads_rate).exp());
         if (self.ads - ads_target).abs() < 0.002 {
             self.ads = ads_target;
@@ -5077,6 +5293,10 @@ impl Raid {
         }
         let before = self.time;
         self.time += dt;
+        if self.extracting() {
+            self.step_sortie(dt, input, cap);
+            return;
+        }
         if before < 1.25 && self.time >= 1.25 {
             self.sound = 1.;
             self.impact = 1.65;

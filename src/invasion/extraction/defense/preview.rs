@@ -1,0 +1,179 @@
+//! Deterministic views for verifying the playable scene. Use --survey DIR
+//! --extraction --defense. Advance normal lane motion and tower shots; no
+//! input polling or persistent inventory is involved.
+use super::*;
+
+impl Game {
+    pub(in crate::invasion::extraction) fn defense_photo(
+        &mut self,
+        idx: usize,
+        scene: &Scene,
+        time: Option<f32>,
+    ) -> Camera3D {
+        self.deploy_defense(if idx == 11 { 0 } else { 2 });
+        self.step_insertion(0., scene, true);
+        self.map = idx == 7;
+        let center = library::CENTER;
+        let (p, yaw, pitch) = match idx {
+            0 => (self.p, self.yaw, -0.033),
+            1 => (center + pt(0.5, -32.), PI, 0.034),
+            2 => (center + pt(2.3, -24.), PI + 0.24, 0.023),
+            3 => (pt(0., -253.), 0., -0.023),
+            4 | 7 => (pt(24., -123.), -0.10, 0.072),
+            5 => (center + pt(42., -48.), 0.12, 0.245),
+            6 => (center + pt(-2., -21.), 0.17, 0.025),
+            8 => (pt(19., -126.), 0.58, 0.1),
+            11 => (
+                pt(
+                    -3. + 3. * time.unwrap_or(0.),
+                    -153. + 2. * time.unwrap_or(0.),
+                ),
+                PI,
+                0.066,
+            ),
+            12 => (pt(23., -137.), 0., 0.145),
+            _ => (center + pt(-2., -21.), 0.21, 0.025),
+        };
+        self.p = p;
+        self.h = floor(p);
+        self.yaw = yaw;
+        self.face = yaw;
+        self.head_pitch = pitch - 0.06;
+        self.pitch = pitch;
+        let r = &mut self.raid;
+        r.player = p;
+        r.player_h = self.h;
+        r.player_eye_h = self.h + 1.64;
+        let s = r.sortie.as_mut().unwrap();
+        s.notice_time = 0.;
+        let d = s.defense.as_mut().unwrap();
+        if idx == 1 {
+            r.mini_frogs.retain(|f| hall::inside(f.pos));
+            d.visited = true;
+        }
+        if idx == 12 {
+            // Show one mixed patrol at inspection distance, using live
+            // poses, equipment and the same heal cycle as a normal wave.
+            d.wave = 2;
+            d.begin();
+            r.mini_frogs.clear();
+            d.spawn(6., &mut r.mini_frogs, &mut r.next_entity_id);
+            r.mini_frogs
+                .retain(|f| d.runners.iter().skip(1).step_by(2).any(|rr| rr.id == f.id));
+            for (i, f) in r.mini_frogs.iter_mut().enumerate() {
+                f.pos = pt(19.6 + i as f32 * 2.2, -149.);
+                f.hp -= 12.;
+                let runner = d.runners.iter_mut().find(|rr| rr.id == f.id).unwrap();
+                runner.step = 8;
+                runner.heal_cd = 1.12;
+            }
+            for _ in 0..(time.unwrap_or(1.26) * 60.).round() as usize {
+                // A slow, side-by-side pass for viewing all four outfits.
+                for rr in &mut r.sortie.as_mut().unwrap().defense.as_mut().unwrap().runners {
+                    rr.slow = 1.;
+                }
+                r.advance_defense(1. / 60., None, 80);
+                r.time += 1. / 60.;
+            }
+        } else if idx >= 2 && idx != 11 {
+            r.mini_frogs.clear();
+            d.visited = true;
+            r.mini_frogs_defeated = 6;
+            if idx == 2 {
+                r.defense_progress();
+                if let Some(time) = time {
+                    for frame in 0..(time * 60.).round() as u32 {
+                        r.advance_defense(1. / 60., (frame == 55).then_some(4), 80);
+                        r.time += 1. / 60.;
+                    }
+                }
+            } else {
+                d.wave = 3;
+                d.begin();
+                s.value = 3000;
+                d.level = [1, 1, 1];
+                let seconds = match idx {
+                    3 => 1.85,
+                    4 | 7 => 15.05,
+                    5 => 26.4,
+                    6 => 35.,
+                    8 => 15.6,
+                    _ => 58.,
+                };
+                for _ in 0..(time.unwrap_or(seconds) * 60.).round() as i32 {
+                    if r.finished() {
+                        break;
+                    }
+                    r.advance_defense(1. / 60., None, 80);
+                    r.defense_progress();
+                    r.time += 1. / 60.;
+                }
+                if idx == 9 && !r.finished() {
+                    r.finish_defense(false);
+                }
+                if idx == 10 {
+                    r.outcome = Result::Fighting;
+                    let s = r.sortie.as_mut().unwrap();
+                    s.bank = self.extraction_bank;
+                    let d = s.defense.as_mut().unwrap();
+                    d.hp = 38.;
+                    d.wave = WAVES;
+                    d.pending = 0;
+                    s.value = 5000;
+                    r.mini_frogs.clear();
+                    r.defense_progress();
+                }
+            }
+        }
+        self.sortie_camera(scene)
+    }
+}
+
+impl Game {
+    // The first clip uses the real rope approach. The second starts at
+    // the lobby doors and sends ordinary aim, fire and reload inputs.
+    pub(in crate::invasion::extraction) fn assault_photo(
+        &mut self,
+        idx: usize,
+        scene: &Scene,
+    ) -> Camera3D {
+        if idx < 135 {
+            self.deploy_defense(0);
+            self.step_insertion(idx as f32 / 30., scene, false);
+        } else {
+            self.defense_photo(1, scene, None);
+            let eye = xyz(self.p, self.raid.player_eye_h);
+            let delta = self.raid.mini_frogs[0].center() - eye;
+            self.yaw = delta.x.atan2(-delta.z);
+            self.face = self.yaw;
+            self.head_pitch = -delta.y.atan2(delta.xz().length()) - 0.06;
+            for step in 0..(idx - 135) * 2 {
+                self.raid.ads_toggled = (24..91).contains(&step);
+                self.photo_step(
+                    scene,
+                    1. / 60.,
+                    Input {
+                        fire: (45..73).contains(&step),
+                        reload: step == 112,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        self.camera(&scene.walls)
+    }
+}
+
+#[test]
+fn scripted_lobby_burst_hits_the_garrison_without_touching_the_save() {
+    let scene = campus::world();
+    let mut game = Game::default();
+    let stock = game.store;
+    game.assault_photo(12, &scene);
+    assert!(game.raid.dropping() && game.raid.defending());
+    game.assault_photo(202, &scene);
+    assert!(game.raid.defending() && !game.raid.dropping());
+    assert!(game.raid.mini_frogs_defeated > 0);
+    assert!(game.raid.magazine.reloading());
+    assert_eq!(game.store, stock);
+}

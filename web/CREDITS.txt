@@ -22,6 +22,11 @@ https://opendatacommons.org/licenses/odbl/1-0/
 https://naiwahub.com/zh/assets/3d-models
 游戏适配包括模型分件、动作绑定和碰撞体。项目的 MIT 许可不涵盖该第三方素材。
 
+图书馆攻防音效
+枪声、碰撞、机械声、刀具与脚步使用经裁切、重采样及混音的 Freesound 实录，部分录音取自 FoleySet。原作均标注 CC0 1.0。
+https://creativecommons.org/publicdomain/zero/1.0/
+各录音作者、原作链接和处理说明见源码中的 docs/NANHU_FOLEY.md、docs/BOLT.md、docs/STEEL.md 和 docs/FOOTSTEPS.md。
+
 校园访客素材（非商业游戏内使用，原模型及改编网格不适用代码的 MIT 许可）
 # 灭建国
 

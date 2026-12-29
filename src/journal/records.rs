@@ -1,4 +1,4 @@
-//! Only medals and personal bests are persistent. Value 0 means no time yet.
+//! Keep medals and personal bests separate from the optional native solo balance. Value 0 means no time yet.
 use super::*;
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
@@ -28,7 +28,55 @@ fn write(row: [u32; 3]) -> std::io::Result<()> {
     std::fs::rename(temp, file)?;
     Ok(())
 }
+#[cfg(not(target_arch = "wasm32"))]
+type StockRow = (u32, crate::armory::Armory);
 impl Game {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn load_bank(&mut self) -> Option<(std::path::PathBuf, SaveState<StockRow>)> {
+        self.read_store(path()?.with_file_name("extraction-v3.txt"))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_store(
+        &mut self,
+        file: std::path::PathBuf,
+    ) -> Option<(std::path::PathBuf, SaveState<StockRow>)> {
+        use std::io::ErrorKind::NotFound;
+        // Only missing files permit fallback. A broken newer record must
+        // never be overwritten with an older balance or a starter kit.
+        let mut row = (3000, crate::armory::Armory::default());
+        for (source, tag) in [
+            (file.clone(), Some("NANHU3")),
+            (file.with_file_name("extraction-v2.txt"), Some("NANHU2")),
+            (file.with_file_name("extraction-v1.txt"), None),
+        ] {
+            let text = match std::fs::read_to_string(source) {
+                Ok(text) => text,
+                Err(e) if e.kind() == NotFound => continue,
+                Err(_) => return None,
+            };
+            if let Some(tag) = tag {
+                if text.split_whitespace().next()? != tag {
+                    return None;
+                }
+                row = crate::armory::Armory::decode(&text)?;
+            } else {
+                row.0 = text.trim().parse().ok()?;
+            }
+            break;
+        }
+        // The first change goes to the new path. Never edit legacy files
+        // or write anything merely because the user opened the game.
+        (self.extraction_bank, self.store) = row;
+        Some((file, SaveState::new(row)))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn write_bank(file: &std::path::Path, (bank, store): StockRow) -> bool {
+        let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+        file.parent()
+            .is_some_and(|p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::write(&temp, store.encode(bank)).is_ok()
+            && std::fs::rename(temp, file).is_ok()
+    }
     fn records_row(&self) -> [u32; 3] {
         let ticks = |t: Option<f32>| t.map_or(0, |t| (t * 100.).round() as u32);
         [
@@ -99,4 +147,79 @@ fn only_medals_and_valid_personal_bests_survive_resets() {
     assert_eq!(g.progress(Photos), (0, 3));
     g.restore_records([255, u32::MAX, 0]);
     assert_eq!(g.records_row(), [0; 3]);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn new_wallet_imports_once_and_ignores_damaged_data() {
+    let dir = std::env::temp_dir().join(format!(
+        "nanhu-wallet-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let old = dir.join("extraction-v1.txt");
+    let v2 = dir.join("extraction-v2.txt");
+    let new = dir.join("extraction-v3.txt");
+    std::fs::create_dir(&dir).unwrap();
+    let mut g = Game::default();
+    g.read_store(new.clone()).unwrap();
+    assert_eq!(g.extraction_bank, 3000);
+    std::fs::write(&old, "bad balance").unwrap();
+    assert!(g.read_store(new.clone()).is_none());
+    std::fs::write(&old, "5800\n").unwrap();
+    g.read_store(new.clone()).unwrap();
+    assert_eq!(g.extraction_bank, 5800);
+    // Independent fixture from the wallet + guns + knives format. The
+    // selected AK and claw, remaining ammunition and both bags must survive.
+    let legacy = concat!(
+        "NANHU2 1840 135 7 23 31 1 1 120 20 2 233 40 3 2 1 ",
+        "0 0 0 0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0 0 ",
+        "0 0 0 1 0 0 0 0 0 0 0 2 0 0 0\n"
+    );
+    std::fs::write(&v2, "NANHU2 123").unwrap();
+    assert!(g.read_store(new.clone()).is_none());
+    assert_eq!(std::fs::read_to_string(&v2).unwrap(), "NANHU2 123");
+    std::fs::write(&v2, legacy).unwrap();
+    let mut g = Game::default();
+    let (dest, mut sync) = g.read_store(new.clone()).unwrap();
+    assert_eq!(dest, new);
+    assert_eq!(g.extraction_bank, 1840);
+    assert_eq!((g.store.blade, g.store.knives), (7, 135));
+    assert_eq!(
+        (g.store.glove, g.store.skin, g.store.gloves, g.store.skins),
+        (0, 0, 1, 1)
+    );
+    assert_eq!(g.store.bag().guns, [Some(23), Some(31)]);
+    assert_eq!(g.store.stock, [233, 40, 3]);
+    assert_eq!(g.store.packs, [2, 1]);
+    assert!(!new.exists());
+    g.store.wear(7, 1, 1, &mut g.extraction_bank);
+    assert_eq!((g.store.glove, g.store.skin), (1, 1));
+    let saved = (g.extraction_bank, g.store);
+    sync.sync(saved, 0., |row| Game::write_bank(&dest, row));
+    assert!(!sync.pending());
+    assert!(
+        std::fs::read_to_string(&new)
+            .unwrap()
+            .starts_with("NANHU3 ")
+    );
+    g.reset_round(false);
+    let mut next = Game::default();
+    next.read_store(new.clone()).unwrap();
+    assert_eq!((next.extraction_bank, next.store), saved);
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "5800\n");
+    assert_eq!(std::fs::read_to_string(&v2).unwrap(), legacy);
+    std::fs::write(&new, legacy).unwrap();
+    assert!(next.read_store(new.clone()).is_none());
+    std::fs::write(&new, "incomplete").unwrap();
+    assert!(next.read_store(new.clone()).is_none());
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "incomplete");
+    assert_eq!((next.extraction_bank, next.store), saved);
+    std::fs::remove_file(new).unwrap();
+    std::fs::remove_file(v2).unwrap();
+    std::fs::remove_file(old).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

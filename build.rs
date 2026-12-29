@@ -10,6 +10,18 @@ fn main() {
         .unwrap_or_else(|e| panic!("workshop/packs: {e}"));
     let out = std::env::var_os("OUT_DIR").unwrap();
     std::fs::write(Path::new(&out).join("workshop.rs"), catalog).unwrap();
+    // A Rust symbol alone is not an entry in the Windows executable's
+    // export table. Tell the MSVC linker these are data, not functions.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        for name in [
+            "NvOptimusEnablement",
+            "AmdPowerXpressRequestHighPerformance",
+        ] {
+            println!("cargo:rustc-link-arg-bin=nanhu=/EXPORT:{name},DATA");
+        }
+    }
     // A fresh clone uses generated signage and no bundled recording.
     // Existing local installations can keep their private artwork and track.
     for (flag, paths) in [

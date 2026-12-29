@@ -162,8 +162,9 @@ impl Menu {
     }
     pub(crate) fn sync(&mut self, g: &Game, controls: &controls::Controls, music: &music::Music) {
         if self.slider.is_none() {
-            self.saved
-                .sync(Options::read(g, controls, music), get_time(), save);
+            let mut options = Options::read(g, controls, music);
+            options.first = g.roam_view();
+            self.saved.sync(options, get_time(), save);
         }
     }
     pub(super) fn adjust(

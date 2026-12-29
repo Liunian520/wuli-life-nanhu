@@ -6,6 +6,81 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--extraction") {
+        g.start_extraction();
+        for (arg, stem, count) in [
+            (
+                "--blades",
+                "blade",
+                if std::env::args().any(|a| a == "--rack") {
+                    crate::armory::KNIVES.len()
+                } else {
+                    6
+                },
+            ),
+            ("--defense", "defense", 13),
+            ("--guard-reel", "guard", 420),
+            ("--move-reel", "move", 180),
+            ("--guard-action", "assault", 240),
+            ("--student", "student", 12),
+            ("--guns", "gun", crate::armory::GUNS.len()),
+            ("--actions", "action", 9),
+            ("--kit-reel", "kit", 234),
+            ("--butterfly", "flip", 270),
+            ("--claw", "claw", 270),
+            ("--style-reel", "look", 540),
+            ("--knife-reel", "knife", crate::armory::KNIVES.len() * 135),
+        ] {
+            if std::env::args().any(|a| a == arg) {
+                return (0..count)
+                    .map(|i| {
+                        (
+                            format!("{folder}/{stem}-{i:02}.png"),
+                            g.camera(&scene.walls),
+                        )
+                    })
+                    .collect();
+            }
+        }
+        if std::env::args().any(|a| a == "--hall") {
+            return (0..6)
+                .map(|i| (format!("{folder}/hall-{i}.png"), g.camera(&scene.walls)))
+                .collect();
+        }
+        if std::env::args().any(|a| a == "--arrival") {
+            let frames = if std::env::args().any(|a| a == "--film") {
+                135
+            } else {
+                21
+            };
+            return (0..frames)
+                .map(|n| (format!("{folder}/entry-{n:03}.png"), g.camera(&scene.walls)))
+                .collect();
+        }
+        if std::env::args().any(|a| a == "--shot-demo") {
+            return (0..54)
+                .map(|n| (format!("{folder}/shot-{n:02}.png"), g.camera(&scene.walls)))
+                .collect();
+        }
+        return [
+            "sortie-entry",
+            "sortie-scope",
+            "sortie-loot",
+            "sortie-exit",
+            "sortie-bank",
+            "sortie-third",
+            "sortie-map",
+            "sortie-trace",
+            "sortie-shot",
+            "sortie-lift",
+            "sortie-eject",
+            "sortie-lock",
+            "sortie-rescope",
+        ]
+        .into_iter()
+        .map(|name| (format!("{folder}/{name}.png"), g.camera(&scene.walls)))
+        .collect();
+    }
     g.start_invasion(0);
     g.bird = false;
     g.nearby_solids(scene);
@@ -41,6 +116,9 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
 }
 
 pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
+    if g.raid.extracting() {
+        return g.sortie_photo(idx, scene);
+    }
     use invasion::FirearmKind;
     g.raid.briefing_open = false;
     g.p = invasion::CENTER + pt(0., 34.);

@@ -3,4 +3,5 @@
 *.jpg binary
 *.ttf binary
 *.mp3 binary
+*.pcm binary
 *.wasm binary

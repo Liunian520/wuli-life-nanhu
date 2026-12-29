@@ -12,6 +12,7 @@ enum Page {
     Routes,
     Modes(Option<usize>),
     Notice(Option<usize>, PlayMode),
+    Extraction,
     Majors,
     Update,
     Leaderboard,
@@ -21,6 +22,24 @@ enum Page {
     Exit,
 }
 use Page::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mission {
+    Defend,
+    Extract,
+}
+impl Mission {
+    const ALL: [Self; 2] = [Self::Defend, Self::Extract];
+
+    fn tab(self) -> Rect {
+        let x = if self == Self::Defend { 0. } else { 247. };
+        Rect::new(x, 172., 239., 52.)
+    }
+}
+
+fn drop_rect(i: usize) -> Rect {
+    Rect::new(24. + i as f32 * 148., 460., 140., 56.)
+}
 
 impl Page {
     fn count(self) -> usize {
@@ -33,11 +52,12 @@ impl Page {
             Leaderboard => 5,
             Settings => 11,
             Guide => 1,
-            Modes(None) => 4,
+            Modes(None) => 5,
             Modes(Some(_)) => 3,
             Majors => 11,
             Update => 3,
             Notice(..) | Return | Exit => 2,
+            Extraction => 3,
         }
     }
     fn row(self, i: usize) -> Rect {
@@ -51,7 +71,9 @@ impl Page {
                 3 => Rect::new(214., 578., 230., 46.),
                 _ => Rect::new(458., 578., 202., 46.),
             },
-            Modes(_) if i + 1 < self.count() => Rect::new(0., 196. + i as f32 * 118., 480., 109.),
+            Modes(None) if i < 4 => Rect::new(0., 196. + i as f32 * 86., 480., 81.),
+            Modes(Some(_)) if i < 2 => Rect::new(0., 196. + i as f32 * 118., 480., 109.),
+            Extraction => Rect::new([0., 174., 366.][i], 548., [158., 175., 116.][i], 56.),
             Notice(..) => Rect::new(i as f32 * 247., 556., 228., 56.),
             Majors if i == 0 => Rect::new(0., 184., 504., 46.),
             Majors if i <= 8 => {
@@ -78,6 +100,39 @@ impl Page {
     fn at(self, p: Vec2) -> Option<usize> {
         (0..self.count()).find(|&i| self.row(i).contains(p))
     }
+    fn mission_choice(self, q: bool, e: bool, click: Option<Vec2>) -> Option<Mission> {
+        if self != Extraction {
+            return None;
+        }
+        if let Some(p) = click {
+            return Mission::ALL.into_iter().find(|m| m.tab().contains(p));
+        }
+        match (q, e) {
+            (true, false) => Some(Mission::Defend),
+            (false, true) => Some(Mission::Extract),
+            _ => None,
+        }
+    }
+    fn drop_choice(
+        self,
+        current: usize,
+        left: bool,
+        right: bool,
+        click: Option<Vec2>,
+    ) -> Option<usize> {
+        if self != Extraction {
+            return None;
+        }
+        let count = invasion::DROP_NAMES.len();
+        if let Some(p) = click {
+            return (0..count).find(|&i| drop_rect(i).contains(p));
+        }
+        match (left, right) {
+            (true, false) => Some((current + count - 1) % count),
+            (false, true) => Some((current + 1) % count),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) enum Action {
@@ -93,6 +148,9 @@ pub(crate) struct Menu {
     selected: usize,
     major_group: usize,
     major_slot: usize,
+    mission: Mission,
+    drop_index: usize,
+    depot: Option<paint::Depot>,
     cursor: Vec2,
     slider: Option<usize>,
     glow: f32,
@@ -116,6 +174,9 @@ impl Menu {
             selected: 0,
             major_group: 0,
             major_slot: 0,
+            mission: Mission::Defend,
+            drop_index: 0,
+            depot: None,
             cursor: mouse_position().into(),
             slider: None,
             glow: 1.,
@@ -140,6 +201,7 @@ impl Menu {
     }
 
     fn change(&mut self, page: Page, row: usize) {
+        self.depot = None;
         self.page = page;
         self.selected = row;
         self.slider = None;
@@ -148,6 +210,14 @@ impl Menu {
     }
     pub(crate) fn pause(&mut self) {
         self.change(Pause, 0);
+    }
+    pub(crate) fn open_armory(&mut self) {
+        self.depot = Some(paint::Depot::default());
+    }
+    pub(crate) fn open_extraction(&mut self) {
+        self.from = Modes(None);
+        self.previous = 3;
+        self.change(Extraction, 0);
     }
     pub(crate) fn open_majors(&mut self, current_major: usize) {
         let total = invasion::majors::MAJORS.len();
@@ -169,6 +239,7 @@ impl Menu {
             Guide => self.change(Settings, 8),
             Modes(None) => self.change(Title, 0),
             Modes(Some(route)) => self.change(Routes, route),
+            Extraction => self.change(Modes(None), 3),
             Notice(route, mode) => self.change(
                 Modes(route),
                 match mode {
@@ -211,6 +282,16 @@ impl Menu {
             return Action::Stay;
         }
         let esc = is_key_pressed(Escape);
+        if let Some(depot) = &mut self.depot {
+            if depot.update(g) {
+                self.change(Extraction, 0);
+            }
+            return Action::Stay;
+        }
+        if self.page == Extraction && is_key_pressed(KeyCode::B) {
+            self.open_armory();
+            return Action::Stay;
+        }
         if self.page == Leaderboard {
             #[cfg(target_arch = "wasm32")]
             if g.lb.web_editor_active() {
@@ -338,6 +419,25 @@ impl Menu {
         let reverse = is_key_down(LeftShift) || is_key_down(RightShift);
         let left = is_key_pressed(Left) || is_key_pressed(KeyCode::A);
         let right = is_key_pressed(Right) || is_key_pressed(KeyCode::D);
+        if let Some(mission) = self.page.mission_choice(
+            is_key_pressed(KeyCode::Q),
+            is_key_pressed(KeyCode::E),
+            click.then_some(pos),
+        ) {
+            self.mission = mission;
+            self.selected = 0;
+            self.glow = 0.;
+            return Action::Stay;
+        }
+        if let Some(i) = self
+            .page
+            .drop_choice(self.drop_index, left, right, click.then_some(pos))
+        {
+            self.drop_index = i;
+            self.selected = 0;
+            self.glow = 0.;
+            return Action::Stay;
+        }
         let groups = invasion::majors::GROUPS.len();
         if self.page == Majors {
             if is_key_pressed(KeyCode::Q) {
@@ -500,6 +600,23 @@ impl Menu {
                 invasion::web_pack::prefetch();
                 self.change(Notice(None, PlayMode::Invasion), 0);
             }
+            (Modes(None), 3) => {
+                #[cfg(target_arch = "wasm32")]
+                invasion::web_pack::prefetch();
+                // Fresh entries start on defense. Returning from a round
+                // or the armory keeps both the selected mission and drop.
+                self.mission = Mission::Defend;
+                self.open_extraction();
+            }
+            (Extraction, 0) => {
+                match self.mission {
+                    Mission::Defend => g.deploy_defense(self.drop_index),
+                    Mission::Extract => g.deploy(self.drop_index),
+                }
+                *hide = false;
+                return Action::PlayInvasion;
+            }
+            (Extraction, 1) => self.open_armory(),
             (Modes(route), i @ 0..=1) => {
                 let mode = if i == 0 {
                     PlayMode::Sightseeing
@@ -575,6 +692,7 @@ impl Menu {
             (Notice(None, PlayMode::Sightseeing), "sightseeing.png"),
             (Notice(None, PlayMode::Daily), "daily.png"),
             (Notice(None, PlayMode::Invasion), "invasion.png"),
+            (Extraction, "extraction.png"),
             (Majors, "majors.png"),
             (Update, "update.png"),
             (Settings, "settings.png"),
@@ -582,9 +700,31 @@ impl Menu {
             (Guide, "guide.png"),
             (Pause, "pause.png"),
             (Return, "return.png"),
+            (Extraction, "extraction-loot.png"),
+            (Extraction, "depot.png"),
+            (Extraction, "shop.png"),
+            (Extraction, "knives.png"),
+            (Extraction, "gloves.png"),
+            (Extraction, "skins.png"),
+            (Extraction, "fitting.png"),
+            (Extraction, "checkout.png"),
+            (Extraction, "match.png"),
+            (Extraction, "glove-detail.png"),
+            (Extraction, "skin-detail.png"),
+            (Extraction, "blade-fit.png"),
+            (Extraction, "original.png"),
         ]
         .get(index)?;
         self.change(page, 0);
+        self.mission = if file == "extraction-loot.png" {
+            Mission::Extract
+        } else {
+            Mission::Defend
+        };
+        const DEPOT_START: usize = 14;
+        if index >= DEPOT_START {
+            self.depot = Some(paint::Depot::preview(index - DEPOT_START));
+        }
         self.glow = 1.;
         Some(file)
     }
@@ -593,6 +733,45 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mission_tabs_do_not_select_a_drop_or_deploy() {
+        for m in Mission::ALL {
+            let tab = m.tab();
+            let click = Some(tab.center());
+            let q = m == Mission::Defend;
+            assert_eq!(Extraction.mission_choice(q, !q, None), Some(m));
+            assert_eq!(Extraction.mission_choice(false, false, click), Some(m));
+            assert_eq!(Guide.mission_choice(q, !q, click), None);
+            assert_eq!(Extraction.drop_choice(0, false, false, click), None);
+            assert_eq!(Extraction.at(tab.center()), None);
+            assert!(tab.h >= 44. && tab.y + tab.h < drop_rect(0).y);
+        }
+        assert!(!Mission::Defend.tab().overlaps(&Mission::Extract.tab()));
+        assert_eq!(Extraction.mission_choice(true, true, None), None);
+    }
+
+    #[test]
+    fn extraction_drops_wrap_and_do_not_trigger_start_or_guide() {
+        let last = invasion::DROP_NAMES.len() - 1;
+        assert_eq!(Extraction.drop_choice(0, true, false, None), Some(last));
+        assert_eq!(Extraction.drop_choice(last, false, true, None), Some(0));
+        for i in 0..=last {
+            let r = drop_rect(i);
+            let click = Some(r.center());
+            assert_eq!(Extraction.drop_choice(0, false, false, click), Some(i));
+            assert_eq!(Guide.drop_choice(0, false, false, click), None);
+            assert!(r.h >= 44. && r.y + r.h < Extraction.row(0).y);
+            assert_eq!(Extraction.at(r.center()), None);
+            for j in 0..i {
+                assert!(!r.overlaps(&drop_rect(j)));
+            }
+        }
+        for i in 0..Extraction.count() {
+            let click = Some(Extraction.row(i).center());
+            assert_eq!(Extraction.drop_choice(0, false, false, click), None);
+        }
+    }
+
     #[test]
     fn menu_focus_and_click_targets_match_without_overlap() {
         for page in [
@@ -603,6 +782,7 @@ mod tests {
             Modes(None),
             Modes(Some(1)),
             Notice(None, PlayMode::Invasion),
+            Extraction,
             Majors,
             Update,
             Leaderboard,

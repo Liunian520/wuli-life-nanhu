@@ -44,7 +44,12 @@ fn draw_emblem(emblems: Option<&Texture2D>, idx: usize, x: f32, y: f32, size: f3
     );
 }
 
-fn project_screen(cam: &Camera3D, world: Vec3, w: f32, h: f32) -> Option<(f32, f32, f32)> {
+pub(super) fn project_screen(
+    cam: &Camera3D,
+    world: Vec3,
+    w: f32,
+    h: f32,
+) -> Option<(f32, f32, f32)> {
     let fwd = (cam.target - cam.position).try_normalize()?;
     let right = fwd.cross(cam.up).try_normalize()?;
     let up = right.cross(fwd).normalize_or_zero();
@@ -219,20 +224,11 @@ impl Raid {
         self.hud_with_traits(font, first_person, icons, ir_overlay, emblems, None, cam);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn hud_with_traits(
-        &self,
-        font: &Font,
-        first_person: bool,
-        icons: &Texture2D,
-        ir_overlay: Option<&Texture2D>,
-        emblems: Option<&Texture2D>,
-        terrain_icons: Option<&Texture2D>,
-        cam: Option<&Camera3D>,
-    ) {
+    pub(super) fn reticle(&self, font: &Font, first_person: bool) {
+        let group = self.group();
+        let ir_a = self.ir_blend().clamp(0., 1.);
         let (w, h) = (screen_width(), screen_height());
         let k = (w / 1160.).min(h / 710.).clamp(0.35, 1.45);
-        let mid = w * 0.5;
         let text = |msg: &str, x: f32, y: f32, size: f32, n: u32| {
             label(
                 font,
@@ -244,6 +240,217 @@ impl Raid {
                 true,
             );
         };
+        // Dynamic weapon-specific crosshair, hitmarkers & 4.5x Sniper Optical Scope.
+        let show_reticle = (first_person || self.ads > 0.12 || self.equipped_firearm.is_some())
+            && !self.finished()
+            && self.time >= INTRO
+            && !self.player_in_vehicle;
+        if show_reticle {
+            let (cx, cy) = (w * 0.5, h * 0.5);
+            let ads_k = ease(self.ads);
+            let outline = Color::new(0.03, 0.06, 0.10, 0.78);
+            let r_hex = if self.hit_flash > 0.03 {
+                0xfff6cf
+            } else if let Some(fk) = self.equipped_firearm {
+                fk.color()
+            } else {
+                group.tint
+            };
+            let draw_bar = |x: f32, y: f32, bw: f32, bh: f32, col: Color| {
+                panel(
+                    x - 1.,
+                    y - 1.,
+                    bw + 2.,
+                    bh + 2.,
+                    Color::new(outline.r, outline.g, outline.b, outline.a * col.a),
+                );
+                panel(x, y, bw, bh, col);
+            };
+
+            if self.is_scoped_view(first_person) && ir_a <= 0.05 {
+                let sa = ((self.ads - 0.72) / 0.28).clamp(0.0, 1.0);
+                let dark = Color::new(0.012, 0.020, 0.032, 0.99 * sa);
+                let cy_sc = h * 0.50;
+                let r_lens = h * 0.315;
+                // Seamless batched opaque circular 4.5x optical aperture mask (1 draw_mesh call).
+                draw_aperture_mask(cx, cy_sc, r_lens, w.max(h) * 1.15, dark, 72);
+                draw_circle_lines(
+                    cx,
+                    cy_sc,
+                    r_lens,
+                    3.5 * k,
+                    Color::new(0.45, 0.90, 1.0, 0.78 * sa),
+                );
+                draw_circle_lines(
+                    cx,
+                    cy_sc,
+                    r_lens - 6. * k,
+                    1.5 * k,
+                    Color::new(0.10, 0.16, 0.22, 0.95 * sa),
+                );
+                // Fine tactical reticle + mil-dot stadia ticks + center glowing dot
+                let line_c = Color::new(0.05, 0.12, 0.16, 0.9 * sa);
+                panel(cx - r_lens, cy_sc - 0.8 * k, r_lens * 2.0, 1.6 * k, line_c);
+                panel(cx - 0.8 * k, cy_sc - r_lens, 1.6 * k, r_lens * 2.0, line_c);
+                for m in 1..=5 {
+                    let off = m as f32 * r_lens * 0.13;
+                    let tw = if m % 2 == 0 { 9. * k } else { 5. * k };
+                    panel(cx + off - 0.8 * k, cy_sc - tw * 0.5, 1.6 * k, tw, line_c);
+                    panel(cx - off - 0.8 * k, cy_sc - tw * 0.5, 1.6 * k, tw, line_c);
+                    panel(cx - tw * 0.5, cy_sc + off - 0.8 * k, tw, 1.6 * k, line_c);
+                    panel(cx - tw * 0.5, cy_sc - off - 0.8 * k, tw, 1.6 * k, line_c);
+                }
+                draw_circle(cx, cy_sc, 3.0 * k, Color::new(0.45, 0.95, 1.0, sa));
+                draw_circle(cx, cy_sc, 1.4 * k, Color::new(1.0, 1.0, 1.0, sa));
+                let scope_text = format!(
+                    "4.5×  狙击镜  ·  测距 {:.0}m",
+                    self.aim_range.clamp(0., 999.)
+                );
+                let pill_w = 212. * k;
+                let pill_y = cy_sc + r_lens * 0.72 - 17. * k;
+                panel(
+                    cx - pill_w * 0.5,
+                    pill_y,
+                    pill_w,
+                    24. * k,
+                    Color::new(0.02, 0.05, 0.12, 0.80 * sa),
+                );
+                text(&scope_text, cx, cy_sc + r_lens * 0.72, 13.5, 0x7ee8ff);
+            } else {
+                let speed_spread = (self.speed / 8.0).clamp(0., 1.) * 6.0;
+                let rec_spread = self.recoil_norm() * 11.0;
+                let base_gap = match self.equipped_firearm {
+                    Some(FirearmKind::Shotgun) => 12.0,
+                    Some(FirearmKind::Flamethrower) => 11.0,
+                    Some(FirearmKind::Minigun) => 9.0,
+                    _ => 6.0,
+                };
+                let gap =
+                    ((base_gap + speed_spread + rec_spread) * (1.0 - 0.62 * ads_k)).max(2.5) * k;
+                let tick_a = if first_person && self.equipped_firearm.is_some() {
+                    (1.0 - (self.ads - 0.45) / 0.40).clamp(0.18, 1.0)
+                } else {
+                    1.0
+                };
+                let bc = c(r_hex);
+                let col = Color::new(bc.r, bc.g, bc.b, tick_a);
+                let thick = 2.0 * k;
+                match self.equipped_firearm {
+                    Some(FirearmKind::Shotgun) => {
+                        let span = 8. * k;
+                        let len = 5. * k;
+                        // 4 corner spread brackets
+                        for sx in [-1.0f32, 1.0f32] {
+                            for sy in [-1.0f32, 1.0f32] {
+                                let bx = cx + sx * (gap + len * 0.5);
+                                let by = cy + sy * (gap + len * 0.5);
+                                draw_bar(bx - if sx > 0. { len } else { 0. }, by, len, thick, col);
+                                draw_bar(
+                                    bx,
+                                    by - if sy > 0. { span * 0.5 } else { 0. },
+                                    thick,
+                                    span * 0.5,
+                                    col,
+                                );
+                            }
+                        }
+                    }
+                    Some(FirearmKind::RocketLauncher | FirearmKind::GrenadeLauncher) => {
+                        let len = 8. * k;
+                        draw_bar(cx - gap - len, cy - thick * 0.5, len, thick, col);
+                        draw_bar(cx + gap, cy - thick * 0.5, len, thick, col);
+                        draw_bar(cx - thick * 0.5, cy - gap - len, thick, len, col);
+                        // 3 vertical ballistic drop stadia ticks below center
+                        for st in 1..=3 {
+                            let sy = cy + gap + st as f32 * 9. * k;
+                            let sw = (12. - st as f32 * 2.) * k;
+                            draw_bar(cx - sw * 0.5, sy, sw, 1.8 * k, col);
+                        }
+                    }
+                    _ => {
+                        let len = 8. * k;
+                        draw_bar(cx - gap - len, cy - thick * 0.5, len, thick, col);
+                        draw_bar(cx + gap, cy - thick * 0.5, len, thick, col);
+                        draw_bar(cx - thick * 0.5, cy - gap - len, thick, len, col);
+                        draw_bar(cx - thick * 0.5, cy + gap, thick, len, col);
+                    }
+                }
+                draw_bar(
+                    cx - 1.5 * k,
+                    cy - 1.5 * k,
+                    3.0 * k,
+                    3.0 * k,
+                    Color::new(1., 1., 1., 0.95),
+                );
+            }
+
+            // Crisp diagonal X hitmarker flash (white normal hit / gold-red double-tick crit)
+            if self.hitmarker_timer > 0. {
+                let ha = (self.hitmarker_timer / 0.16).clamp(0., 1.);
+                let hm_col = if self.hitmarker_crit {
+                    Color::new(1.0, 0.78, 0.24, ha)
+                } else {
+                    Color::new(1.0, 1.0, 1.0, ha)
+                };
+                let inner = 5. * k;
+                let outer = if self.hitmarker_crit {
+                    14. * k
+                } else {
+                    11. * k
+                };
+                let lw = if self.hitmarker_crit {
+                    3.0 * k
+                } else {
+                    2.2 * k
+                };
+                for sx in [-1.0f32, 1.0f32] {
+                    for sy in [-1.0f32, 1.0f32] {
+                        draw_line(
+                            cx + sx * inner,
+                            cy + sy * inner,
+                            cx + sx * outer,
+                            cy + sy * outer,
+                            lw,
+                            hm_col,
+                        );
+                    }
+                }
+                if self.hitmarker_crit {
+                    let red_c = Color::new(1.0, 0.28, 0.18, ha);
+                    for sx in [-1.0f32, 1.0f32] {
+                        for sy in [-1.0f32, 1.0f32] {
+                            draw_line(
+                                cx + sx * (outer + 2. * k),
+                                cy + sy * (outer + 2. * k),
+                                cx + sx * (outer + 6. * k),
+                                cy + sy * (outer + 6. * k),
+                                2.2 * k,
+                                red_c,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn hud_with_traits(
+        &self,
+        font: &Font,
+        first_person: bool,
+        icons: &Texture2D,
+        ir_overlay: Option<&Texture2D>,
+        emblems: Option<&Texture2D>,
+        terrain_icons: Option<&Texture2D>,
+        cam: Option<&Camera3D>,
+    ) {
+        if self.extracting() {
+            self.sortie_hud(font, first_person, cam);
+            return;
+        }
+        let (w, h) = (screen_width(), screen_height());
+        let k = (w / 1160.).min(h / 710.).clamp(0.35, 1.45);
+        let mid = w * 0.5;
         let ui = overlay::Hud::new(font);
         let l = ui.layout;
         let card = |x: f32, y: f32, width: f32, height: f32| {
@@ -650,199 +857,7 @@ impl Raid {
             panel(0., h - 10. * k, w, 10. * k, amb);
         }
 
-        // Dynamic weapon-specific crosshair, hitmarkers & 4.5x Sniper Optical Scope.
-        let show_reticle = (first_person || self.ads > 0.12 || self.equipped_firearm.is_some())
-            && !self.finished()
-            && self.time >= INTRO
-            && !self.player_in_vehicle;
-        if show_reticle {
-            let (cx, cy) = (w * 0.5, h * 0.5);
-            let ads_k = ease(self.ads);
-            let outline = Color::new(0.03, 0.06, 0.10, 0.78);
-            let r_hex = if self.hit_flash > 0.03 {
-                0xfff6cf
-            } else if let Some(fk) = self.equipped_firearm {
-                fk.color()
-            } else {
-                group.tint
-            };
-            let draw_bar = |x: f32, y: f32, bw: f32, bh: f32, col: Color| {
-                panel(
-                    x - 1.,
-                    y - 1.,
-                    bw + 2.,
-                    bh + 2.,
-                    Color::new(outline.r, outline.g, outline.b, outline.a * col.a),
-                );
-                panel(x, y, bw, bh, col);
-            };
-
-            if self.is_scoped_view(first_person) && ir_a <= 0.05 {
-                let sa = ((self.ads - 0.72) / 0.28).clamp(0.0, 1.0);
-                let dark = Color::new(0.012, 0.020, 0.032, 0.99 * sa);
-                let cy_sc = h * 0.50;
-                let r_lens = h * 0.315;
-                // Seamless batched opaque circular 4.5x optical aperture mask (1 draw_mesh call).
-                draw_aperture_mask(cx, cy_sc, r_lens, w.max(h) * 1.15, dark, 72);
-                draw_circle_lines(
-                    cx,
-                    cy_sc,
-                    r_lens,
-                    3.5 * k,
-                    Color::new(0.45, 0.90, 1.0, 0.78 * sa),
-                );
-                draw_circle_lines(
-                    cx,
-                    cy_sc,
-                    r_lens - 6. * k,
-                    1.5 * k,
-                    Color::new(0.10, 0.16, 0.22, 0.95 * sa),
-                );
-                // Fine tactical reticle + mil-dot stadia ticks + center glowing dot
-                let line_c = Color::new(0.05, 0.12, 0.16, 0.9 * sa);
-                panel(cx - r_lens, cy_sc - 0.8 * k, r_lens * 2.0, 1.6 * k, line_c);
-                panel(cx - 0.8 * k, cy_sc - r_lens, 1.6 * k, r_lens * 2.0, line_c);
-                for m in 1..=5 {
-                    let off = m as f32 * r_lens * 0.13;
-                    let tw = if m % 2 == 0 { 9. * k } else { 5. * k };
-                    panel(cx + off - 0.8 * k, cy_sc - tw * 0.5, 1.6 * k, tw, line_c);
-                    panel(cx - off - 0.8 * k, cy_sc - tw * 0.5, 1.6 * k, tw, line_c);
-                    panel(cx - tw * 0.5, cy_sc + off - 0.8 * k, tw, 1.6 * k, line_c);
-                    panel(cx - tw * 0.5, cy_sc - off - 0.8 * k, tw, 1.6 * k, line_c);
-                }
-                draw_circle(cx, cy_sc, 3.0 * k, Color::new(0.45, 0.95, 1.0, sa));
-                draw_circle(cx, cy_sc, 1.4 * k, Color::new(1.0, 1.0, 1.0, sa));
-                let scope_text = format!(
-                    "4.5×  狙击镜  ·  测距 {:.0}m",
-                    self.aim_range.clamp(0., 999.)
-                );
-                let pill_w = 212. * k;
-                let pill_y = cy_sc + r_lens * 0.72 - 17. * k;
-                panel(
-                    cx - pill_w * 0.5,
-                    pill_y,
-                    pill_w,
-                    24. * k,
-                    Color::new(0.02, 0.05, 0.12, 0.80 * sa),
-                );
-                text(&scope_text, cx, cy_sc + r_lens * 0.72, 13.5, 0x7ee8ff);
-            } else {
-                let speed_spread = (self.speed / 8.0).clamp(0., 1.) * 6.0;
-                let rec_spread = self.recoil_norm() * 11.0;
-                let base_gap = match self.equipped_firearm {
-                    Some(FirearmKind::Shotgun) => 12.0,
-                    Some(FirearmKind::Flamethrower) => 11.0,
-                    Some(FirearmKind::Minigun) => 9.0,
-                    _ => 6.0,
-                };
-                let gap =
-                    ((base_gap + speed_spread + rec_spread) * (1.0 - 0.62 * ads_k)).max(2.5) * k;
-                let tick_a = if first_person && self.equipped_firearm.is_some() {
-                    (1.0 - (self.ads - 0.45) / 0.40).clamp(0.18, 1.0)
-                } else {
-                    1.0
-                };
-                let bc = c(r_hex);
-                let col = Color::new(bc.r, bc.g, bc.b, tick_a);
-                let thick = 2.0 * k;
-                match self.equipped_firearm {
-                    Some(FirearmKind::Shotgun) => {
-                        let span = 8. * k;
-                        let len = 5. * k;
-                        // 4 corner spread brackets
-                        for sx in [-1.0f32, 1.0f32] {
-                            for sy in [-1.0f32, 1.0f32] {
-                                let bx = cx + sx * (gap + len * 0.5);
-                                let by = cy + sy * (gap + len * 0.5);
-                                draw_bar(bx - if sx > 0. { len } else { 0. }, by, len, thick, col);
-                                draw_bar(
-                                    bx,
-                                    by - if sy > 0. { span * 0.5 } else { 0. },
-                                    thick,
-                                    span * 0.5,
-                                    col,
-                                );
-                            }
-                        }
-                    }
-                    Some(FirearmKind::RocketLauncher | FirearmKind::GrenadeLauncher) => {
-                        let len = 8. * k;
-                        draw_bar(cx - gap - len, cy - thick * 0.5, len, thick, col);
-                        draw_bar(cx + gap, cy - thick * 0.5, len, thick, col);
-                        draw_bar(cx - thick * 0.5, cy - gap - len, thick, len, col);
-                        // 3 vertical ballistic drop stadia ticks below center
-                        for st in 1..=3 {
-                            let sy = cy + gap + st as f32 * 9. * k;
-                            let sw = (12. - st as f32 * 2.) * k;
-                            draw_bar(cx - sw * 0.5, sy, sw, 1.8 * k, col);
-                        }
-                    }
-                    _ => {
-                        let len = 8. * k;
-                        draw_bar(cx - gap - len, cy - thick * 0.5, len, thick, col);
-                        draw_bar(cx + gap, cy - thick * 0.5, len, thick, col);
-                        draw_bar(cx - thick * 0.5, cy - gap - len, thick, len, col);
-                        draw_bar(cx - thick * 0.5, cy + gap, thick, len, col);
-                    }
-                }
-                draw_bar(
-                    cx - 1.5 * k,
-                    cy - 1.5 * k,
-                    3.0 * k,
-                    3.0 * k,
-                    Color::new(1., 1., 1., 0.95),
-                );
-            }
-
-            // Crisp diagonal X hitmarker flash (white normal hit / gold-red double-tick crit)
-            if self.hitmarker_timer > 0. {
-                let ha = (self.hitmarker_timer / 0.16).clamp(0., 1.);
-                let hm_col = if self.hitmarker_crit {
-                    Color::new(1.0, 0.78, 0.24, ha)
-                } else {
-                    Color::new(1.0, 1.0, 1.0, ha)
-                };
-                let inner = 5. * k;
-                let outer = if self.hitmarker_crit {
-                    14. * k
-                } else {
-                    11. * k
-                };
-                let lw = if self.hitmarker_crit {
-                    3.0 * k
-                } else {
-                    2.2 * k
-                };
-                for sx in [-1.0f32, 1.0f32] {
-                    for sy in [-1.0f32, 1.0f32] {
-                        draw_line(
-                            cx + sx * inner,
-                            cy + sy * inner,
-                            cx + sx * outer,
-                            cy + sy * outer,
-                            lw,
-                            hm_col,
-                        );
-                    }
-                }
-                if self.hitmarker_crit {
-                    let red_c = Color::new(1.0, 0.28, 0.18, ha);
-                    for sx in [-1.0f32, 1.0f32] {
-                        for sy in [-1.0f32, 1.0f32] {
-                            draw_line(
-                                cx + sx * (outer + 2. * k),
-                                cy + sy * (outer + 2. * k),
-                                cx + sx * (outer + 6. * k),
-                                cy + sy * (outer + 6. * k),
-                                2.2 * k,
-                                red_c,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
+        self.reticle(font, first_person);
         let top = 16. * k;
         let phase_text = if self.stagger_timer > 0. {
             "破招虚弱"

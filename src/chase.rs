@@ -22,6 +22,73 @@ pub(super) fn walk_velocity(current: Vec2, direction: Vec2, speed: f32, dt: f32)
     }
 }
 
+// In the solo mode, stop and reverse without a smoothing tail. Preserve momentum in the air.
+pub(super) fn fps_velocity(
+    current: Vec2,
+    direction: Vec2,
+    speed: f32,
+    grounded: bool,
+    dt: f32,
+) -> Vec2 {
+    let target = direction.normalize_or_zero() * speed;
+    if !grounded {
+        return current + (target - current).clamp_length_max(speed.max(1.) * 1.8 * dt);
+    }
+    // Releasing Shift or starting ADS must not weaken braking mid-step.
+    // Spend just the time needed to stop, then accelerate the other way
+    // for the rest of the frame. No bonus strafe speed on diagonals.
+    const BRAKE: f32 = 164.;
+    let mut v = current;
+    let mut time = dt;
+    if current.dot(target) < 0. || target == Vec2::ZERO {
+        let stop = current.length() / BRAKE;
+        if stop >= dt {
+            return current - current.clamp_length_max(BRAKE * dt);
+        }
+        v = Vec2::ZERO;
+        time -= stop;
+    }
+    let rate = if v.length_squared() > target.length_squared() {
+        BRAKE
+    } else {
+        speed.max(1.) * 16.
+    };
+    v + (target - v).clamp_length_max(rate * time)
+}
+
+#[test]
+fn releasing_sprint_does_not_extend_the_stop_or_delay_a_reversal() {
+    for hz in [30, 60, 144] {
+        let dt = 1. / hz as f32;
+        let full = 7.7 * 1.24;
+        let walk = 4.2 * 1.24;
+        let mut v = Vec2::Y * full;
+        let mut reversed = v;
+        let mut drift = 0.;
+        for _ in 0..hz / 5 {
+            let held = fps_velocity(v, Vec2::ZERO, full, true, dt);
+            v = fps_velocity(v, Vec2::ZERO, walk, true, dt);
+            assert_eq!(v, held);
+            drift += v.length() * dt;
+            reversed = fps_velocity(reversed, -Vec2::Y, walk, true, dt);
+        }
+        assert!(drift < 0.29 && v == Vec2::ZERO);
+        assert_eq!(reversed, -Vec2::Y * walk);
+    }
+}
+
+#[test]
+fn fps_stop_is_frame_rate_independent() {
+    for hz in [30, 60, 144] {
+        let mut v = Vec2::X * 6.;
+        for _ in 0..(hz + 14) / 15 {
+            v = fps_velocity(v, Vec2::ZERO, 6., true, 1. / hz as f32);
+        }
+        assert_eq!(v, Vec2::ZERO);
+        assert!(fps_velocity(Vec2::X * 6., Vec2::ZERO, 6., false, 1. / hz as f32).x > 5.);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Chase {
     pub free: bool,

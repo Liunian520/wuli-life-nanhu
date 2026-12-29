@@ -1,8 +1,28 @@
 use super::*;
+mod depot;
+pub(super) use depot::Depot;
 
 const SUN: u32 = 0xffcf68;
 const NAVY: u32 = 0x092438;
 const PALE: u32 = 0xdcecf1;
+const LIBRARY_TITLE: &str = "图书馆攻防";
+const MINT: u32 = 0x79f1c6;
+
+impl Mission {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Defend => "守卫图书馆",
+            Self::Extract => "单人搜打撤",
+        }
+    }
+    fn active(g: &Game) -> Self {
+        if g.raid.defending() {
+            Self::Defend
+        } else {
+            Self::Extract
+        }
+    }
+}
 
 pub(super) struct Layout {
     scale: f32,
@@ -302,6 +322,27 @@ impl Layout {
                 stroke(0., 2., 0., 8.);
                 stroke(-5., 8., 5., 8.);
             }
+            8 => {
+                // Doorway and outward arrow for the extraction route.
+                stroke(-9., -9., -9., 9.);
+                for k in [-1., 1.] {
+                    stroke(-9., 9. * k, 2., 9. * k);
+                    stroke(2., 9. * k, 2., 5. * k);
+                    stroke(6., 4. * k, 10., 0.);
+                }
+                stroke(-4., 0., 10., 0.);
+            }
+            9 => {
+                // Shield with an open book at its centre.
+                for side in [-1., 1.] {
+                    stroke(0., -11., side * 9., -8.);
+                    stroke(side * 9., -8., side * 8., 3.);
+                    stroke(side * 8., 3., side * 5., 7.);
+                    stroke(side * 5., 7., 0., 10.);
+                    stroke(0., -1., side * 5., -4.);
+                }
+                stroke(0., -1., 0., 4.);
+            }
             _ => {
                 stroke(-10., 0., 0., -9.);
                 stroke(0., -9., 10., 0.);
@@ -453,7 +494,7 @@ impl Menu {
         l.text(font, "南 湖 校 区", 250., 70., 17., WHITE);
     }
 
-    fn heading(&self, l: &Layout, font: &Font, mode: PlayMode, paused_for_focus: bool) {
+    fn heading(&self, l: &Layout, font: &Font, g: &Game, paused_for_focus: bool) {
         if self.page == Title {
             let brush = |text: &str, x: f32, y: f32, size: f32, ink: Color| {
                 let p = l.point(x, y);
@@ -495,6 +536,7 @@ impl Menu {
             Routes => "校园挑战",
             Modes(_) => "选择模式",
             Notice(_, mode) => mode.label(),
+            Extraction => LIBRARY_TITLE,
             Majors => "选择专业",
             Update => "版本更新",
             Leaderboard if leaderboard::local_board() => "本地测试榜",
@@ -524,9 +566,14 @@ impl Menu {
             } else {
                 "进度已暂停"
             };
+            let mode = if g.mode == PlayMode::Invasion && g.raid.extracting() {
+                Mission::active(g).name()
+            } else {
+                g.mode.label()
+            };
             l.text(
                 font,
-                &format!("{}    /    {reason}", mode.label()),
+                &format!("{mode}    /    {reason}"),
                 3.,
                 266.,
                 18.,
@@ -711,21 +758,30 @@ impl Menu {
             16.,
             c(PALE),
         );
-        for (i, (mode, first, second)) in [
+        for (i, (title, first, second, icon)) in [
             (
-                PlayMode::Sightseeing,
+                PlayMode::Sightseeing.label(),
                 "散步、骑行、拍照，安静逛校园。",
                 "关闭攻击和碰撞伤害，保留建筑与路面碰撞。",
+                0,
             ),
             (
-                PlayMode::Daily,
+                PlayMode::Daily.label(),
                 "保留原有互动、碰撞、设施损坏与追捕。",
                 "留意路上的师生和小动物，靠近时请减速。",
+                1,
             ),
             (
-                PlayMode::Invasion,
+                PlayMode::Invasion.label(),
                 "巨型奶蛙突袭全南湖校区 14 处建筑！",
                 "高机动跃迁、蛙潮与同化同学，80 专业联动保卫南湖。",
+                1,
+            ),
+            (
+                LIBRARY_TITLE,
+                "空降博学广场，夺回图书馆，挡住奶蛙的反攻。",
+                "也可选择单人搜打撤，在 8 分钟内带着物资撤离。",
+                9,
             ),
         ]
         .into_iter()
@@ -745,16 +801,10 @@ impl Menu {
                     Color::new(0.03, 0.13, 0.2, 0.91)
                 },
             );
-            l.icon(
-                if i == 0 { 0 } else { 1 },
-                34.,
-                r.y + if compact { 22. } else { 26. },
-                accent,
-            );
-            let title_text = mode.label();
+            l.icon(icon, 34., r.y + if compact { 22. } else { 26. }, accent);
             l.text(
                 font,
-                title_text,
+                title,
                 60.,
                 r.y + if compact { 27. } else { 33. },
                 if compact { 21. } else { 25. },
@@ -781,7 +831,7 @@ impl Menu {
         l.text(
             font,
             if route.is_none() {
-                "奶蛙入侵共用真实校园，建筑损坏仅在本局生效。"
+                "守卫图书馆不损失装备，搜打撤需安全撤离才能带回装备。"
             } else {
                 "两种模式都能完成校园挑战。返回主菜单可重新选择。"
             },
@@ -791,6 +841,164 @@ impl Menu {
             c(PALE),
         );
         self.button(l, font, self.page.count() - 1, "返回", None);
+    }
+    fn mission_picker(&self, l: &Layout, font: &Font) {
+        l.text(font, "单人    /    默认第一人称", 308., 145., 16., c(PALE));
+        for mission in Mission::ALL {
+            let r = mission.tab();
+            let (icon, key) = match mission {
+                Mission::Defend => (9, "Q"),
+                Mission::Extract => (8, "E"),
+            };
+            let selected = mission == self.mission;
+            let ink = if selected { c(MINT) } else { c(PALE) };
+            l.rect(r, c(if selected { 0x13434b } else { 0x122e43 }));
+            if selected {
+                l.rect(Rect::new(r.x, r.y + r.h - 3., r.w, 3.), ink);
+            }
+            let y = r.center().y;
+            l.icon(icon, r.x + 28., y, ink);
+            l.text(font, mission.name(), r.x + 53., y + 7., 20., ink);
+            if !controls::touch_screen() {
+                l.key(font, key, r.x + 190., y - 12., 26.);
+            }
+        }
+    }
+    fn extraction(&self, l: &Layout, font: &Font, g: &Game) {
+        let guide = self.page == Guide;
+        let mission = if guide {
+            let current = Mission::active(g);
+            l.text(font, current.name(), 3., 205., 22., c(SUN));
+            current
+        } else {
+            self.mission_picker(l, font);
+            self.mission
+        };
+        let defense = mission == Mission::Defend;
+        l.rect(
+            Rect::new(0., 224., 486., 305.),
+            Color::new(0.03, 0.13, 0.2, 0.94),
+        );
+        let orders = match mission {
+            Mission::Defend => [
+                ("空降夺馆", "第一波先攻入图书馆，清除馆内奶蛙。"),
+                ("守住入口", "第二波起，拦住从博学广场冲上台阶的奶蛙。"),
+                ("整备阶段", "每波自动补给，按 4 / 5 / 6 加固设施。"),
+            ],
+            Mission::Extract => [
+                ("限时 8 分钟", "击败至少 3 只奶蛙，拾取至少 1 个掉落包。"),
+                ("搜集物资", "靠近自动拾取，蓝箱可补给。按 M 查看地图。"),
+                ("安全撤离", "在绿色区域停留 4 秒，受伤或离开会中断。"),
+            ],
+        };
+        for (i, (label, order)) in orders.into_iter().enumerate() {
+            let y = 253. + i as f32 * if guide { 36. } else { 27. };
+            l.text(font, label, 24., y, 16., c(SUN));
+            l.text(font, order, 117., y, 16., WHITE);
+        }
+        let (policy, ink) = if defense {
+            ("无需搜集物资，失败也保留装备和已得奖励。", MINT)
+        } else {
+            ("撤离可带回物资，失败会损失带入的装备，刀保留。", 0xffb78d)
+        };
+        let divider = if guide { 385. } else { 353. };
+        l.text(font, policy, 24., divider - 16., 16., c(ink));
+        l.line(pt(24., divider), pt(460., divider), 1., c(0x426075));
+        for (i, line) in [
+            "WASD 移动   Shift 跑   Ctrl 蹲   左键开火   按住右键瞄准",
+            "1 主武器   2 狙击   3 刀   F 检视   R 换弹   H 急救   F1 视角",
+            "轻按空格跳跃，前进时按住空格翻越矮障碍。",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = if guide {
+                426. + i as f32 * 34.
+            } else {
+                375. + i as f32 * 22.
+            };
+            l.text(font, line, 24., y, 16., WHITE);
+        }
+        if guide {
+            self.button(l, font, 0, "返回", None);
+        } else {
+            self.drop_picker(l, font);
+            self.button(
+                l,
+                font,
+                0,
+                if defense {
+                    "空降夺馆"
+                } else {
+                    "开始突围"
+                },
+                None,
+            );
+            self.button(l, font, 1, "仓库商店  B", None);
+            self.button(l, font, 2, "返回", None);
+            let bag = if defense {
+                g.store.defense_bag()
+            } else {
+                g.store.bag()
+            };
+            let borrowed = defense && g.store.bag().guns == [None, None];
+            let gun = |i: usize| {
+                let Some(id) = bag.guns[i] else {
+                    return "空位".to_owned();
+                };
+                let prefix = if borrowed { "借用 " } else { "" };
+                format!(
+                    "{prefix}{} {}发",
+                    crate::armory::GUNS[id].name,
+                    bag.supplies[i]
+                )
+            };
+            l.rect(
+                Rect::new(0., 613., 486., 36.),
+                Color::new(0.025, 0.11, 0.17, 0.91),
+            );
+            let summary = format!(
+                "{}   /   {}   /   {}    急救 ×{}    余额 {}",
+                gun(0),
+                gun(1),
+                crate::armory::KNIVES[bag.blade as usize],
+                bag.supplies[2],
+                g.extraction_bank
+            );
+            let summary = if bag.guns == [None, None] {
+                format!(
+                    "仅带刀出发   /   {}    缺枪或弹药可按 B 补充",
+                    crate::armory::KNIVES[bag.blade as usize]
+                )
+            } else {
+                summary
+            };
+            let px = (453. * 36. / text_width(font, &summary, 36)).min(16.);
+            l.text(font, &summary, 14., 637., px, c(0xa7efdc));
+        }
+    }
+    fn drop_picker(&self, l: &Layout, font: &Font) {
+        l.text(font, "索降点", 24., 446., 19., c(SUN));
+        let hint = if controls::touch_screen() {
+            "点选位置"
+        } else {
+            "A / D 或左右方向键切换"
+        };
+        l.text(font, hint, 101., 446., 15., c(PALE));
+        for (i, name) in invasion::DROP_NAMES.into_iter().enumerate() {
+            let r = drop_rect(i);
+            let chosen = self.drop_index == i;
+            let ink = if chosen { c(NAVY) } else { c(PALE) };
+            l.rect(r, if chosen { c(0x79f1c6) } else { c(0x1c3c50) });
+            let y = r.center().y;
+            let x = r.x + (r.w - text_width(font, name, 36) * 0.5 - 24.) * 0.5;
+            l.ring(pt(x + 7., y), 7., 1.5, ink);
+            if chosen {
+                let p = l.point(x + 7., y);
+                draw_circle(p.x, p.y, 3.5 * l.scale, ink);
+            }
+            l.text(font, name, x + 24., y + 6., 18., ink);
+        }
     }
     fn notice(&self, l: &Layout, font: &Font, mode: PlayMode) {
         let lines = match mode {
@@ -1619,6 +1827,10 @@ impl Menu {
         let l = Layout::new();
         clear_background(c(NAVY));
         self.background(&l);
+        if let Some(depot) = &self.depot {
+            depot.draw(font, g);
+            return;
+        }
         if let Workshop(mode) = self.page {
             #[cfg(target_arch = "wasm32")]
             crate::controls::nanhu_touch(-2);
@@ -1629,7 +1841,7 @@ impl Menu {
             self.summer(&l, g.calm);
         }
         self.school(&l, font);
-        self.heading(&l, font, g.mode, controls.paused_for_focus);
+        self.heading(&l, font, g, controls.paused_for_focus);
         match self.page {
             Workshop(_) => unreachable!(),
             Title | Pause => {
@@ -1660,9 +1872,13 @@ impl Menu {
             Routes => self.routes(&l, font),
             Modes(route) => self.modes(&l, font, route),
             Notice(_, mode) => self.notice(&l, font, mode),
+            Extraction => self.extraction(&l, font, g),
             Majors => self.majors(&l, font),
             Update => self.update_page(&l, font, cloud_font, has_cloud_font),
             Leaderboard => self.leaderboard_page(&l, font, cloud_font, has_cloud_font, g),
+            Guide if self.from == Pause && g.mode == PlayMode::Invasion && g.raid.extracting() => {
+                self.extraction(&l, font, g);
+            }
             Guide if self.from == Pause && g.mode == PlayMode::Invasion => {
                 for (i, (name, desc)) in invasion::GUIDE.iter().enumerate() {
                     let y = 200. + i as f32 * 41.;
@@ -1680,7 +1896,11 @@ impl Menu {
                 let home = self.page == Return;
                 l.text(
                     font,
-                    if home {
+                    if home && g.mode == PlayMode::Invasion && g.raid.defending() {
+                        "结束本局将中止图书馆守卫，仓库装备会保留。"
+                    } else if home && g.mode == PlayMode::Invasion && g.raid.extracting() {
+                        "结束本局将失去带入装备与未撤离物资，刀保留。"
+                    } else if home {
                         "本轮任务、照片和打卡进度将清空。"
                     } else {
                         "将关闭武理人生-南湖。"

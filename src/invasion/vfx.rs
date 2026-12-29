@@ -1,6 +1,14 @@
 //! Textured 3D VFX pipeline and animated Milk-Frog renderer for Invasion Mode.
 //! WebGL1 (`#version 100`) and Windows OpenGL compatible.
 use super::*;
+mod arsenal;
+mod blades;
+mod hands;
+mod sleeve;
+mod sniper;
+mod troops;
+pub(super) use blades::blade_grips;
+use hands::mantle::Mount;
 use macroquad::miniquad::{
     BlendFactor, BlendState, BlendValue, Comparison, Equation, PipelineParams, UniformDesc,
     UniformType,
@@ -79,6 +87,16 @@ uniform float Boost;
 varying vec2 v_uv;
 varying vec4 v_col;
 void main() {
+    // Negative U is a procedural vapour cross-section. A translucent
+    // cool edge keeps a hot core visible even on the sunlit paving.
+    if (v_uv.x < -1.0) {
+        float d = abs(2.0 * v_uv.y - 1.0);
+        float core = 1.0 - smoothstep(0.08, 0.34, d);
+        float haze = 1.0 - smoothstep(0.15, 1.0, d);
+        vec3 edge = mix(vec3(0.23,0.40,0.52), v_col.rgb, 0.30);
+        gl_FragColor = vec4(mix(edge, v_col.rgb, core), v_col.a * mix(0.49 * haze, 1.0, core));
+        return;
+    }
     vec4 t = texture2D(Texture, v_uv);
     float luma = max(t.r, max(t.g, t.b));
     float mask = smoothstep(0.05, 0.50, luma);
@@ -188,6 +206,11 @@ void main() {
             * mix(vec3(1.), vec3(1.,0.78,0.56), Enrage);
     }
     vec3 lit = shade_frog(base, n, v, l, 1.0, Enrage, HitFlash);
+    // Subtle cool fill on the silhouette of the foreground gloves.
+    if (ThermalRole > 3.5) {
+        float rim = 1.0 - clamp(dot(n,v),0.0,1.0);
+        lit += vec3(0.066,0.094,0.124) * rim * rim * smoothstep(-0.65,0.9,n.y);
+    }
     lit=mix(lit,vec3(1.,0.991,0.911),clamp(sparkle,0.0,1.0));
     if (Thermal > 0.01) {
         vec3 th = shade_thermal(n, v, ThermalRole, Enrage, HitFlash, Time, v_pos);
@@ -217,6 +240,8 @@ void main() {
     vec3 l = normalize(LightDir);
     vec3 v = normalize(CamPos - v_pos);
     vec4 tex = texture2D(Texture, v_uv);
+    // A negative U marks unpainted hardware in the weapon batch.
+    if (v_uv.x < -1.0) tex = vec4(1.0);
     vec3 base = tex.rgb * v_col.rgb;
     float ndl = max(dot(n, l), 0.0);
     float up = n.y * 0.5 + 0.5;
@@ -230,6 +255,14 @@ void main() {
         smoothstep(-0.18,0.45,reflection.y));
     vec3 lit = base * (ambient * 0.72 + vec3(1.0, 0.94, 0.83) * ndl * 0.62)
         + vec3(1.0, 0.94, 0.81) * spec + environment * (rim + 0.034 * metal);
+    if (v_uv.x < -1.0) {
+        // A broad sky reflection and narrow highlight slide across bevels
+        // as the wrist turns. Use reflected direction, not a screen offset.
+        float band = dot(reflection, vec3(0.35,0.85,-0.39));
+        float glint = 1.0 - smoothstep(0.01,0.145,abs(band-0.22));
+        lit += base * (0.29 + 0.42 * rim) + 0.12 * environment * up;
+        lit += (0.034 + 0.13 * glint) * environment * smoothstep(0.12,0.66,length(base));
+    }
     if (Thermal > 0.01) {
         float ndv = clamp(dot(n, v), 0.0, 1.0);
         float tr = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.3);
@@ -390,7 +423,7 @@ impl VfxBatch {
         &mut self,
         cols: usize,
         rows: usize,
-        sample: impl Fn(usize, usize) -> (Vec3, Vec2, Color, Vec4),
+        mut sample: impl FnMut(usize, usize) -> (Vec3, Vec2, Color, Vec4),
     ) {
         let v_count = (cols + 1) * (rows + 1);
         let i_count = cols * rows * 6;
@@ -894,7 +927,7 @@ fn visible_minis(
     forward: Vec3,
     focal: f32,
     lite: bool,
-) -> impl Iterator<Item = (&MiniFrog, usize)> {
+) -> impl Iterator<Item = (&MiniFrog, usize)> + Clone {
     // A swarm may surround the camera. Give the biggest on-axis subject the
     // full mesh and cap the other close subjects at the second level.
     let visible = raid.mini_frogs().iter().filter_map(move |mf| {
@@ -1015,6 +1048,61 @@ const QUAD_TR: [f32; 4] = [0.52, 0.02, 0.98, 0.48];
 const QUAD_BL: [f32; 4] = [0.02, 0.52, 0.48, 0.98];
 const QUAD_BR: [f32; 4] = [0.52, 0.52, 0.98, 0.98];
 
+/// Supply the equipment viewer with the same geometry used at run time.
+/// No GPU resource is needed until the menu submits the projected triangles.
+pub(crate) fn case_mesh(id: usize, knife: bool) -> Vec<Mesh> {
+    let mut batch = VfxBatch::new_collector(None);
+    if knife {
+        blades::display(&mut batch, id as u8);
+    } else {
+        let pose = WeaponPose {
+            origin: Vec3::ZERO,
+            rot: Quat::from_rotation_y(-PI * 0.5),
+            scale: 1.,
+            muzzle: Vec3::ZERO,
+            grip_r: Vec3::ZERO,
+            grip_l: Vec3::ZERO,
+            optic: None,
+            pump_slide: 0.,
+        };
+        arsenal::paint(&mut batch, &pose, id, 0.);
+    }
+    batch.finish_collected()
+}
+
+pub(crate) fn painted_blade(id: u8, skin: u8) -> Vec<Mesh> {
+    if skin == 0 {
+        return case_mesh(id as usize, true);
+    }
+    let mut batch = VfxBatch::new_collector(None);
+    blades::display_skin(&mut batch, id, skin);
+    batch.finish_collected()
+}
+
+pub(crate) fn glove_sample(id: u8) -> Vec<Mesh> {
+    let mut batch = VfxBatch::new_collector(None);
+    let hand = hands::Hand::free(
+        Vec3::ZERO,
+        hands::Frame {
+            x: Vec3::X,
+            y: Vec3::Y,
+            z: Vec3::Z,
+        },
+        0.,
+    );
+    hand.paint(&mut batch, hand.wrist + vec3(-0.14, -0.16, 0.10), id);
+    batch.finish_collected()
+}
+
+pub(crate) fn fitting_mesh(blade: u8, glove: u8, skin: u8, elapsed: Option<f32>) -> Vec<Mesh> {
+    let r = Raid::fitting(blade, glove, skin, elapsed);
+    let view = Some((Vec3::ZERO, Vec3::NEG_Z, Vec3::X, Vec3::Y));
+    let mut batch = VfxBatch::new_collector(None);
+    fill_fp_viewmodel_meshes(&mut batch, &r, view);
+    fill_fp_arms_meshes(&mut batch, &r, view);
+    batch.finish_collected()
+}
+
 pub(super) struct WeaponPose {
     pub origin: Vec3,
     pub rot: Quat,
@@ -1024,6 +1112,18 @@ pub(super) struct WeaponPose {
     pub grip_l: Vec3,
     pub optic: Option<Vec3>,
     pub pump_slide: f32,
+}
+
+type ViewBasis = (Vec3, Vec3, Vec3, Vec3);
+
+fn fp_basis(raid: &Raid, view: Option<ViewBasis>) -> ViewBasis {
+    view.unwrap_or_else(|| {
+        let (sp, cp) = (0.06 + raid.player_pitch).clamp(-1.35, 1.35).sin_cos();
+        let cf = xyz(dir(raid.player_yaw) * cp, -sp).normalize_or_zero();
+        let cr = cf.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        let cu = cr.cross(cf).normalize_or_zero();
+        (xyz(raid.player, raid.player_eye_h), cf, cr, cu)
+    })
 }
 
 pub(super) fn compute_weapon_pose(
@@ -1038,19 +1138,13 @@ pub(super) fn compute_weapon_pose(
         0.0
     };
     let (_, _, muzzle_loc) = kind.fp_pose();
+    let gun = raid.gun_id(kind);
+    let muzzle_loc = gun.map_or(muzzle_loc, arsenal::muzzle);
     let (gr_loc, gl_base) = kind.grip_locals();
     let gl_loc = vec3(gl_base.x, gl_base.y, gl_base.z + pump_slide);
 
     let (origin, rot, scale) = if first_person {
-        let (cam_pos, cam_fwd, cam_right, cam_up) = if let Some(basis) = cam_override {
-            basis
-        } else {
-            let (sp, cp) = (0.06 + raid.player_pitch).clamp(-1.35, 1.35).sin_cos();
-            let cf = xyz(dir(raid.player_yaw) * cp, -sp).normalize_or_zero();
-            let cr = cf.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
-            let cu = cr.cross(cf).normalize_or_zero();
-            (xyz(raid.player, raid.player_eye_h), cf, cr, cu)
-        };
+        let (cam_pos, cam_fwd, cam_right, cam_up) = fp_basis(raid, cam_override);
         let cam_rot = Quat::from_mat3(&Mat3::from_cols(cam_right, cam_up, -cam_fwd));
         let ads_k = ease(raid.ads);
         let (hip_off, ads_off, _) = kind.fp_pose();
@@ -1062,11 +1156,40 @@ pub(super) fn compute_weapon_pose(
         off.y += (2. * raid.stride - 0.52).cos() * 0.008 * walk_w * bob_s
             + (raid.time * 2.1).sin() * 0.0025 * bob_s
             + raid.sway.y * sway_s;
+        let bolt = sniper::BoltPose::new(raid, kind);
+        // Shoulder the rifle slightly left to expose the working side during the cycle.
+        off += bolt.shoulder * vec3(-0.175, 0.045, 0.068);
         let draw_u = 1.0 - ease(raid.equip_anim);
+        // Turn the model about its receiver. Hands, muzzle and optic
+        // use the same transform as the magazine throughout the motion.
+        let t = raid.inspection();
+        let inspect = ease((t / 0.38).min(1.)) * ease(((2.1 - t) / 0.38).clamp(0., 1.));
+        let load = (raid.reload_progress() * PI).sin();
+        let tilt = (t * 3.8).sin();
+        if gun == Some(3) {
+            off.x += 0.15 * ads_k;
+        }
+        off +=
+            inspect * vec3(-0.065, 0.123 + tilt * 0.018, 0.166) + load * vec3(-0.075, 0.137, 0.059);
         off.y -= draw_u * 0.24;
         off.z -= raid.recoil_z * (1.0 - 0.45 * ads_k);
+        let run = raid.run_pose();
+        let swing = raid.stride.sin();
+        off += run
+            * vec3(
+                -0.043 + 0.021 * swing,
+                -0.055 + 0.012 * (2. * raid.stride).cos(),
+                0.036 - 0.018 * swing,
+            );
         let o = cam_pos + cam_right * off.x + cam_up * off.y + cam_fwd * off.z;
         let r = cam_rot
+            * Quat::from_rotation_y(run * (0.54 + 0.075 * swing))
+            * Quat::from_rotation_z(run * (-0.36 + 0.07 * raid.stride.cos()))
+            * Quat::from_rotation_x(run * 0.14)
+            * Quat::from_rotation_y(inspect * (0.93 + 0.16 * tilt) + load * 0.36)
+            * Quat::from_rotation_z(inspect * (-0.17 + 0.33 * tilt) + load * 0.73)
+            * Quat::from_rotation_z(0.34 * bolt.shoulder)
+            * Quat::from_rotation_y(0.095 * bolt.shoulder)
             * Quat::from_rotation_x(raid.recoil_pitch * (1.0 - 0.55 * ads_k) - draw_u * 0.42)
             * Quat::from_rotation_z(
                 raid.recoil_roll * (1.0 - 0.85 * ads_k) - draw_u * 0.18
@@ -1629,27 +1752,39 @@ fn fill_fp_viewmodel_meshes(
     raid: &Raid,
     cam_override: Option<(Vec3, Vec3, Vec3, Vec3)>,
 ) {
+    let Mount::Grip(view) = Mount::sample(raid, fp_basis(raid, cam_override)) else {
+        return;
+    };
+    if raid.blade_active() && !raid.finished() && !raid.player_in_vehicle {
+        blades::render(batch, raid, true, Some(view));
+        return;
+    }
     let Some(kind) = raid.equipped_firearm else {
         return;
     };
     if raid.finished() || raid.player_in_vehicle || raid.is_scoped_view(true) {
         return;
     }
-    let pose = compute_weapon_pose(raid, kind, true, cam_override);
+    let pose = compute_weapon_pose(raid, kind, true, Some(view));
     let barrel_spin = if kind == FirearmKind::Minigun && raid.muzzle_flash > 0. {
         raid.time * 28.
     } else {
         0.
     };
-    push_textured_firearm(
-        batch,
-        kind,
-        pose.origin,
-        pose.rot,
-        pose.scale,
-        barrel_spin,
-        pose.pump_slide,
-    );
+    if let Some(id) = raid.gun_id(kind) {
+        arsenal::paint(batch, &pose, id, raid.reload_progress());
+    } else {
+        push_textured_firearm(
+            batch,
+            kind,
+            pose.origin,
+            pose.rot,
+            pose.scale,
+            barrel_spin,
+            pose.pump_slide,
+        );
+    }
+    sniper::hardware(batch, raid, kind, &pose);
 }
 
 #[allow(dead_code)]
@@ -1663,45 +1798,56 @@ pub(super) fn build_fp_viewmodel_meshes(
     batch.finish_collected()
 }
 
-/// Camera-space smooth two-handed varsity-jacket arms with cuffs, palms, thumbs & curled fingers
-/// gripping the active firearm's exact pistol grip and forend/foregrip/carry-handle.
+/// Place both gloved hands on the live weapon anchors, then fit the jacket
+/// sleeves to the wrists. Scoped views hide the entire assembly.
 fn fill_fp_arms_meshes(
     batch: &mut VfxBatch,
     raid: &Raid,
     cam_override: Option<(Vec3, Vec3, Vec3, Vec3)>,
 ) {
-    let Some(kind) = raid.equipped_firearm else {
+    let knife = raid.blade_active();
+    let blade = raid.blade_pose();
+    if !knife && raid.equipped_firearm.is_none() {
         return;
-    };
+    }
+    let kind = raid.equipped_firearm.unwrap_or(FirearmKind::Smg);
     if raid.finished() || raid.player_in_vehicle || raid.is_scoped_view(true) {
         return;
     }
-    let (cam_pos, cam_fwd, cam_right, cam_up) = if let Some(basis) = cam_override {
-        basis
-    } else {
-        let (sp, cp) = (0.06 + raid.player_pitch).clamp(-1.35, 1.35).sin_cos();
-        let cf = xyz(dir(raid.player_yaw) * cp, -sp).normalize_or_zero();
-        let cr = cf.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
-        let cu = cr.cross(cf).normalize_or_zero();
-        (xyz(raid.player, raid.player_eye_h), cf, cr, cu)
+    let basis @ (cam_pos, cam_fwd, cam_right, cam_up) = fp_basis(raid, cam_override);
+    let cam = hands::Frame {
+        x: cam_right,
+        y: cam_up,
+        z: -cam_fwd,
     };
-    let pose = compute_weapon_pose(
-        raid,
-        kind,
-        true,
-        Some((cam_pos, cam_fwd, cam_right, cam_up)),
-    );
+    let view = match Mount::sample(raid, basis) {
+        Mount::Brace { t, rise, edge } => {
+            for side in [-1., 1.] {
+                let hand = hands::Hand::brace(cam_pos, cam, side, t, rise, edge);
+                let shoulder = cam_pos + cam_right * (side * 0.31) - cam_up * 0.3 - cam_fwd * 0.08;
+                let pole = cam_right * (side * 0.78) - cam_up * 0.66 - cam_fwd * 0.22;
+                let elbow = solve_two_bone_ik(shoulder, hand.wrist, 0.34, 0.29, pole);
+                sleeve::paint(batch, shoulder, elbow, hand.wrist, cam, side);
+                hand.paint(batch, elbow, raid.outfit().0);
+            }
+            return;
+        }
+        Mount::Grip(view) => view,
+    };
+    let pose = if knife {
+        blades::pose(raid, true, Some(view))
+    } else {
+        compute_weapon_pose(raid, kind, true, Some(view))
+    };
     let w_right = pose.rot * Vec3::X;
     let w_up = pose.rot * Vec3::Y;
-    let w_fwd = pose.rot * Vec3::NEG_Z;
     let ads_k = ease(raid.ads);
 
-    let sleeve_col = c(0xe8e4d8);
-    let cuff_warm = c(0xb45334);
-    let cuff_navy = c(0x25354a);
-    let skin_col = c(0xe0aa86);
-    let id_xf = |p: Vec3| p;
-    let id_nf = |n: Vec3| n;
+    let grip_cam = hands::Frame {
+        x: view.2,
+        y: view.3,
+        z: -view.1,
+    };
 
     for side in [-1.0f32, 1.0f32] {
         let is_right = side > 0.;
@@ -1715,162 +1861,47 @@ fn fill_fp_arms_meshes(
                     })
             - cam_up * (0.34 - 0.04 * ads_k)
             - cam_fwd * 0.14;
-        let palm = if is_right {
-            pose.grip_r + w_right * 0.024
+        let palm = if knife {
+            if is_right { pose.grip_r } else { pose.grip_l }
+        } else if is_right {
+            sniper::BoltPose::new(raid, kind).palm(&pose)
+        } else if let Some(id) = raid.gun_id(kind) {
+            arsenal::hand(&pose, id, raid.reload_progress())
         } else {
             pose.grip_l - w_up * 0.026 - w_right * 0.022
         };
         let pole = cam_right * (side * 0.68) - cam_up * 0.85 - cam_fwd * 0.25;
         let elbow = solve_two_bone_ik(sh, palm, 0.34, 0.32, pole);
         let fore_dir = (palm - elbow).try_normalize().unwrap_or(cam_fwd);
-        let wrist = palm - fore_dir * 0.055;
-
-        // Crisp ivory varsity sleeve (solid color -> zero blurry airbrush gradient).
-        frog_smooth_tube(
-            batch,
-            sh,
-            elbow,
-            wrist,
-            14,
-            12,
-            false,
-            |u| 0.066 - 0.014 * smoothstep_f32(0.0, 0.55, u) - 0.010 * smoothstep_f32(0.55, 1.0, u),
-            |_| sleeve_col,
-            id_xf,
-            id_nf,
-        );
-        // Two crisp knitted cuff bands layered right over the sleeve wrist.
-        let bez = |t: f32| {
-            let u = 1.0 - t;
-            sh * (u * u) + elbow * (2.0 * u * t) + wrist * (t * t)
-        };
-        frog_smooth_tube(
-            batch,
-            bez(0.76),
-            bez(0.81),
-            bez(0.86),
-            4,
-            12,
-            false,
-            |_| 0.047,
-            |_| cuff_navy,
-            id_xf,
-            id_nf,
-        );
-        frog_smooth_tube(
-            batch,
-            bez(0.86),
-            bez(0.92),
-            bez(0.98),
-            4,
-            12,
-            false,
-            |_| 0.045,
-            |_| cuff_warm,
-            id_xf,
-            id_nf,
-        );
-        // Smooth skin wrist bridge & rounded palm wrapping onto weapon grip.
-        frog_smooth_tube(
-            batch,
-            wrist,
-            wrist.lerp(palm, 0.5),
+        let mut hand = hands::Hand::new(
+            &pose,
             palm,
-            5,
-            10,
-            false,
-            |u| 0.036 + 0.005 * u,
-            |_| skin_col,
-            id_xf,
-            id_nf,
+            palm - fore_dir * 0.067,
+            is_right,
+            grip_cam,
+            blade.as_ref(),
         );
-        frog_oval(
-            batch,
-            palm,
-            vec3(0.038, 0.040, 0.042),
-            10,
-            8,
-            skin_col,
-            1.0,
-            id_xf,
-            id_nf,
-        );
-
-        if is_right {
-            // 4 curled fingers wrapping across front of pistol grip + left-side thumb.
-            for j in 0..4 {
-                let vy = (1.5 - j as f32) * 0.017;
-                let f0 = palm + w_up * vy + w_right * 0.020;
-                let fc = palm + w_up * vy + w_fwd * 0.042 + w_right * 0.010;
-                let f1 = palm + w_up * vy + w_fwd * 0.034 - w_right * 0.032;
-                frog_smooth_tube(
-                    batch,
-                    f0,
-                    fc,
-                    f1,
-                    5,
-                    6,
-                    true,
-                    |_| 0.011,
-                    |_| skin_col,
-                    id_xf,
-                    id_nf,
-                );
-            }
-            let t0 = palm + w_up * 0.026 - w_right * 0.018;
-            let tc = palm + w_up * 0.036 - w_right * 0.036 + w_fwd * 0.018;
-            let t1 = palm + w_up * 0.032 - w_right * 0.038 + w_fwd * 0.042;
-            frog_smooth_tube(
-                batch,
-                t0,
-                tc,
-                t1,
-                5,
-                6,
-                true,
-                |_| 0.012,
-                |_| skin_col,
-                id_xf,
-                id_nf,
-            );
+        let (sh, elbow) = if is_right && knife {
+            let basis = Quat::from_mat3(&Mat3::from_cols(view.2, view.3, -view.1));
+            blades::weapon_arm(view.0, basis, hand.wrist)
         } else {
-            // 4 curled fingers cupping underneath & up the right side of the forend/pump/foregrip + left thumb.
-            for j in 0..4 {
-                let vf = (j as f32 - 1.5) * 0.018;
-                let f0 = palm + w_fwd * vf - w_up * 0.012;
-                let fc = palm + w_fwd * vf + w_right * 0.042 - w_up * 0.004;
-                let f1 = palm + w_fwd * vf + w_right * 0.044 + w_up * 0.028;
-                frog_smooth_tube(
-                    batch,
-                    f0,
-                    fc,
-                    f1,
-                    5,
-                    6,
-                    true,
-                    |_| 0.011,
-                    |_| skin_col,
-                    id_xf,
-                    id_nf,
-                );
-            }
-            let t0 = palm - w_right * 0.022 + w_up * 0.010;
-            let tc = palm - w_right * 0.036 + w_up * 0.032 + w_fwd * 0.018;
-            let t1 = palm - w_right * 0.022 + w_up * 0.038 + w_fwd * 0.042;
-            frog_smooth_tube(
-                batch,
-                t0,
-                tc,
-                t1,
-                5,
-                6,
-                true,
-                |_| 0.012,
-                |_| skin_col,
-                id_xf,
-                id_nf,
+            let free = blade.as_ref().is_some_and(|m| m.kind != 10);
+            (sh, hand.support_arm(sh, pole, free))
+        };
+        #[cfg(test)]
+        {
+            let bend = hand
+                .axis()
+                .angle_between((hand.wrist - elbow).normalize())
+                .to_degrees();
+            assert!(
+                bend < 36.,
+                "wrist angle {bend} side {side} knife {:?} gun {kind:?}",
+                blade.as_ref().map(|k| k.kind)
             );
         }
+        sleeve::paint(batch, sh, elbow, hand.wrist, cam, side);
+        hand.paint(batch, elbow, raid.outfit().0);
     }
 }
 
@@ -1890,6 +1921,9 @@ fn field_equipment(raid: &Raid, cam: &Camera3D, first: bool, batch: &mut VfxBatc
     let right = d.cross(cam.up).try_normalize().unwrap_or(Vec3::X);
     let up = right.cross(d).normalize_or_zero();
     for (i, p) in AMMO_STATIONS.into_iter().enumerate() {
+        if raid.extracting() {
+            break;
+        }
         let base = xyz(p, ground(p) + 0.88);
         if raid.station_cd[i] > 0. || base.distance_squared(cam.position) > 210. * 210. {
             continue;
@@ -1917,7 +1951,12 @@ fn field_equipment(raid: &Raid, cam: &Camera3D, first: bool, batch: &mut VfxBatc
     let Some(kind) = raid.equipped_firearm else {
         return;
     };
-    if !raid.laser || raid.player_in_vehicle || raid.finished() || raid.ir_blend() > 0.35 {
+    if !raid.laser
+        || raid.player_in_vehicle
+        || raid.finished()
+        || raid.ir_blend() > 0.35
+        || (first && raid.mantle.is_some())
+    {
         return;
     }
     let gun = compute_weapon_pose(raid, kind, first, Some((cam.position, d, right, up)));
@@ -1967,6 +2006,9 @@ fn fill_firearms_meshes(
     cam_pos: Option<Vec3>,
 ) {
     for (i, p) in AMMO_STATIONS.into_iter().enumerate() {
+        if raid.extracting() {
+            break;
+        }
         let base = xyz(p, ground(p));
         if cam_pos.is_some_and(|eye| eye.distance_squared(base) > 210. * 210.) {
             continue;
@@ -2048,17 +2090,25 @@ fn fill_firearms_meshes(
         } else {
             0.
         };
-        push_textured_firearm(
-            batch,
-            kind,
-            pose.origin,
-            pose.rot,
-            pose.scale,
-            barrel_spin,
-            pose.pump_slide,
-        );
+        if let Some(id) = raid.gun_id(kind) {
+            arsenal::paint(batch, &pose, id, raid.reload_progress());
+        } else {
+            push_textured_firearm(
+                batch,
+                kind,
+                pose.origin,
+                pose.rot,
+                pose.scale,
+                barrel_spin,
+                pose.pump_slide,
+            );
+        }
+        sniper::hardware(batch, raid, kind, &pose);
     }
 
+    if !first_person && raid.blade_active() && !raid.finished() && !raid.player_in_vehicle {
+        blades::render(batch, raid, false, None);
+    }
     // 3. Textured in-flight rockets & grenades.
     for pr in &raid.firearm_projs {
         if let Some(cp) = cam_pos
@@ -2430,7 +2480,9 @@ impl VfxAssets {
                     .all(|plane| plane.dot(center.extend(1.)) >= -radius)
             })
         };
-        if visible_sphere(rig.upper_point(Vec3::Y * 9.), 22. * rig.total_scale) {
+        if !raid.extracting()
+            && visible_sphere(rig.upper_point(Vec3::Y * 9.), 22. * rig.total_scale)
+        {
             if let Some(skin) = self.resident_skin.get_or_init(naiwa::web::Skin::new) {
                 skin.draw(
                     cam,
@@ -2448,33 +2500,45 @@ impl VfxAssets {
 
         // 1b. Little Naiwa uses its own solid eyes, smile and vertex colors.
         if !raid.mini_frogs().is_empty() {
-            if let Some(swarm) = self.swarm.get_or_init(little::Swarm::new) {
-                let visible = visible_minis(
-                    raid,
-                    cam_pos,
-                    cam_fwd,
-                    height / (2. * (cam.fovy * 0.5).tan()),
-                    lite,
-                );
-                let visible =
-                    visible.filter(|(mf, _)| visible_sphere(mf.center(), 2. * mf.height()));
-                swarm.draw(cam, raid, &self.frog_skin, visible);
-            } else {
+            let focal = height / (2. * (cam.fovy * 0.5).tan());
+            let visible = visible_minis(raid, cam_pos, cam_fwd, focal, lite)
+                .filter(|(mf, _)| visible_sphere(mf.center(), 2. * mf.height()));
+            let swarm = self.swarm.get_or_init(little::Swarm::new);
+            if let Some(gpu) = swarm {
+                gpu.draw(cam, raid, &self.frog_skin, visible.clone());
+            }
+            if swarm.is_none() || raid.defending() {
                 self.frog_skin_mat.set_uniform("HitFlash", 0.0f32);
                 self.frog_skin_mat.set_uniform("Enrage", 0.0f32);
                 self.frog_skin_mat.set_uniform("ThermalRole", 2.0f32);
                 let mut mf_batch =
                     VfxBatch::with_reused(&mut scratch.general, Some(&self.frog_skin));
-                fill_mini_frogs_mesh(
-                    &mut mf_batch,
-                    raid,
-                    cam_pos,
-                    cam_fwd,
-                    height / (2. * (cam.fovy * 0.5).tan()),
-                    lite,
-                );
+                if swarm.is_none() {
+                    fill_mini_frogs_mesh(&mut mf_batch, raid, cam_pos, cam_fwd, focal, lite);
+                }
+                if raid.defending() {
+                    let view = geometry::Frustum::new(cam);
+                    for (mf, lod) in visible {
+                        if view.intersects((mf.center(), Vec3::splat(mf.height()))) {
+                            troops::paint(
+                                &mut mf_batch,
+                                mf,
+                                lod,
+                                raid.troop(mf.id),
+                                raid.heal_flash(mf.id),
+                                cam_right,
+                                cam_up,
+                            );
+                        }
+                    }
+                }
                 mf_batch.return_to(&mut scratch.general);
             }
+        }
+
+        if raid.dropping() {
+            gl_use_default_material();
+            return;
         }
 
         // 1c. In IR thermal mode, overlay vivid pulsing cyan-gold bio-infection silhouettes on Assimilated Classmates.
@@ -2840,7 +2904,7 @@ impl VfxAssets {
 
         // Mini Milk-Frogs subtle threat rings (amber-hot beacons in IR thermal mode).
         for mf in raid.mini_frogs() {
-            let m_gy = ground(mf.pos);
+            let m_gy = mf.floor();
             let m_pos = xyz(mf.pos, m_gy + 0.22);
             if m_pos.distance_squared(cam_pos) > 220.0 * 220.0 {
                 continue;
@@ -3065,6 +3129,18 @@ impl VfxAssets {
 
         // Live Firearm tracer streaks, sniper hyper-trails, flame streams & rocket exhaust plumes.
         for pr in &raid.firearm_projs {
+            if raid.extracting() && pr.kind == FirearmKind::SniperRifle {
+                sprites.billboard(
+                    pr.pos,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(0.22),
+                    0.52,
+                    UV_STARBURST,
+                    col_a(0xffe2a3, 0.92),
+                );
+                continue;
+            }
             if pr.kind == FirearmKind::Flamethrower {
                 let u = (pr.age / pr.life).clamp(0., 1.);
                 let sz = 1.6 + u * 2.8;
@@ -4046,6 +4122,16 @@ impl VfxAssets {
         // 4. Soft alpha-blended billowing demolition dust / smoke clouds after additive passes
         // so smoke puffs cannot depth-cull flames, beams, or sparks behind them.
         let mut smoke_batch = VfxBatch::deferred(&mut scratch.general, Some(&self.smoke));
+        if raid.extracting() {
+            let flying = raid
+                .firearm_projs
+                .iter()
+                .filter(|pr| pr.kind == FirearmKind::SniperRifle)
+                .map(|pr| extraction::Wake::from_shot(pr, pr.pos));
+            for shot in raid.sniper_wakes().iter().copied().chain(flying) {
+                sniper::wake(&mut smoke_batch, shot, cam, lite);
+            }
+        }
         for p in &raid.particles {
             if p.kind != ParticleKind::Smoke {
                 continue;
@@ -4129,7 +4215,7 @@ impl VfxAssets {
         // two-handed gripping arms + textured firearm + muzzle flash + holographic optic dot.
         if first_person
             && thermal <= 0.25
-            && let Some(fk) = raid.equipped_firearm
+            && (raid.equipped_firearm.is_some() || raid.blade_active())
             && !raid.player_in_vehicle
             && !raid.finished()
             && !raid.is_scoped_view(true)
@@ -4164,6 +4250,10 @@ impl VfxAssets {
             fill_fp_viewmodel_meshes(&mut vm_batch, raid, cam_basis);
             vm_batch.return_to(&mut scratch.general);
 
+            let Some(fk) = raid.equipped_firearm.filter(|_| raid.mantle.is_none()) else {
+                gl_use_default_material();
+                return;
+            };
             let fp_pose = compute_weapon_pose(raid, fk, true, cam_basis);
             let mut fp_fx = VfxBatch::deferred(&mut scratch.sprites, Some(&self.proj));
             if raid.muzzle_flash > 0. {

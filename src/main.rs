@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod armory;
 #[cfg(feature = "frame-benchmark")]
 mod benchmark;
 mod boxue;
@@ -31,7 +32,10 @@ mod menu;
 mod mj;
 mod music;
 mod overlay;
+#[cfg(not(target_arch = "wasm32"))]
+mod performance;
 mod persistence;
+mod wardrobe;
 use persistence::SaveState;
 mod residence;
 mod scenery;
@@ -271,6 +275,9 @@ struct Game {
     #[cfg(local_mj)]
     mj: Option<mj::Runner>,
     mode: PlayMode,
+    extraction_bank: u32,
+    store: armory::Armory,
+    stash_warning: bool,
     raid: invasion::Raid,
     p: Vec2,
     yaw: f32,
@@ -352,6 +359,9 @@ impl Default for Game {
             #[cfg(local_mj)]
             mj: None,
             mode: PlayMode::default(),
+            extraction_bank: 0,
+            store: Default::default(),
+            stash_warning: cfg!(target_arch = "wasm32"),
             raid: Default::default(),
             p: START,
             yaw: 0.,
@@ -447,7 +457,7 @@ impl Game {
         self.mode == PlayMode::Invasion
     }
     fn has_firearm_rig(&self) -> bool {
-        self.firearms_mode() && self.raid.has_equipped_firearm()
+        self.firearms_mode() && (self.raid.has_equipped_firearm() || self.raid.blade_active())
     }
 
     fn event_active(&self) -> bool {
@@ -462,7 +472,10 @@ impl Game {
             trial,
             atmosphere: self.atmosphere,
             bike: trial,
-            first_person: self.first_person,
+            extraction_bank: self.extraction_bank,
+            store: self.store,
+            stash_warning: self.stash_warning,
+            first_person: self.roam_view(),
             lite: self.lite,
             fps_index: self.fps_index,
             calm: self.calm,
@@ -481,7 +494,8 @@ impl Game {
         }
     }
     fn can_travel(&self) -> bool {
-        (self.mode != PlayMode::Invasion || !self.raid.finished())
+        !self.raid.extracting()
+            && (self.mode != PlayMode::Invasion || !self.raid.finished())
             && !self.event_active()
             && self.pursuit.is_none()
             && !self.vehicle_action_active()
@@ -670,12 +684,29 @@ impl Game {
         self.begin_vehicle_action(kind, entering);
     }
     fn tick(&mut self, dt: f32, scene: &Scene, input: &controls::Controls) {
+        if self.raid.dropping() {
+            let skip = is_key_pressed(KeyCode::Space)
+                || is_key_pressed(KeyCode::Enter)
+                || (controls::touch_screen() && input.attack_pressed());
+            self.step_insertion(dt, scene, skip);
+            return;
+        }
         if self.mode == PlayMode::Invasion
             && self.raid.finished()
             && self.raid.end_time() > 0.85
             && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::R))
         {
-            self.start_invasion(self.raid.major_id());
+            if self.raid.defending() {
+                self.deploy_defense(self.raid.drop_index());
+            } else if self.raid.extracting() {
+                self.deploy(self.raid.drop_index());
+            } else {
+                self.start_invasion(self.raid.major_id());
+            }
+            return;
+        }
+        if self.raid.extracting() && self.raid.finished() {
+            self.raid.step_result(dt);
             return;
         }
         self.damage_flash = (self.damage_flash - dt).max(0.);
@@ -686,11 +717,13 @@ impl Game {
         let prev_h = self.h;
         let grounded = self.motion.grounded;
         self.update_player(dt, scene, input);
-        self.step_workshop(dt);
-        #[cfg(local_guest)]
-        self.update_guest(scene, dt);
-        #[cfg(local_mj)]
-        self.update_mj(scene, dt);
+        if !self.raid.extracting() {
+            self.step_workshop(dt);
+            #[cfg(local_guest)]
+            self.update_guest(scene, dt);
+            #[cfg(local_mj)]
+            self.update_mj(scene, dt);
+        }
         let step = self.h - prev_h;
         self.chase.step_height(
             step,
@@ -704,7 +737,9 @@ impl Game {
         };
         if self.mode == PlayMode::Invasion {
             self.step_invasion_skills(dt, scene, input);
-            if self.raid.won() && !self.lb_invasion_submitted {
+            if self.raid.extracting() {
+                self.settle_bag();
+            } else if self.raid.won() && !self.lb_invasion_submitted {
                 self.lb_invasion_submitted = true;
                 let (grade, score, integrity_pct) = self.raid.victory_grade();
                 let dur_ms = self.raid.fight_duration_ms();
@@ -741,7 +776,7 @@ impl Game {
         let sensed_at = self.p;
         self.nearby_solids(scene);
         // Ordinary pedestrian routes and animal poses follow self.time.
-        if invasion || !self.sightseeing() {
+        if !self.raid.extracting() && (invasion || !self.sightseeing()) {
             self.step_people(dt, scene);
         }
         if self.downed > 0. {
@@ -788,13 +823,14 @@ impl Game {
             || is_mouse_button_down(MouseButton::Left);
         if self.downed > 0.
             || self.step_vehicle_action_with_cancel(dt, early_cancel)
-            || (!lighting && self.ride_shortcut(w))
+            || (!self.raid.extracting() && !lighting && self.ride_shortcut(w))
             || self.observe_input(input, dt)
         {
             return;
         }
         let key = |k| input.down(k) as u8 as f32;
-        if (!invasion || !self.raid.finished())
+        if !self.raid.extracting()
+            && (!invasion || !self.raid.finished())
             && let Some((_, kind)) = [
                 (KeyCode::C, VehicleKind::Car),
                 (KeyCode::F, VehicleKind::Bike),
@@ -843,7 +879,7 @@ impl Game {
         if !invasion && is_key_pressed(KeyCode::Enter) {
             self.toggle_delivery();
         }
-        if is_key_pressed(KeyCode::G) {
+        if !self.raid.extracting() && is_key_pressed(KeyCode::G) {
             self.request_interaction();
             if self.vehicle_action_active() {
                 return;
@@ -888,6 +924,7 @@ impl Game {
         if self.pursuit.is_none()
             && self.attack_timer <= 0.
             && self.thrown.is_none()
+            && !self.raid.extracting()
             && is_key_pressed(KeyCode::B)
         {
             self.bird = !self.bird;
@@ -960,7 +997,8 @@ impl Game {
         let space = is_key_pressed(KeyCode::Space);
         let can_dodge_cancel =
             self.attack_timer <= incident::SWING_TIME * (1. - self.weapon.impact());
-        let dodge = (self.pursuit.is_some() || invasion)
+        let dodge = !self.raid.extracting()
+            && (self.pursuit.is_some() || invasion)
             && keys.x != 0.
             && !self.bike
             && !self.driving
@@ -978,17 +1016,25 @@ impl Game {
             self.raid.clear_ads();
         }
         if on_foot_invasion {
-            if is_mouse_button_pressed(MouseButton::Right) {
+            if self.raid.blade_active() {
+                self.raid.clear_ads();
+            } else if self.raid.extracting() && !controls::touch_screen() {
+                self.raid.ads_toggled = is_mouse_button_down(MouseButton::Right);
+            } else if is_mouse_button_pressed(MouseButton::Right) {
                 self.raid.toggle_ads();
             }
-            if is_key_pressed(KeyCode::T) || is_mouse_button_pressed(MouseButton::Middle) {
+            if !self.raid.extracting()
+                && (is_key_pressed(KeyCode::T) || is_mouse_button_pressed(MouseButton::Middle))
+            {
                 self.raid.toggle_ir_scope();
             }
             if self.raid.ir_active() && wheel_y.abs() > 0.05 {
                 self.raid.adjust_ir_zoom(wheel_y);
             }
         }
-        let aiming_ads = on_foot_invasion && self.raid.ads_toggled;
+        let aiming_ads = on_foot_invasion
+            && self.raid.ads_toggled
+            && (!self.raid.extracting() || self.raid.aim_available());
         let freelook = is_mouse_button_down(MouseButton::Right) && !on_foot_invasion;
         let manual = freelook
             || aiming_ads
@@ -997,7 +1043,9 @@ impl Game {
             || input.down(KeyCode::Up)
             || input.down(KeyCode::Down);
         let camera_relative =
-            (first || self.has_firearm_rig() || aiming_ads) && !self.bike && !self.driving;
+            (first || self.has_firearm_rig() || aiming_ads || self.raid.extracting())
+                && !self.bike
+                && !self.driving;
         let d = if self.bird || camera_relative {
             dir(self.yaw) * keys.y + dir(self.yaw).perp() * keys.x
         } else {
@@ -1011,7 +1059,7 @@ impl Game {
         } else {
             self.pitch =
                 (self.pitch + tilt).clamp(if self.firearms_mode() { -0.82 } else { -0.57 }, 1.24);
-            if !(on_foot_invasion && self.raid.ir_active()) {
+            if !(self.raid.extracting() || on_foot_invasion && self.raid.ir_active()) {
                 self.zoom = (self.zoom - wheel_y * 0.55).clamp(3., 14.);
             }
         }
@@ -1021,7 +1069,12 @@ impl Game {
         {
             self.nearby_solids(scene);
         }
-        if !self.bike && !self.driving {
+        if self.raid.extracting() {
+            let crouch = input.down(KeyCode::LeftControl) || input.down(KeyCode::RightControl);
+            if crouch != (self.motion.stance == traversal::Stance::Squat) {
+                self.change_stance(traversal::Stance::Squat);
+            }
+        } else if !self.bike && !self.driving {
             for (k, pose) in [
                 (KeyCode::J, traversal::Stance::Squat),
                 (KeyCode::N, traversal::Stance::Crawl),
@@ -1101,7 +1154,9 @@ impl Game {
                 1.0
             };
             let combat_pace = if invasion { 1.24 } else { 1.0 };
-            let speed = self.motion.speed(input.down(KeyCode::LeftShift))
+            let sprint = input.down(KeyCode::LeftShift) && !(self.raid.extracting() && aiming_ads);
+            let speed = self.motion.speed(sprint)
+                * self.raid.carry_pace()
                 * boost
                 * combat_pace
                 * terrain_speed
@@ -1111,7 +1166,11 @@ impl Game {
                 } else {
                     1. - 0.84 * self.attack_weight()
                 };
-            self.velocity = chase::walk_velocity(self.velocity, d, speed, dt);
+            self.velocity = if self.raid.extracting() {
+                chase::fps_velocity(self.velocity, d, speed, self.motion.grounded, dt)
+            } else {
+                chase::walk_velocity(self.velocity, d, speed, dt)
+            };
         }
         if first && !self.bike && !self.driving {
             self.face = self.yaw;
@@ -1162,13 +1221,14 @@ impl Game {
         }
         if !self.bike && !self.driving {
             self.check_turn(last_face);
-            self.foot_step(
+            self.foot_step_with_input(
                 dt,
                 jump,
                 !dodge
                     && self.dodge_timer <= 0.
                     && self.attack_timer <= 0.
                     && input.down(KeyCode::Space),
+                d,
             );
             self.check_in();
             return;
@@ -1253,6 +1313,9 @@ impl Game {
         self.say("智园宿舍   /   M 选择楼号".into());
     }
     fn check_in(&mut self) {
+        if self.raid.extracting() {
+            return;
+        }
         self.lap_step();
         if (self.h - traversal::vehicle_ground(self.p)).abs() > 1.6 || self.event_active() {
             return;
@@ -1386,7 +1449,7 @@ impl Game {
         if self.ride_navigation() {
             return;
         }
-        if self.wildlife.watching || self.pursuit.is_some() {
+        if self.raid.extracting() || self.wildlife.watching || self.pursuit.is_some() {
             self.commuting = false;
             self.path.clear();
             return;
@@ -1492,6 +1555,9 @@ impl Game {
         self.raid.lean = lean;
     }
     fn camera(&self, w: &[Block]) -> Camera3D {
+        if let Some(camera) = self.insertion_camera() {
+            return camera;
+        }
         if self.wildlife.watching {
             return self.wildlife.camera(self.time);
         }
@@ -1760,6 +1826,10 @@ fn sign(font: &Font, t: &str, z: f32, y: f32, w: f32, h: f32) -> (Mesh, RenderTa
 fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     // The vestibule glazing is part of the facade even in aerial views.
     g.library.draw(s, cam.target.xz());
+    if g.raid.dropping() {
+        g.draw_insertion(s);
+        return;
+    }
     if g.mode == PlayMode::Invasion {
         g.raid.draw(s, g.lite, g.eye_view());
     }
@@ -1773,19 +1843,21 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     g.props.draw(s, cam.target.xz());
     // At eye level, keep nearby people visible when approaching to interact.
     let clearance = if g.eye_view() { 0.16 } else { 1.96 };
-    g.draw_people(s, cam.position.xz(), |p| {
-        in_sight(p) && p.distance_squared(cam.position.xz()) > clearance
-    });
-    #[cfg(local_guest)]
-    if let Some(visitor) = &g.guest {
-        visitor.draw(s, cam, g.time);
+    if !g.raid.extracting() {
+        g.draw_people(s, cam.position.xz(), |p| {
+            in_sight(p) && p.distance_squared(cam.position.xz()) > clearance
+        });
+        #[cfg(local_guest)]
+        if let Some(visitor) = &g.guest {
+            visitor.draw(s, cam, g.time);
+        }
+        #[cfg(local_mj)]
+        if let Some(mj) = &g.mj {
+            mj.draw(s, cam);
+        }
+        life::staff(s, cam);
+        wildlife::draw(s, g, cam);
     }
-    #[cfg(local_mj)]
-    if let Some(mj) = &g.mj {
-        mj.draw(s, cam);
-    }
-    life::staff(s, cam);
-    wildlife::draw(s, g, cam);
     g.combat_fx.draw_world(s);
     if g.wildlife.watching {
         return;
@@ -1965,7 +2037,18 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
         commute::inset(g, scene, font);
         return;
     }
-    let (mid, k) = if g.map {
+    let (mid, k) = if g.map && g.raid.defending() {
+        let (w, h) = (screen_width(), screen_height());
+        let center = pt(0., -150.);
+        let span = (g.p - center).abs();
+        let k = (h / (2.55 * span.y.max(180.))).min(w / (2.3 * span.x.max(105.)));
+        (pt(w * 0.5, h * 0.5) - center * k, k)
+    } else if g.map && g.raid.extracting() {
+        let (w, h) = (screen_width(), screen_height());
+        let extent = (g.p - pt(0., -136.)).abs().max_element();
+        let k = (h / (236. + extent * 1.5)).min(w / (115. + extent * 1.35));
+        (pt(w * 0.5, h * 0.5) - g.p.lerp(pt(0., -136.), 0.5) * k, k)
+    } else if g.map {
         map_rect()
     } else {
         {
@@ -2069,7 +2152,7 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
         );
         from = to;
     }
-    if g.map {
+    if g.map && !g.raid.extracting() {
         street::draw_symbols(mid, k, |_| true);
         if let Some(ride) = &g.challenge {
             ride.map(mid, k);
@@ -2080,42 +2163,47 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
             }
         }
     }
-    for (i, (name, _, _)) in STOPS.iter().enumerate() {
-        let origin = mid + stop(i) * k;
-        let p = if g.map { marker(i, mid, k) } else { origin };
-        if p != origin {
-            draw_line(origin.x, origin.y, p.x, p.y, 1.75, c(INK));
-        }
-        let done = g.visited & (1 << i) != 0;
-        let r = if g.map { 7. } else { 2.6 };
-        let n = if g.revisit == Some(i) {
-            GOLD
-        } else if done {
-            0x16946f
-        } else if g.navigation_place().is_none() && g.goal == i {
-            GOLD
-        } else {
-            0xfffaf1
-        };
-        draw_circle(p.x, p.y, r + 1.4, c(INK));
-        draw_circle(p.x, p.y, r, c(n));
-        if g.map {
-            let w = text_width(font, name, 15) + 16.;
-            let tx = if left_label(i) {
-                p.x - w - 12.
+    if !g.raid.extracting() {
+        for (i, (name, _, _)) in STOPS.iter().enumerate() {
+            let origin = mid + stop(i) * k;
+            let p = if g.map { marker(i, mid, k) } else { origin };
+            if p != origin {
+                draw_line(origin.x, origin.y, p.x, p.y, 1.75, c(INK));
+            }
+            let done = g.visited & (1 << i) != 0;
+            let r = if g.map { 7. } else { 2.6 };
+            let n = if g.revisit == Some(i) {
+                GOLD
+            } else if done {
+                0x16946f
+            } else if g.navigation_place().is_none() && g.goal == i {
+                GOLD
             } else {
-                p.x + 12.
+                0xfffaf1
             };
-            panel(tx, p.y - 13., w, 26., c(INK));
-            label(font, name, tx + 8., p.y + 5., 15, c(n), false);
+            draw_circle(p.x, p.y, r + 1.4, c(INK));
+            draw_circle(p.x, p.y, r, c(n));
+            if g.map {
+                let w = text_width(font, name, 15) + 16.;
+                let tx = if left_label(i) {
+                    p.x - w - 12.
+                } else {
+                    p.x + 12.
+                };
+                panel(tx, p.y - 13., w, 26., c(INK));
+                label(font, name, tx + 8., p.y + 5., 15, c(n), false);
+            }
         }
+        guide::markers(mid, k, g, font);
+        zhiyuan::draw_map(g, scene, font, mid, k);
     }
-    guide::markers(mid, k, g, font);
-    zhiyuan::draw_map(g, scene, font, mid, k);
     for chase in g.pursuit.iter().flat_map(incident::Pursuit::team) {
         let threat = mid + chase.guard * k;
         draw_circle(threat.x, threat.y, 6., c(INK));
         draw_circle(threat.x, threat.y, 4., c(0xff7f65));
+    }
+    if g.map && g.raid.extracting() {
+        g.raid.sortie_map(mid, k);
     }
     let p = mid + g.p * k;
     let d = dir(g.yaw);
@@ -2159,6 +2247,53 @@ fn hud(g: &Game, s: &Scene, font: &Font) {
     let (w, h) = (screen_width(), screen_height());
     if g.map {
         draw_rectangle(0., 0., w, h, Color::new(0.04, 0.1, 0.15, 0.77));
+        if g.raid.extracting() {
+            map(g, s, font);
+            let ui = overlay::Hud::new(font);
+            let mid = ui.layout.w * 0.5;
+            ui.surface(mid - 164., 18., 328., 46.);
+            ui.center(
+                if g.raid.defending() {
+                    "图书馆攻防   /   战况     北 ↑"
+                } else {
+                    "博学广场   /   物资地图     北 ↑"
+                },
+                mid,
+                49.,
+                20.,
+                overlay::PAPER,
+                300.,
+            );
+            let y = ui.layout.h - 64.;
+            ui.surface(mid - 288., y, 576., 46.);
+            for (i, (name, col)) in [
+                (
+                    if g.raid.defending() {
+                        "设施"
+                    } else {
+                        "补给箱"
+                    },
+                    overlay::SKY,
+                ),
+                ("物资", overlay::SUN),
+                ("稀有物资", 0xd5aaff),
+                (
+                    if g.raid.defending() {
+                        "馆藏"
+                    } else {
+                        "撤离区"
+                    },
+                    overlay::MINT,
+                ),
+                ("M  返回", overlay::PAPER),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.center(name, mid + (i as f32 - 2.) * 112., y + 30., 17., col, 104.);
+            }
+            return;
+        }
         label(
             font,
             "南湖校区   /   漫游地图",
@@ -2197,11 +2332,20 @@ fn config() -> macroquad::conf::Conf {
             window_title: "武理人生-南湖 · 武汉理工大学南湖校区".into(),
             window_width: 1280,
             window_height: 720,
-            sample_count: 4,
+            // Miniquad's WGL chooser treats *any* positive sample request
+            // as requiring a multisample buffer. Zero selects single sampling.
+            sample_count: if !lite_session() {
+                4
+            } else if cfg!(target_os = "windows") {
+                0
+            } else {
+                1
+            },
             #[cfg(target_os = "windows")]
             platform: macroquad::miniquad::conf::Platform {
                 swap_interval: (!cfg!(feature = "frame-benchmark")
-                    || std::env::args().any(|a| a == "--uncapped" || a == "--caps"))
+                    || std::env::args()
+                        .any(|a| matches!(a.as_str(), "--uncapped" | "--caps" | "--sortie-bench")))
                 .then_some(0),
                 ..Default::default()
             },
@@ -2210,8 +2354,20 @@ fn config() -> macroquad::conf::Conf {
         ..Default::default()
     }
 }
+fn lite_session() -> bool {
+    !cfg!(target_arch = "wasm32") && std::env::args().any(|a| a == "--lite")
+}
 #[macroquad::main(config)]
 async fn main() {
+    let lite = lite_session();
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut perf = performance::Meter::new(lite);
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut sortie = performance::SortieBench::requested(&perf);
+    #[cfg(not(target_arch = "wasm32"))]
+    let sortie_bench = sortie.is_some();
+    #[cfg(target_arch = "wasm32")]
+    let sortie_bench = false;
     let font = load_ttf_font_from_bytes(include_bytes!("../assets/campus.ttf")).unwrap();
     #[cfg(not(target_arch = "wasm32"))]
     let loading_preview = std::env::args().any(|a| a == "--loading-preview");
@@ -2224,9 +2380,10 @@ async fn main() {
     #[cfg(target_arch = "wasm32")]
     let preview = false;
     #[cfg(not(target_arch = "wasm32"))]
-    let preview = std::env::args().any(|a| matches!(a.as_str(), "--preview" | "--lake"));
+    let preview =
+        !sortie_bench && std::env::args().any(|a| matches!(a.as_str(), "--preview" | "--lake"));
     #[cfg(not(target_arch = "wasm32"))]
-    let fps_survey = std::env::args().any(|a| a == "--fps");
+    let fps_survey = std::env::args().any(|a| a == "--fps" || a == "--extraction");
     #[cfg(target_arch = "wasm32")]
     let fps_survey = false;
     #[cfg(not(target_arch = "wasm32"))]
@@ -2234,7 +2391,11 @@ async fn main() {
     #[cfg(target_arch = "wasm32")]
     let has_survey = false;
     #[cfg(not(target_arch = "wasm32"))]
-    let demo = survey::demo_dir();
+    let demo = if sortie_bench {
+        None
+    } else {
+        survey::demo_dir()
+    };
     #[cfg(target_arch = "wasm32")]
     let recording = false;
     #[cfg(not(target_arch = "wasm32"))]
@@ -2264,9 +2425,9 @@ async fn main() {
                 (
                     loading::LoadTheme::Invasion,
                     &[
-                        ("正在同步全南湖校区 14 处建筑防线…", 1.0),
+                        ("正在同步南湖校区场景…", 1.0),
                         ("正在预热热成像着色器与特效贴图…", 1.6),
-                        ("正在部署校园军械箱与支援小队…", 1.0),
+                        ("正在部署物资和奶蛙…", 1.0),
                     ],
                     "正在预热热成像着色器与特效贴图…",
                     "invasion-loading-screen.png",
@@ -2293,8 +2454,12 @@ async fn main() {
         }
         return;
     }
-    let scripted_early =
-        recording || has_survey || preview || menu_preview || cfg!(feature = "frame-benchmark");
+    let scripted_early = sortie_bench
+        || recording
+        || has_survey
+        || preview
+        || menu_preview
+        || cfg!(feature = "frame-benchmark");
     let mut loader = loading::Loader::new(
         font.clone(),
         loading::LoadTheme::Campus,
@@ -2373,7 +2538,9 @@ async fn main() {
     let mut g = Game::default();
     let mut frame = 0;
     #[cfg(not(target_arch = "wasm32"))]
-    let shots = if fps_survey {
+    let shots = if sortie_bench {
+        Vec::new()
+    } else if fps_survey {
         survey::fps_shots(&mut g, &scene)
     } else if std::env::args().any(|a| a == "--invasion") {
         survey::invasion_shots(&mut g, &scene)
@@ -2413,7 +2580,20 @@ async fn main() {
     let combat = recording && std::env::args().any(|a| a == "--combat");
     #[cfg(not(target_arch = "wasm32"))]
     let vehicle = recording && std::env::args().any(|a| a == "--vehicle");
-    let scripted = recording || !shots.is_empty() || preview || cfg!(feature = "frame-benchmark");
+    let scripted = sortie_bench
+        || recording
+        || !shots.is_empty()
+        || preview
+        || cfg!(feature = "frame-benchmark");
+    g.extraction_bank = 3000;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut bank_file = if scripted || menu_preview {
+        None
+    } else {
+        let state = g.load_bank();
+        g.stash_warning = state.is_none();
+        state
+    };
     let mut saved = SaveState::new(if scripted { [0; 3] } else { g.load_records() });
     #[cfg(feature = "frame-benchmark")]
     let (mut bench, mut sample) = (benchmark::Benchmark::new(), 0);
@@ -2446,8 +2626,12 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let mut pacer = frame_pacing::Pacer::default();
     loop {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(run) = &mut sortie {
+            run.prepare(&mut g, &scene);
+        }
         #[cfg(feature = "frame-benchmark")]
-        if !preview && benchmark::Benchmark::starts_scene(sample) {
+        if !sortie_bench && !preview && benchmark::Benchmark::starts_scene(sample) {
             let Some(pose) = bench.pose(sample) else {
                 bench.finish();
                 break;
@@ -2457,10 +2641,14 @@ async fn main() {
         #[cfg(feature = "frame-benchmark")]
         let t0 = get_time();
         #[cfg(feature = "frame-benchmark")]
-        if !preview {
+        if !sortie_bench && !preview {
             bench.animate(sample, &mut g);
         }
         if !scripted {
+            #[cfg(not(target_arch = "wasm32"))]
+            if is_key_pressed(KeyCode::F7) {
+                perf.toggle();
+            }
             // A background launch can have no active window until the first focus.
             #[cfg(target_os = "windows")]
             if !keyboard_ready {
@@ -2501,20 +2689,24 @@ async fn main() {
                     menu::Action::PlayInvasion => {
                         let mut inv_loader = loading::Loader::new(
                             font.clone(),
-                            loading::LoadTheme::Invasion,
+                            if g.raid.extracting() {
+                                loading::LoadTheme::Extraction
+                            } else {
+                                loading::LoadTheme::Invasion
+                            },
                             true,
                             false,
                         )
                         .with_stages(&[
-                            ("正在同步全南湖校区 14 处建筑防线…", 1.0),
+                            ("正在同步南湖校区场景…", 1.0),
                             ("正在预热热成像着色器与特效贴图…", 1.6),
-                            ("正在部署校园军械箱与支援小队…", 1.0),
+                            ("正在部署物资和奶蛙…", 1.0),
                         ]);
                         inv_loader.show_initial().await;
                         #[cfg(target_arch = "wasm32")]
                         invasion::web_pack::ready().await;
                         inv_loader
-                            .pause_step("正在同步全南湖校区 14 处建筑防线…", 1.0, 0.28)
+                            .pause_step("正在同步南湖校区场景…", 1.0, 0.28)
                             .await;
                         if invasion_vfx.is_none() {
                             let assets = inv_loader
@@ -2534,7 +2726,7 @@ async fn main() {
                             vfx.warm_invasion();
                         }
                         inv_loader
-                            .pause_step("正在部署校园军械箱与支援小队…", 1.0, 0.28)
+                            .pause_step("正在部署物资和奶蛙…", 1.0, 0.28)
                             .await;
                         inv_loader.finish().await;
                         controls.resume();
@@ -2544,10 +2736,20 @@ async fn main() {
             } else {
                 if g.mode == PlayMode::Invasion
                     && g.raid.finished()
-                    && (is_key_pressed(KeyCode::M) || is_key_pressed(KeyCode::Tab))
+                    && (is_key_pressed(KeyCode::M)
+                        || is_key_pressed(KeyCode::Tab)
+                        || (g.raid.extracting() && is_key_pressed(KeyCode::B)))
                 {
                     controls.pause_now();
-                    menu.open_majors(g.raid.major_id());
+                    if g.raid.extracting() {
+                        g.leave_extraction();
+                        menu.open_extraction();
+                        if is_key_pressed(KeyCode::B) {
+                            menu.open_armory();
+                        }
+                    } else {
+                        menu.open_majors(g.raid.major_id());
+                    }
                 } else {
                     controls.update(&mut g, &mut hide, &scene);
                     if controls.paused() {
@@ -2557,11 +2759,20 @@ async fn main() {
             }
             music.update(&mut g, controls.suspended());
             menu.sync(&g, &controls, &music);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((path, saved)) = &mut bank_file {
+                saved.sync((g.extraction_bank, g.store), get_time(), |v| {
+                    Game::write_bank(path, v)
+                });
+                g.stash_warning = saved.pending();
+            }
             if controls.paused() {
                 if saved.pending() {
                     g.save_records(&mut saved);
                 }
                 menu.draw(&font, notice_font.as_ref(), &g, &controls, &music);
+                #[cfg(not(target_arch = "wasm32"))]
+                perf.draw(&font);
                 #[cfg(not(target_arch = "wasm32"))]
                 pacer.wait(g.fps_index);
                 next_frame().await;
@@ -2591,7 +2802,9 @@ async fn main() {
             _ => c(0xebd2de),
         });
         #[cfg(not(target_arch = "wasm32"))]
-        let player_cam = if fps_survey && !shots.is_empty() {
+        let player_cam = if let Some(run) = &sortie {
+            run.camera(&g, &scene)
+        } else if fps_survey && !shots.is_empty() {
             survey::prepare_fps_shot(frame / 2, &mut g, &scene)
         } else if combat {
             incident::combat_demo(frame, &mut g, &scene)
@@ -2622,6 +2835,10 @@ async fn main() {
             0.0
         };
         campus_scenery.draw_sky(cam, g.time, g.atmosphere, thermal);
+        // Limit the command-line quality override to rendering. The menu
+        // and preference writer always see the player's actual selection.
+        let saved_lite = g.lite;
+        g.lite |= lite;
         #[cfg(feature = "frame-benchmark")]
         let light_start = get_time();
         light.render(cam, &g, &scene);
@@ -2636,7 +2853,12 @@ async fn main() {
             let vfx = invasion_vfx.get_or_insert_with(invasion::vfx::VfxAssets::new);
             vfx.draw_invasion(&g.raid, cam, g.lite, g.eye_view());
         }
+        g.lite = saved_lite;
         set_default_camera();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(run) = &sortie {
+            run.present();
+        }
         if !scripted && g.mode != PlayMode::Invasion {
             g.capture_photo();
             g.update_awards();
@@ -2668,9 +2890,11 @@ async fn main() {
             continue;
         }
         if !shots.is_empty() {
-            if g.mode == PlayMode::Invasion
+            if g.raid.extracting() && g.map {
+                hud(&g, &scene, &font);
+            } else if g.mode == PlayMode::Invasion
                 && (fps_survey || matches!(frame / 2, 0 | 4 | 7))
-                && !std::env::args().any(|a| a == "--gait")
+                && !std::env::args().any(|a| matches!(a.as_str(), "--gait" | "--student"))
             {
                 let vfx = invasion_vfx.get_or_insert_with(invasion::vfx::VfxAssets::new);
                 g.raid.hud_with_traits(
@@ -2743,6 +2967,7 @@ async fn main() {
                 && !controls.paused()
                 && controls.lesson().is_none()
                 && !g.event_active()
+                && !g.raid.extracting()
                 && let Some(visitor) = &g.guest
             {
                 visitor.caption(&font, cam, &g, &scene);
@@ -3305,20 +3530,27 @@ async fn main() {
         #[cfg(feature = "frame-benchmark")]
         let cpu = get_time() - t0;
         #[cfg(all(feature = "frame-benchmark", not(target_arch = "wasm32")))]
-        if !preview {
+        if !sortie_bench && !preview {
             bench.capture(sample);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if !scripted {
+            perf.draw(&font);
             pacer.wait(g.fps_index);
         }
         #[cfg(all(feature = "frame-benchmark", target_os = "windows"))]
-        if bench.caps {
+        if !sortie_bench && bench.caps {
             pacer.wait(g.fps_index);
         }
         next_frame().await;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(run) = &mut sortie
+            && run.record()
+        {
+            break;
+        }
         #[cfg(feature = "frame-benchmark")]
-        if !preview {
+        if !sortie_bench && !preview {
             bench.record(sample, get_time() - t0, cpu, light_cpu);
             sample += 1;
         }

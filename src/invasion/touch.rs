@@ -5,22 +5,38 @@ use super::FirearmKind;
 #[derive(Default)]
 pub(super) struct Magazine {
     used: [u16; FirearmKind::COUNT],
+    limits: [u16; FirearmKind::COUNT],
     pending: Option<(FirearmKind, f32)>,
 }
 
 impl Magazine {
-    fn capacity(kind: FirearmKind) -> u16 {
+    pub(super) fn set_capacity(&mut self, kind: FirearmKind, size: u16) {
+        self.limits[kind.index()] = size;
+        self.used[kind.index()] = 0;
+    }
+    fn capacity(&self, kind: FirearmKind) -> u16 {
+        let override_size = self.limits[kind.index()];
+        if override_size > 0 {
+            return override_size;
+        }
         [30, 40, 8, 5, 60, 4, 1, 40][kind.index()]
     }
 
-    fn counts(&self, kind: FirearmKind, total: u16) -> (u16, u16) {
-        let loaded = (Self::capacity(kind) - self.used[kind.index()]).min(total);
+    pub(super) fn counts(&self, kind: FirearmKind, total: u16) -> (u16, u16) {
+        let loaded = (self.capacity(kind) - self.used[kind.index()]).min(total);
         (loaded, total - loaded)
     }
 
+    pub(super) fn reloading(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub(super) fn reload_remaining(&self) -> Option<f32> {
+        self.pending.map(|(_, remaining)| remaining)
+    }
     pub(super) fn spent(&mut self, kind: FirearmKind) {
+        let limit = self.capacity(kind);
         let used = &mut self.used[kind.index()];
-        *used = (*used + 1).min(Self::capacity(kind));
+        *used = (*used + 1).min(limit);
     }
 
     pub(super) fn advance(
@@ -41,7 +57,7 @@ impl Magazine {
         }
         let Some(kind) = equipped else { return true };
         let (loaded, reserve) = self.counts(kind, total);
-        if reserve > 0 && (loaded == 0 || reload && loaded < Self::capacity(kind)) {
+        if reserve > 0 && (loaded == 0 || reload && loaded < self.capacity(kind)) {
             self.pending = Some((kind, 0.9));
             return false;
         }
@@ -53,6 +69,7 @@ impl Magazine {
 impl super::Raid {
     pub(crate) fn touch_flags(&self) -> i32 {
         let mut flags = 64
+            | (i32::from(self.extracting()) << 5)
             | (i32::from(self.ads_toggled) << 7)
             | (i32::from(self.finished()) << 8)
             | (i32::from(self.magazine.pending.is_some()) << 9)
@@ -62,6 +79,9 @@ impl super::Raid {
             flags |= ((kind.index() as i32 + 1) << 10)
                 | (i32::from(loaded) << 14)
                 | (i32::from(reserve.min(255)) << 22);
+        }
+        if let Some(blade) = self.blade_pose() {
+            flags |= (9 << 10) | (i32::from(blade.kind) << 14);
         }
         flags
     }

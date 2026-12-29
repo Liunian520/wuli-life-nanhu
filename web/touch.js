@@ -58,18 +58,20 @@
   let toastTimer, queued = 0, firing = false;
   const skills = byId('skills'), spells = byId('spells');
   const names = ['专业武装','突击步枪','战术冲锋枪','战术霰弹枪','重型狙击步枪','加特林机枪','榴弹发射器','火箭筒','火焰喷射器'];
+  const blades = ['匕首','蝴蝶刀','龙脊','折刀','刺刀','锯背刺刀','钩刃','爪刀','猎刀','弯刃','双匕','鲍伊刀','短折刀','细剑','鹰爪','熊刃','经典刀','系绳刀','游猎刀','求生刀','镂骨刀','反曲刀','直刀'];
   function renderRaid(flags) {
     const next = raidState(flags);
     pad.classList.toggle('ended', next.ended);
     pad.classList.toggle('mounted', !!(flags & 15));
     const scope = byId('scope'), reload = byId('reload'), weapon = byId('weapon');
     scope.setAttribute('aria-pressed', String(next.ads));
-    scope.textContent = next.ads ? '关镜' : '开镜';
+    const blade = next.kind === 9;
+    scope.textContent = blade ? '重击' : next.ads ? '关镜' : '开镜';
     reload.textContent = next.loading ? '装填中' : '换弹';
     reload.disabled = next.loading || !next.kind || !next.reserve;
     reload.classList.toggle('busy', next.loading);
-    weapon.firstElementChild.textContent = names[next.kind];
-    weapon.lastElementChild.textContent = next.intro ? '准备中' : next.kind ? next.loaded + ' / ' + next.reserve : '无限';
+    weapon.firstElementChild.textContent = blade ? blades[next.loaded] : names[next.kind];
+    weapon.lastElementChild.textContent = next.intro ? '准备中' : blade ? '近战' : next.kind ? next.loaded + ' / ' + next.reserve : '无限';
     if (next.ended || flags & 15) {
       queued = 0;
       firing = false;
@@ -331,6 +333,9 @@
         pad.classList.remove('ended','mounted');
       }
       pad.classList.toggle('raid', raid);
+      const solo = raid && !!(flags & 32);
+      pad.classList.toggle('solo', solo);
+      byId('raid-result').lastElementChild.textContent = solo ? '重选落点' : '重选专业';
       pad.classList.toggle('title', flags === -1);
       byId('tips').hidden = flags !== -5;
       if (flags !== -5) guide.hidden = true;

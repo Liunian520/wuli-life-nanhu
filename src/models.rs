@@ -80,12 +80,15 @@ impl Scene {
 mod apparel;
 pub(crate) mod gait;
 mod portrait;
+mod student;
 pub use portrait::Walker;
 enum View {
     Walker(Walker, bool, Option<gait::Gait>),
     External(u32),
+    Rappel(f32),
     FirstPerson,
     Player(Option<gait::Gait>, bool),
+    Sortie(Option<gait::Gait>, bool),
 }
 pub fn person(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, shirt: u32) {
     body(s, p, y, yaw, walk, ride, View::External(shirt));
@@ -104,13 +107,32 @@ pub(crate) fn player_body(s: &mut Scene, g: &Game, p: Vec2, y: f32, ride: Ride, 
         g.face,
         (g.phase, (g.velocity.length() / 5.).min(1.)),
         ride,
-        View::Player(stride, close),
+        if g.raid.extracting() && matches!(ride, Ride::Walk | Ride::Ready(_) | Ride::Action(_)) {
+            View::Sortie(stride, close)
+        } else {
+            View::Player(stride, close)
+        },
+    );
+}
+pub(crate) fn rappeller(s: &mut Scene, feet: Vec3, yaw: f32, bend: f32) {
+    body(
+        s,
+        feet.xz(),
+        feet.y,
+        yaw,
+        (0., 0.),
+        Ride::Walk,
+        View::Rappel(bend),
     );
 }
 fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, view: View) {
-    let close = matches!(view, View::FirstPerson | View::Player(_, true));
+    let close = matches!(
+        view,
+        View::FirstPerson | View::Player(_, true) | View::Sortie(_, true)
+    );
+    let student = matches!(view, View::Sortie(..) | View::Rappel(_));
     let gait = match view {
-        View::Player(stride, _) => stride,
+        View::Player(stride, _) | View::Sortie(stride, _) => stride,
         View::Walker(_, _, Some(walk)) => Some(walk),
         View::Walker(w, _, None) if matches!(ride, Ride::Walk) => Some(gait::Gait::walker(
             walk.0,
@@ -122,7 +144,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let shirt = match view {
         View::External(color) => color,
         View::Walker(w, ..) => w.shirt(),
-        View::FirstPerson | View::Player(..) => 0xff673a,
+        View::Rappel(_) | View::FirstPerson | View::Player(..) | View::Sortie(..) => 0xff673a,
     };
     let bike = matches!(
         ride,
@@ -158,7 +180,9 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     } else {
         shirt
     };
-    let pants = if hero {
+    let pants = if student {
+        student::DENIM
+    } else if hero {
         0x2c3e50
     } else if lecturer {
         0x5c5639
@@ -244,6 +268,17 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             blend_limb([hip, knee, ankle], pose.leg(side, a, weight))
         });
         let ([hip, knee, ankle], pitch) = gait.map_or(([hip, knee, ankle], 0.), |g| g.leg(side));
+        let (knee, ankle, pitch) = if let View::Rappel(k) = view {
+            let knee = hip + vec3(side * 0.082, -0.264 + side * 0.045, -0.29 - side * 0.04);
+            let boot = knee + vec3(side * 0.025, -0.385, 0.087 + side * 0.04);
+            (
+                Vec3::new(x, 0.49, -0.025).lerp(knee, k),
+                ankle.lerp(boot, k),
+                -0.17 * k,
+            )
+        } else {
+            (knee, ankle, pitch)
+        };
         let (x, lift, tilt) = (ankle.x, ankle.y - 0.122, ankle.z);
         if hero {
             s.sleeve(
@@ -284,7 +319,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 knee + Vec3::X * side * 0.083,
                 0.003,
                 0.003,
-                0x605e5a,
+                if student { 0x708195 } else { 0x605e5a },
                 5,
             );
         } else if near {
@@ -331,61 +366,66 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         } else {
             s.rod(ankle, hem, 0.059, 0.061, 0x202833, detail);
         }
-        let shoe = if lecturer {
-            0x241912
-        } else if teacher {
-            0x463530
-        } else {
-            0xc9c6b9
-        };
         let shoe_mark = street::mark(s);
-        if near {
-            s.loft(
-                x,
-                &[
-                    (lift - 0.014, tilt - 0.061, 0.061, 0.147),
-                    (lift + 0.017, tilt - 0.061, 0.069, 0.152),
-                    (lift + 0.042, tilt - 0.061, 0.067, 0.151),
-                ],
-                if teacher { 0x312820 } else { 0xe7e3d9 },
-                detail,
-            );
-            s.loft(
-                x,
-                &[
-                    (lift - 0.022, tilt - 0.06, 0.063, 0.144),
-                    (lift - 0.009, tilt - 0.06, 0.067, 0.148),
-                ],
-                0x514b44,
-                detail,
-            );
-            for j in 0..3 {
-                s.cube(
+        if student {
+            student::trainer(s, side, ankle);
+        } else {
+            let shoe = if lecturer {
+                0x241912
+            } else if teacher {
+                0x463530
+            } else {
+                0xc9c6b9
+            };
+
+            if near {
+                s.loft(
                     x,
-                    lift + 0.092 + j as f32 * 0.01,
-                    tilt - 0.122 + j as f32 * 0.023,
-                    0.094,
-                    0.009,
-                    0.009,
-                    if teacher { 0x211d1a } else { 0xe8e5d9 },
+                    &[
+                        (lift - 0.014, tilt - 0.061, 0.061, 0.147),
+                        (lift + 0.017, tilt - 0.061, 0.069, 0.152),
+                        (lift + 0.042, tilt - 0.061, 0.067, 0.151),
+                    ],
+                    if teacher { 0x312820 } else { 0xe7e3d9 },
+                    detail,
                 );
+                s.loft(
+                    x,
+                    &[
+                        (lift - 0.022, tilt - 0.06, 0.063, 0.144),
+                        (lift - 0.009, tilt - 0.06, 0.067, 0.148),
+                    ],
+                    0x514b44,
+                    detail,
+                );
+                for j in 0..3 {
+                    s.cube(
+                        x,
+                        lift + 0.092 + j as f32 * 0.01,
+                        tilt - 0.122 + j as f32 * 0.023,
+                        0.094,
+                        0.009,
+                        0.009,
+                        if teacher { 0x211d1a } else { 0xe8e5d9 },
+                    );
+                }
             }
-        }
-        s.loft(
-            x,
-            &[
-                (lift, tilt - 0.055, 0.056, 0.125),
-                (lift + 0.036, tilt - 0.055, 0.066, 0.142),
-                (lift + 0.082, tilt - 0.055, 0.063, 0.137),
-                (lift + 0.13, tilt, 0.059, 0.082),
-                (lift + 0.14, tilt, 0.041, 0.06),
-            ],
-            shoe,
-            detail,
-        );
-        s.cube(x, lift + 0.082, tilt + 0.075, 0.064, 0.024, 0.018, 0x923c2b);
-        if near && !teacher {
-            apparel::trainer(s, side, ankle, if hero { shirt } else { 0x48617b });
+            s.loft(
+                x,
+                &[
+                    (lift, tilt - 0.055, 0.056, 0.125),
+                    (lift + 0.036, tilt - 0.055, 0.066, 0.142),
+                    (lift + 0.082, tilt - 0.055, 0.063, 0.137),
+                    (lift + 0.13, tilt, 0.059, 0.082),
+                    (lift + 0.14, tilt, 0.041, 0.06),
+                ],
+                shoe,
+                detail,
+            );
+            s.cube(x, lift + 0.082, tilt + 0.075, 0.064, 0.024, 0.018, 0x923c2b);
+            if near && !teacher {
+                apparel::trainer(s, side, ankle, if hero { shirt } else { 0x48617b });
+            }
         }
         if gait.is_some() {
             if pitch != 0. {
@@ -412,7 +452,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 Vec3::ZERO,
             );
         }
-        if close && bike {
+        if close && (bike || student) {
             continue;
         }
         let run_k = ((weight - 0.35).max(0.) / 0.65).clamp(0., 1.);
@@ -468,82 +508,96 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         let [shoulder, elbow, hand] = gait
             .filter(|_| !holding)
             .map_or([shoulder, elbow, hand], |g| g.arm(side));
-        if near {
-            s.sleeve_panels(
-                shoulder,
-                elbow,
-                &[
-                    (-0.16, 0.078),
-                    (0.04, 0.093),
-                    (0.19, 0.096),
-                    (0.30, 0.094),
-                    (0.38, 0.093),
-                    (0.417, 0.092),
-                    (0.46, 0.092),
-                    (0.64, 0.086),
-                    (0.81, 0.082),
-                    (0.89, 0.077),
-                    (1.035, 0.076),
-                ],
-                if hero { 20 } else { 10 },
-                |k| match k {
-                    4 if varsity || track => shirt,
-                    6 if varsity || track => apparel::NAVY,
-                    _ => sleeve,
-                },
-            );
+        let (elbow, hand) = if matches!(view, View::Rappel(_)) {
+            if side > 0. {
+                (vec3(0.344, 1.61, -0.236), vec3(0.14, 1.785, -0.295))
+            } else {
+                (vec3(-0.269, 1.102, -0.112), vec3(0.024, 1.048, -0.222))
+            }
         } else {
-            s.rod(shoulder, elbow, 0.096, 0.074, sleeve, detail);
-        }
-        s.ball(shoulder, vec3(0.089, 0.085, 0.093), sleeve);
-        s.ball(elbow, Vec3::splat(0.074), sleeve);
+            (elbow, hand)
+        };
         let wrist = hand.lerp(elbow, 0.20);
-        if hero {
-            s.sleeve(
-                elbow,
+        if student {
+            student::arm(s, side, shoulder, elbow, wrist, hand);
+        } else {
+            if near {
+                s.sleeve_panels(
+                    shoulder,
+                    elbow,
+                    &[
+                        (-0.16, 0.078),
+                        (0.04, 0.093),
+                        (0.19, 0.096),
+                        (0.30, 0.094),
+                        (0.38, 0.093),
+                        (0.417, 0.092),
+                        (0.46, 0.092),
+                        (0.64, 0.086),
+                        (0.81, 0.082),
+                        (0.89, 0.077),
+                        (1.035, 0.076),
+                    ],
+                    if hero { 20 } else { 10 },
+                    |k| match k {
+                        4 if varsity || track => shirt,
+                        6 if varsity || track => apparel::NAVY,
+                        _ => sleeve,
+                    },
+                );
+            } else {
+                s.rod(shoulder, elbow, 0.096, 0.074, sleeve, detail);
+            }
+            s.ball(shoulder, vec3(0.089, 0.085, 0.093), sleeve);
+            s.ball(elbow, Vec3::splat(0.074), sleeve);
+
+            if hero {
+                s.sleeve(
+                    elbow,
+                    wrist,
+                    &[
+                        (-0.06, 0.078),
+                        (0.09, 0.079),
+                        (0.21, 0.085),
+                        (0.33, 0.079),
+                        (0.48, 0.075),
+                        (0.69, 0.071),
+                        (0.79, 0.075),
+                        (0.89, 0.067),
+                        (0.97, 0.072),
+                        (1., 0.057),
+                    ],
+                    sleeve,
+                    detail,
+                );
+            } else if near {
+                s.sleeve(
+                    elbow,
+                    wrist,
+                    &[
+                        (-0.05, 0.074),
+                        (0.21, 0.08),
+                        (0.74, 0.065),
+                        (0.94, 0.064),
+                        (1., 0.057),
+                    ],
+                    sleeve,
+                    10,
+                );
+            } else {
+                s.rod(elbow, wrist, 0.076, 0.058, sleeve, detail);
+            }
+            s.rod(
                 wrist,
-                &[
-                    (-0.06, 0.078),
-                    (0.09, 0.079),
-                    (0.21, 0.085),
-                    (0.33, 0.079),
-                    (0.48, 0.075),
-                    (0.69, 0.071),
-                    (0.79, 0.075),
-                    (0.89, 0.067),
-                    (0.97, 0.072),
-                    (1., 0.057),
-                ],
-                sleeve,
+                wrist.lerp(hand, 0.38),
+                0.052,
+                0.048,
+                if teacher { 0xfff2da } else { 0x2b3033 },
                 detail,
             );
-        } else if near {
-            s.sleeve(
-                elbow,
-                wrist,
-                &[
-                    (-0.05, 0.074),
-                    (0.21, 0.08),
-                    (0.74, 0.065),
-                    (0.94, 0.064),
-                    (1., 0.057),
-                ],
-                sleeve,
-                10,
-            );
-        } else {
-            s.rod(elbow, wrist, 0.076, 0.058, sleeve, detail);
-        }
-        s.rod(
-            wrist,
-            wrist.lerp(hand, 0.38),
-            0.052,
-            0.048,
-            if teacher { 0xfff2da } else { 0x2b3033 },
-            detail,
-        );
-        if near && (varsity || track) {
-            apparel::cuff(s, wrist, hand, shirt);
+            if near && (varsity || track) {
+                apparel::cuff(s, wrist, hand, shirt);
+            }
         }
         if holding {
             portrait::books(s, bob, near, scarf);
@@ -559,7 +613,9 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             && !guard
             && action.is_none_or(|p| !p.punching() && p.held().is_none())
         {
-            let curl = if matches!(ride, Ride::Walk) {
+            let curl = if student {
+                0.94
+            } else if matches!(ride, Ride::Walk) {
                 gait.map_or(0., |g| g.curl(side))
             } else {
                 0.
@@ -618,20 +674,24 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             pants,
             detail,
         );
-        s.loft(
-            0.,
-            &[
-                (0.889, 0., 0.195, 0.14),
-                (0.956, 0., 0.197, 0.14),
-                (1.05, 0., 0.204, 0.143),
-                (1.18, -0.008, 0.196, 0.136),
-                (1.31, -0.018, 0.185, 0.122),
-                (1.35, -0.020, 0.115, 0.082),
-                (1.36, -0.020, 0., 0.),
-            ],
-            shirt,
-            detail,
-        );
+        if student {
+            student::jacket(s, true);
+        } else {
+            s.loft(
+                0.,
+                &[
+                    (0.889, 0., 0.195, 0.14),
+                    (0.956, 0., 0.197, 0.14),
+                    (1.05, 0., 0.204, 0.143),
+                    (1.18, -0.008, 0.196, 0.136),
+                    (1.31, -0.018, 0.185, 0.122),
+                    (1.35, -0.020, 0.115, 0.082),
+                    (1.36, -0.020, 0., 0.),
+                ],
+                shirt,
+                detail,
+            );
+        }
         if let Some(gait) = gait {
             gait.torso(s, torso, yaw);
         } else if let Some(pose) = action {
@@ -681,7 +741,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         * weight
         * if gait.is_some() { 0. } else { 1. - blend }
         * if teacher { 0.052 } else { 0.141 };
-    if hero {
+    if hero && !student {
         s.loft(
             0.,
             &[
@@ -729,24 +789,28 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         pants,
         detail,
     );
-    s.loft(
-        0.,
-        &[
-            (0.889, 0., 0.195, 0.14),
-            (0.926, 0., 0.211, 0.154),
-            (0.956, 0., 0.197, 0.14),
-            (0.993, 0.004, 0.211, 0.143),
-            (1.028, -0.003, 0.198, 0.137),
-            (1.05, 0., 0.204, 0.143),
-            (1.10, 0., 0.184, 0.126),
-            (1.25, -0.012, 0.209, 0.146),
-            (1.39, -0.026, 0.237, 0.131),
-            (1.454, -0.026, 0.168, 0.116),
-            (1.48, -0.029, 0.071, 0.066),
-        ],
-        shirt,
-        detail,
-    );
+    if student {
+        student::jacket(s, false);
+    } else {
+        s.loft(
+            0.,
+            &[
+                (0.889, 0., 0.195, 0.14),
+                (0.926, 0., 0.211, 0.154),
+                (0.956, 0., 0.197, 0.14),
+                (0.993, 0.004, 0.211, 0.143),
+                (1.028, -0.003, 0.198, 0.137),
+                (1.05, 0., 0.204, 0.143),
+                (1.10, 0., 0.184, 0.126),
+                (1.25, -0.012, 0.209, 0.146),
+                (1.39, -0.026, 0.237, 0.131),
+                (1.454, -0.026, 0.168, 0.116),
+                (1.48, -0.029, 0.071, 0.066),
+            ],
+            shirt,
+            detail,
+        );
+    }
     s.rod(
         vec3(0., 1.397, -0.032),
         vec3(0., 1.605, -0.044),
@@ -759,7 +823,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         portrait::military_uniform(s, shirt, near);
     } else if teacher {
         portrait::jacket(s, shirt, near, scarf);
-    } else if !guard {
+    } else if !guard && !student {
         if near && (varsity || track) {
             apparel::jersey(s, shirt, hero);
         }
@@ -882,6 +946,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             12,
         );
         s.cube(0., 1.72, -0.191, 0.04, 0.042, 0.011, 0xe8cb86);
+    } else if student {
+        student::pack(s, gait);
     } else if !teacher && !long_hair && !track {
         let bag = if hero {
             0x163955
@@ -1024,9 +1090,33 @@ pub enum Ride {
 }
 
 pub fn first_person_limbs(s: &mut Scene, g: &Game) {
-    let has_firearm = g.mode == PlayMode::Invasion && g.raid.has_equipped_firearm();
-    if has_firearm {
-        // Dedicated camera-space two-handed FPS viewmodel renders arms + hands + weapon in `vfx.rs`.
+    // The foreground pass owns both hands for guns and blades. A blade
+    // clears the firearm slot but still uses exactly the same arm rig.
+    if g.has_firearm_rig() {
+        if g.raid.extracting()
+            && !g.raid.dropping()
+            && !g.raid.finished()
+            && g.head_pitch >= 0.72
+            && g.motion.stance != traversal::Stance::Crawl
+            && g.motion.head_height() > 0.87
+            && g.motion.water < 0.12
+            && !g.motion.climbing()
+        {
+            // Keep the nearby hem below the aim line as the hips sit back.
+            // The foreground pass still owns both arms and the weapon.
+            let crouch = ((1.66 - g.motion.head_height()) / 0.59).clamp(0., 1.);
+            let reveal = traversal::ease((g.head_pitch - 0.72) / 0.42);
+            let shift =
+                0.26 + 0.14 * crouch + 0.17 * traversal::ease(g.raid.ads) + 0.18 * (1. - reveal);
+            player_body(
+                s,
+                g,
+                g.p - dir(g.face) * shift,
+                g.h + street::ground(g.p) - g.motion.immersion(),
+                g.body_pose(),
+                true,
+            );
+        }
         return;
     }
     let casting = g.mode == PlayMode::Invasion && g.raid.cast_pose().is_some();

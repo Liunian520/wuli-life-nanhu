@@ -43,7 +43,7 @@ impl Raid {
         if self.mini_walls.is_some() {
             return;
         }
-        let grid = mini_walls::Grid::bake(scene);
+        let grid = mini_walls::Grid::bake(scene, self.defending());
         self.footing = footing::Footing::bake(scene);
         let mut posts = std::array::from_fn::<_, { street::POSTS.len() }, _>(|i| i);
         posts.sort_by(|&a, &b| {
