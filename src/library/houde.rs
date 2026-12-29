@@ -1,43 +1,15 @@
 //! Raised library base, Houde Square and its avenue frontage.
 use super::*;
-mod details;
-mod inscription;
-pub(super) mod north;
 
-const STONE: u32 = 0xe8e7e2;
-const PALE: u32 = 0xdcdcd5;
-const JOINT: u32 = 0xa09e97;
-const EDGE: u32 = 0xbdbeba;
+const STONE: u32 = 0xdfdbce;
+const PALE: u32 = 0xd9cbb4;
+const JOINT: u32 = 0xa89984;
+const EDGE: u32 = 0xbdb3a0;
 const TOP_X: f32 = 52.5;
 pub(super) const PLANTER: f32 = 14.1;
 const COURT: f32 = 20.65;
 const SCRIM: u32 = 0x4b652f;
 const STEP_COUNT: usize = 36;
-pub(crate) const STREET_Z: f32 = 79.8;
-pub(crate) const SCULPTURE_SCALE: f32 = 0.72;
-
-pub(crate) fn sculpture_pos(side: f32) -> Vec2 {
-    pt(CENTER.x + side * 32.4, 78.5)
-}
-
-pub(crate) const LANTERN_LEVELS: std::ops::RangeInclusive<usize> = 1..=3;
-
-pub(crate) fn lamp_glow(x: f32, k: f32) -> Vec3 {
-    vec3(x + k * 1.02, 5.88, STREET_Z)
-}
-
-// Shared by the fixed posts and night-time halos. Local to the library.
-pub(crate) fn stair_posts(side: f32) -> impl Iterator<Item = Vec3> {
-    (0..5).map(move |j| {
-        let distance = (j as f32 + 0.45) * 3.;
-        let step = (distance * STEP_COUNT as f32 / (STAIR_END - APRON)).ceil();
-        vec3(
-            side * 10.57,
-            step * DECK / STEP_COUNT as f32,
-            STAIR_END - distance,
-        )
-    })
-}
 
 fn paving(s: &mut Scene, x: f32, z: f32, w: f32, d: f32, y: f32, col: u32) {
     let o = vec3(x, y, z);
@@ -59,15 +31,10 @@ fn stair(s: &mut Scene, k: f32) {
             2. * STAIR_X,
             0.052,
             top + 0.005,
-            0x9d9d97,
+            0x96897a,
         );
-        // Thin shadow below each stone nosing breaks up the risers at eye level.
-        let q = vec3(0., top - 0.023, z + k * (run * 0.5 + 0.003));
-        let u = Vec3::X * (STAIR_X * k);
-        let v = Vec3::Y * 0.014;
-        s.face([q - u - v, q + u - v, q + u + v, q - u + v], c(0xaaa9a3));
         if i % 6 == 0 {
-            s.floor(0., z - k * 0.087, 2. * STAIR_X, 0.12, top + 0.008, 0xcacbc7);
+            s.floor(0., z - k * 0.087, 2. * STAIR_X, 0.12, top + 0.008, 0xcac2b2);
         }
     }
     for side in [-1., 1.] {
@@ -92,8 +59,10 @@ fn stair(s: &mut Scene, k: f32) {
         }
         // The timber light posts stand outside the clear width used by
         // the climbing practice route at x = -10.
-        for post in stair_posts(side) {
-            let (x, base, z) = (post.x, post.y, post.z);
+        for j in 0..5 {
+            let z = STAIR_END - (j as f32 + 0.45) * 3.;
+            let base = rise * ((STAIR_END - z) / run).ceil();
+            let x = side * 10.57;
             s.cube(x, base + 2.94, k * z, 0.22, 5.88, 0.24, 0x795443);
             s.cube(x, base + 5.1, k * z, 0.235, 1.04, 0.25, 0x433a34);
             s.cube(
@@ -106,9 +75,6 @@ fn stair(s: &mut Scene, k: f32) {
                 LIGHT,
             );
             s.cube(x, base + 0.21, k * z, 0.29, 0.42, 0.27, FRAME);
-            // Narrow metal frame on the face seen from the square.
-            s.cube(x, base + 5.1, k * (z + 0.13), 0.134, 0.92, 0.016, LIGHT);
-            s.cube(x, base + 5.66, k * z, 0.26, 0.055, 0.27, 0x956951);
         }
         for z in [39., 46.4] {
             s.cube(side * 13.8, DECK + 2.84, k * z, 0.23, 5.68, 0.23, 0x795443);
@@ -147,42 +113,17 @@ fn terraces(s: &mut Scene, k: f32) {
             s.cube(x, h + 0.12, z, dx - 0.57, 0.26, d - 0.64, SCRIM);
             s.floor(x, z, dx - 0.57, d - 0.64, h + 0.26, 0x8cb451);
             s.cube(x + k * (dx * 0.5 + 0.02), h - 0.13, z, 0.055, 0.11, d, EDGE);
-            if level == 4 {
-                let count = (d / 5.7).floor() as usize;
-                for j in 0..count {
-                    let pz = from + d * (j as f32 + 0.5) / count as f32;
-                    details::sapling(s, vec3(x, h + 0.25, pz), pz * 1.8 + k);
-                }
-            }
-        }
-        // The planting strips across the end of the building occur only
-        // on the south. The north has a wall and two lower entrances.
-        if k < 0. {
-            continue;
         }
         for side in [-1., 1.] {
-            let start = COURT;
+            let start = if k > 0. { COURT } else { PLANTER };
             let w = ax + dx - start;
             let x = side * (start + w * 0.5);
             let z = k * (az + dz * 0.5);
             s.cube(x, h * 0.5, z, w, h, dz, STONE);
             s.cube(x, h - 0.13, z + k * dz * 0.5, w, 0.12, 0.075, EDGE);
-            let w = if LANTERN_LEVELS.contains(&level) {
-                details::lantern(s, side * (ax + dx * 0.5), h, z);
-                w - dx
-            } else {
-                w
-            };
-            let x = side * (start + w * 0.5);
             s.floor(x, z, w - 0.45, dz - 0.38, h + 0.01, 0x655638);
             s.cube(x, h + 0.12, z, w - 0.6, 0.26, dz - 0.6, SCRIM);
             s.floor(x, z, w - 0.6, dz - 0.6, h + 0.26, 0x8cb451);
-            if level == 4 {
-                for j in 0..6 {
-                    let px = side * (start + 3.4 + j as f32 * 6.4);
-                    details::sapling(s, vec3(px, h + 0.25, z), px * 1.4);
-                }
-            }
             for j in 0..((w - 1.) / 3.2) as i32 {
                 let px = side * (start + 1.81 + j as f32 * 3.2);
                 let v = vec3(px, h + 0.32, z);
@@ -261,10 +202,8 @@ fn light_wells(s: &mut Scene, k: f32) {
 pub(super) fn podium(s: &mut Scene) {
     s.cube(0., DECK * 0.5, 0., TOP_X * 2., DECK, APRON * 2., STONE);
     paving(s, 0., 0., 2. * TOP_X, 2. * APRON, DECK + 0.012, PALE);
-    inscription::build(s);
-    stair(s, 1.);
-    north::build(s);
     for k in [-1., 1.] {
+        stair(s, k);
         terraces(s, k);
         light_wells(s, k);
         for x in [6.6, PLANTER, COURT, 41., 49.4] {
@@ -305,7 +244,7 @@ pub fn square(s: &mut Scene) {
     // World coordinates here. The clear central promenade lines up with
     // the library; the outer pavement stops at the existing kerbs.
     let axis = CENTER.x;
-    paving(s, 2., 8.5, 151., 145., 0.016, 0xc6c6c0);
+    paving(s, 2., 8.5, 151., 145., 0.016, 0xc6b9a6);
     paving(s, axis, 71.55, 41.4, 19.1, 0.024, PALE);
     for u in -4..=4 {
         paving(
@@ -320,7 +259,6 @@ pub fn square(s: &mut Scene) {
     }
     for z in [62.35, 66.45, 70.55, 74.65, 78.75, 80.85] {
         paving(s, axis, z, 41.4, 0.145, 0.033, EDGE);
-        paving(s, axis, z - 0.2, 41.4, 0.06, 0.035, JOINT);
     }
     for k in [-1., 1.] {
         for x in [STAIR_X, PLANTER, COURT] {
@@ -366,15 +304,12 @@ pub fn square(s: &mut Scene) {
         }
         for j in 0..3 {
             let x = axis + k * (12.6 + j as f32 * 24.);
-            details::street_lamp(s, x);
+            let z = 79.8;
+            s.wall(x, z, 0.3, 0.3);
+            s.rod(vec3(x, 0., z), vec3(x, 5.64, z), 0.104, 0.069, 0xdddacf, 6);
+            s.cube(x, 5.66, z + 0.39, 0.22, 0.13, 1.05, 0xe2dfd4);
+            s.cube(x, 5.58, z + 0.72, 0.19, 0.041, 0.32, LIGHT);
         }
-        // Scenery draws the campus art props. Their pedestals now sit by the
-        // benches instead of obstructing both recessed south entrances.
-        let p = sculpture_pos(k);
-        let w = 2.85 * SCULPTURE_SCALE;
-        let h = 0.9 * SCULPTURE_SCALE;
-        s.wall(p.x, p.y, w, w);
-        s.collider(xyz(p, campus::grade(p) + h * 0.5), vec3(w, h, w));
         // Opposite verge along Ligong Avenue, with a break on the axis for
         // players approaching from the lawn.
         for i in 0..8 {

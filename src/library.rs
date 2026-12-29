@@ -1,12 +1,8 @@
 //! Playable ground floor and two outdoor reading areas.
 use super::*;
 use traversal::Solid;
-mod atrium;
 mod envelope;
 mod houde;
-mod reading;
-mod wings;
-pub(crate) use wings::inside;
 const BLUE: u32 = 0x27547a;
 const BRASS: u32 = 0xc49d65;
 const OAK: u32 = 0x966941;
@@ -18,7 +14,6 @@ const LIGHT: u32 = 0xfff4cb;
 // Offset from the historical campus origin. All hall, door and stair
 // geometry is specified in metres relative to this one centre.
 pub const CENTER: Vec2 = Vec2::new(-3.25, -1.);
-pub(crate) const WING_EDGE: f32 = 37.55;
 pub const DOOR: f32 = 34.55;
 pub const DECK: f32 = 5.4;
 pub const HALF_WIDTH: f32 = 43.25;
@@ -28,17 +23,19 @@ pub const APRON: f32 = 48.;
 pub const STAIR_END: f32 = 63.;
 pub const BASE_X: f32 = 66.;
 pub const STAIR_X: f32 = 10.8;
-// Provisional side flights on the Boxue side, shared with walking routes.
-// All coordinates are relative to CENTER, with north at negative z.
+pub(crate) const WING_EDGE: f32 = 37.55;
 pub const NORTH_STAIR_X: f32 = 44.;
 pub const NORTH_STAIR_HALF: f32 = 4.;
 pub const NORTH_LANDING_Z: f32 = -44.;
 pub const NORTH_WALL_HALF: f32 = 25.5;
-// Shared with the pedestrian route around the south inscription.
-pub const NAME_HALF: f32 = 4.65;
-pub const NAME_END: f32 = 54.;
-pub const SIGN_HEIGHT: f32 = DECK + 4.2;
-pub const SIGN_Z: f32 = 34.68;
+
+pub(crate) fn inside(q: Vec2) -> bool {
+    let q = q.abs();
+    (q.x < 15.5 && q.y < DOOR + 0.05) || (q.x < WING_EDGE && q.y < 32.14)
+}
+
+pub const SIGN_HEIGHT: f32 = DECK + 4.12;
+pub const SIGN_Z: f32 = 36.39;
 pub const SQUARE_Z: f32 = 76.;
 pub const ARRIVAL: f32 = STAIR_END + 4.;
 pub(crate) use houde::beds;
@@ -51,31 +48,11 @@ pub fn map_footprint(mid: Vec2, k: f32) {
         draw_rectangle(p.x, p.y, w * k, d * k, c(n));
     };
     rect(0., 0., 2. * BASE_X, 2. * STAIR_END, 0x80966b);
-    let (run, mid) = (STAIR_END - APRON, (STAIR_END + APRON) * 0.5);
-    rect(0., mid, 2. * houde::PLANTER, run, 0xc5bba2);
-    rect(0., mid, 2. * STAIR_X, run, 0xe2dacf);
-    rect(0., -mid, 2. * NORTH_WALL_HALF, run, 0xd1cbbc);
-    rect(0., -52., 2. * NORTH_WALL_HALF, 2., 0x855a50);
-    rect(0., -61.2, 2. * houde::north::HEDGE_HALF, 3.6, 0x69845c);
-    for side in [-1., 1.] {
-        rect(
-            side * NORTH_STAIR_X,
-            -mid,
-            2. * NORTH_STAIR_HALF,
-            run,
-            0xe2dacf,
-        );
-    }
+    rect(0., 0., 2. * houde::PLANTER, 2. * STAIR_END, 0xc5bba2);
+    rect(0., 0., 2. * STAIR_X, 2. * STAIR_END, 0xe2dacf);
     rect(0., 0., 105., 2. * APRON, 0xd1cbbc);
-    rect(
-        0.,
-        (APRON + NAME_END) * 0.5,
-        2. * NAME_HALF,
-        NAME_END - APRON,
-        0x978679,
-    );
     rect(0., 0., HALF_WIDTH * 2., HALF_DEPTH * 2., 0x586c76);
-    rect(0., 0., 23.6, 33., 0x9dbcca);
+    rect(0., 0., 45., 27., 0x9dbcca);
 }
 
 #[derive(Default)]
@@ -203,14 +180,13 @@ impl Game {
 }
 
 fn lobby(s: &mut Scene) {
-    atrium::build(s);
-    reading::build(s);
-    wings::build(s);
+    s.floor(0., 0., 31., 69., 0.025, 0xe9deca);
+    s.cube(0., 4.91, 0., 31., 0.19, 69., IVORY);
+    let mut rng = light::Seed(850);
     for k in [-1., 1.] {
-        // Short returns close the recessed entrance bays, leaving both wings open.
-        for end in [-1., 1.] {
-            s.cube(k * 15.51, 2.5, end * 33.23, 0.32, 5., 2.46, GREY);
-        }
+        s.cube(k * 26.75, 2.55, 0., 22.5, 5.1, 64.8, GLASS);
+        s.cube(k * 15.51, 2.55, 0., 0.23, 5.1, 69., GLASS);
+        s.cube(k * 15.37, 2.5, 0., 0.32, 5., 69., GREY);
         for side in [-1., 1.] {
             let z = k * 34.18;
             let x = side * 8.98;
@@ -230,9 +206,57 @@ fn lobby(s: &mut Scene) {
         }
         s.cube(0., 4.2, k * 34.27, 5., 1.54, 0.5, FRAME);
         for side in [-1., 1.] {
-            let color = if k < 0. && side < 0. { FRAME } else { BLUE };
-            s.cube(0., 4.2, k * 34.27 + side * 0.26, 4.8, 0.89, 0.058, color);
+            s.cube(0., 4.2, k * 34.27 + side * 0.26, 4.8, 0.89, 0.058, BLUE);
             s.cube(0., 3.62, k * 34.27 + side * 0.29, 4.7, 0.046, 0.11, LIGHT);
+        }
+        for j in -5..=5 {
+            let z = j as f32 * 5.83;
+            s.cube(6.3 * k, 4.786, z, 7., 0.085, 0.37, LIGHT);
+            s.cube(k * 4.58, 2.36, z, 0.43, 4.72, 0.44, IVORY);
+            s.cube(k * 4.58, 0.48, z, 0.48, 0.96, 0.49, GREY);
+            s.cube(k * 4.58, 4.41, z, 0.74, 0.61, 0.74, OAK);
+        }
+        for j in -3..=3 {
+            let z = 6.96 * j as f32;
+            let x = k * 10.78;
+            s.cube(x, 1.16, z, 7.34, 2.32, 0.18, OAK);
+            for side in [-1., 1.] {
+                s.cube(x + side * 3.67, 1.16, z, 0.11, 2.36, 0.89, OAK);
+            }
+            for row in 0..6 {
+                let y = row as f32 * 0.452 + 0.078;
+                s.cube(x, y, z, 7.32, 0.073, 0.88, OAK);
+                if row == 5 {
+                    continue;
+                }
+                for i in 0..25 {
+                    let h = 0.238 + rng.unit() * 0.162;
+                    let n = [0x425a71, 0x864a38, 0x3a655d, 0xb29167, 0xe4d9bf, 0x384053]
+                        [(rng.unit() * 6.) as usize];
+                    s.cube(
+                        x - 3.486 + i as f32 * 0.29,
+                        y + h * 0.5 + 0.037,
+                        z,
+                        0.263,
+                        h,
+                        0.72,
+                        n,
+                    );
+                }
+            }
+        }
+        for z in [26.9, -27.1] {
+            let x = k * 9.8;
+            s.cube(x, 0.825, z, 6., 0.105, 1.46, OAK);
+            for m in [-1., 1.] {
+                s.cube(x + m * 2.83, 0.399, z, 0.14, 0.8, 1.39, FRAME);
+                for j in -1..=1 {
+                    let a = x + j as f32 * 1.85;
+                    s.cube(a, 0.45, z + m * 1.14, 0.62, 0.106, 0.59, BRASS);
+                    s.cube(a, 0.23, z + m * 1.14, 0.094, 0.46, 0.09, FRAME);
+                    s.cube(a, 0.67, z + m * 1.41, 0.62, 0.51, 0.078, OAK);
+                }
+            }
         }
     }
     s.board("南湖图书馆", vec3(0., 4.18, 34.59), 4.35, 0.82, BLUE);

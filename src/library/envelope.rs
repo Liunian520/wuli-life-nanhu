@@ -184,209 +184,6 @@ fn facade(s: &mut Scene, k: f32) {
     }
 }
 
-// Flat details on the curtain wall and the ends of the entrance beams.
-// Using faces keeps fine metalwork out of the collision list.
-fn panel(s: &mut Scene, p: Vec3, u: Vec3, v: Vec3, tint: u32) {
-    s.face([p - u - v, p + u - v, p + u + v, p - u + v], c(tint));
-}
-
-// An abstract seal, also visible from below when walking under the south eaves.
-fn seal(s: &mut Scene, p: Vec3, normal: Vec3) {
-    let u = Vec3::X;
-    let v = normal.cross(u);
-    panel(s, p + normal * 0.012, u * 0.334, v * 0.334, 0x502e27);
-    let p = p + normal * 0.026;
-    for side in [-1., 1.] {
-        let a = p + v * (0.24 * side);
-        panel(s, a, u * 0.27, v * 0.035, 0xd09371);
-        for x in [-0.235, 0., 0.235] {
-            panel(
-                s,
-                a - v * (0.115 * side) + u * x,
-                u * 0.035,
-                v * 0.08,
-                0xd09371,
-            );
-        }
-    }
-}
-
-fn projecting_beam(s: &mut Scene, x: f32, y: f32, front: f32) {
-    s.cube(
-        x,
-        y,
-        (front + BACK) * 0.5,
-        0.78,
-        0.78,
-        front - BACK,
-        0xa96045,
-    );
-    seal(s, vec3(x, y, front), Vec3::Z);
-}
-
-// White 心至楼 and gold 北大门, on a 16-unit grid as viewed from the north.
-fn north_name(s: &mut Scene) {
-    let mut glyph = |x: f32, strokes: &[&[(u8, u8)]], lintel: bool| {
-        let (y, z, scale, color) = if lintel {
-            (4.2, -34.59, 0.047, 0xffda83)
-        } else {
-            (11.25, -37.67, 0.1, 0xfffaf1)
-        };
-        let point =
-            |(u, v): (u8, u8)| vec3(x + (8. - u as f32) * scale, y + (8. - v as f32) * scale, z);
-        for stroke in strokes {
-            for pair in stroke.windows(2) {
-                let a = point(pair[0]);
-                let b = point(pair[1]);
-                let tangent = (b - a).normalize();
-                let across = Vec3::Z.cross(tangent);
-                panel(
-                    s,
-                    (a + b) * 0.5,
-                    across * (0.68 * scale),
-                    (b - a) * 0.5 + tangent * (0.45 * scale),
-                    color,
-                );
-            }
-        }
-    };
-    glyph(
-        3.,
-        &[
-            &[(3, 7), (1, 12)],
-            &[(5, 6), (6, 12), (8, 14), (13, 14), (14, 11)],
-            &[(7, 2), (10, 5)],
-            &[(12, 6), (15, 9)],
-        ],
-        false,
-    );
-    glyph(
-        0.,
-        &[
-            &[(2, 2), (14, 2)],
-            &[(7, 2), (3, 7), (12, 6)],
-            &[(10, 4), (14, 8)],
-            &[(8, 7), (8, 14)],
-            &[(3, 10), (13, 10)],
-            &[(1, 14), (15, 14)],
-        ],
-        false,
-    );
-    glyph(
-        -3.,
-        &[
-            &[(1, 5), (6, 5)],
-            &[(4, 1), (4, 15)],
-            &[(4, 5), (1, 11)],
-            &[(4, 7), (6, 9)],
-            &[(8, 1), (9, 3)],
-            &[(14, 1), (13, 3)],
-            &[(7, 4), (15, 4)],
-            &[(11, 1), (11, 8)],
-            &[(11, 4), (7, 8)],
-            &[(11, 4), (15, 8)],
-            &[(10, 8), (8, 12), (15, 15)],
-            &[(13, 10), (12, 13), (7, 15)],
-            &[(7, 10), (15, 10)],
-        ],
-        false,
-    );
-    glyph(
-        1.15,
-        &[
-            &[(6, 1), (6, 15)],
-            &[(1, 6), (6, 6)],
-            &[(1, 13), (6, 11)],
-            &[(10, 1), (10, 14), (14, 14), (15, 11)],
-            &[(10, 8), (15, 4)],
-        ],
-        true,
-    );
-    glyph(
-        0.,
-        &[
-            &[(1, 6), (15, 6)],
-            &[(8, 1), (8, 6), (6, 11), (1, 15)],
-            &[(8, 6), (10, 11), (15, 15)],
-        ],
-        true,
-    );
-    glyph(
-        -1.15,
-        &[
-            &[(3, 1), (5, 4)],
-            &[(2, 5), (2, 15)],
-            &[(7, 2), (14, 2), (14, 15), (11, 15)],
-        ],
-        true,
-    );
-}
-
-// The built north portal has a continuous folded fascia, unlike the exposed
-// beam ends in the design elevation. Its stanchions continue to the soffit.
-fn north_canopy(s: &mut Scene, ceiling: f32) {
-    s.cube(0., 11.25, -34.93, 29.34, 1.92, 4.94, 0x734331);
-    for i in -8..8 {
-        s.cube(
-            (i as f32 + 0.5) * GRID,
-            11.25,
-            -37.49,
-            0.87,
-            2.,
-            0.3,
-            0xa46b51,
-        );
-    }
-    for x in [-13.5, -4.5, 4.5, 13.5] {
-        s.cube(
-            x,
-            (ceiling + 12.) * 0.5,
-            -35.4,
-            0.83,
-            ceiling - 12.,
-            1.52,
-            0x86513b,
-        );
-    }
-    for side in [-1., 1.] {
-        s.cube(side * 13.5, 5.15, -35.99, 2.31, 10.3, 2.7, 0x80503e);
-        for dx in [-0.75, 0.75] {
-            s.cube(side * 13.5 + dx, 6.12, -37.46, 0.84, 12.24, 0.32, 0xa46b51);
-        }
-    }
-    north_name(s);
-}
-
-// Sixteen projecting beams alternate with seventeen hangers on each tier.
-fn south_canopy(s: &mut Scene, ceiling: f32) {
-    for x in [-4.5, 4.5] {
-        projecting_beam(s, x, 5.55, 36.9);
-    }
-    for level in 0..2 {
-        let y = 10.1 + level as f32 * PITCH;
-        let front = if level == 0 { 34.1 } else { 35.6 };
-        let bottom = y - 1.48;
-        for i in -8..=8 {
-            let x = i as f32 * GRID;
-            // Each row steps forward so the underside of both ranks reads
-            // from the stair. The square ends remain clear of the next rank.
-            s.cube(
-                x,
-                (bottom + ceiling) * 0.5,
-                front,
-                0.76,
-                ceiling - bottom,
-                0.76,
-                0x995c46,
-            );
-            seal(s, vec3(x, bottom, front), -Vec3::Y);
-            if i < 8 {
-                projecting_beam(s, x + GRID * 0.5, y, front + 2.31);
-            }
-        }
-    }
-}
-
 // Paired uprights, a deep double rack of beam ends and a glazed vestibule.
 fn portico(s: &mut Scene, k: f32) {
     let south = k > 0.;
@@ -409,11 +206,12 @@ fn portico(s: &mut Scene, k: f32) {
     );
     for side in [-1., 1.] {
         for axis in [4.5, 13.5, 22.5, 31.5, 40.5] {
-            if !south && axis < half {
-                continue;
-            }
             let tall = axis < half;
-            let high = if tall { 10.2 } else { SILL };
+            let high = if tall {
+                if south { 10.2 } else { 9.1 }
+            } else {
+                SILL
+            };
             let z = if tall { 35.4 } else { 35. };
             for dx in [-0.7, 0.7] {
                 let x = side * axis + dx;
@@ -429,34 +227,41 @@ fn portico(s: &mut Scene, k: f32) {
                 }
             }
         }
-        // Full-height window bays continue behind the canopy.
-        let mut x = GRID * 0.5;
-        while x < half {
-            panel(
-                s,
-                vec3(side * x, (ceiling + SILL) * 0.5, k * 32.58),
-                Vec3::X * (k * 0.047),
-                Vec3::Y * ((ceiling - SILL) * 0.5),
-                FRAME,
-            );
-            x += GRID;
+        for j in 0..=5 {
+            let x = side * (0.75 + j as f32 * 1.5);
+            s.cube(x, 7.68, k * 32.65, 0.09, 4.44, 0.16, FRAME);
         }
     }
-    let mut y = SILL + PITCH * 0.5;
-    while y < ceiling {
-        panel(
-            s,
-            vec3(0., y, k * 32.6),
-            Vec3::X * (k * half),
-            Vec3::Y * 0.048,
-            FRAME,
+    for j in -8..=8 {
+        let x = j as f32 * 1.5;
+        let bottom = if south { 9.5 } else { 8.4 };
+        let front = if south { 36.3 } else { 35.5 };
+        s.cube(
+            x,
+            (ceiling + bottom) * 0.5,
+            k * (front + 32.5) * 0.5,
+            0.66,
+            ceiling - bottom,
+            front - 32.5,
+            0x80432c,
         );
-        y += PITCH * 0.5;
-    }
-    if south {
-        south_canopy(s, ceiling);
-    } else {
-        north_canopy(s, ceiling);
+        s.cube(
+            x,
+            (ceiling + bottom) * 0.5,
+            k * (front + 0.025),
+            0.54,
+            ceiling - bottom,
+            0.055,
+            COPPER,
+        );
+        for level in 0..if south { 2 } else { 1 } {
+            let y = bottom + 0.81 + level as f32 * 4.9;
+            s.cube(x, y, k * (front - 0.6), 0.81, 1.07, 5.24, DARK);
+            s.cube(x, y + 0.46, k * (front + 0.25), 0.88, 0.16, 3.68, 0xd89b60);
+            s.cube(x, y, k * (front + 2.05), 0.7, 0.91, 0.07, 0xbc7d4a);
+            s.cube(x, y, k * (front + 2.10), 0.44, 0.65, 0.04, DARK);
+            s.cube(x, y, k * (front + 2.13), 0.18, 0.32, 0.03, BRASS);
+        }
     }
 }
 
@@ -511,36 +316,6 @@ fn flank(s: &mut Scene, k: f32) {
     }
     // Screen modules follow the ten-by-thirteen frame in the side photo.
     let (bottom, top) = (10.3, 50.15);
-    // The screen sits above a recessed open gallery. Continue the sill
-    // through the middle bay and set the handrail just behind the edge.
-    let deck = SILL + 1.34;
-    s.cube(k * 41.83, SILL + 0.67, 0., 2.74, 1.34, 28.6, WHITE_STONE);
-    for z in [-13.5, -4.5, 4.5, 13.5] {
-        s.cube(
-            k * 41.56,
-            (bottom + deck) * 0.5,
-            z,
-            0.83,
-            bottom - deck,
-            0.82,
-            COPPER,
-        );
-    }
-    for y in [deck + 0.93, deck + 1.1] {
-        s.cube(k * 42.75, y, 0., 0.08, 0.065, 28.6, IVORY);
-    }
-    for i in -70..=70 {
-        let post = i % 10 == 0;
-        let h = if post { 1.1 } else { 0.93 };
-        let w = if post { 0.04 } else { 0.015 };
-        panel(
-            s,
-            vec3(k * 42.75, deck + h * 0.5, i as f32 * 0.2),
-            Vec3::Y * (h * 0.5),
-            Vec3::Z * (k * w),
-            IVORY,
-        );
-    }
     for j in -4..=4 {
         s.cube(k * 41.15, 30.2, j as f32 * 3., 1.42, 0.29, 0.28, DARK);
     }
@@ -575,7 +350,7 @@ fn flank(s: &mut Scene, k: f32) {
 
 pub(super) fn build(s: &mut Scene) {
     // Four separate wings keep the light well open to the glazing below.
-    atrium::shell(s);
+    s.cube(0., 12.6, 0., 81., 15.2, 64.8, GLASS);
     for k in [-1., 1.] {
         s.cube(0., 26., k * 27.48, 81., 42., 10., GLASS);
         s.cube(k * 36., 27.6, 0., 9., 45.2, 45., GLASS);
