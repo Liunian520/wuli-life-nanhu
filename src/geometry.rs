@@ -434,7 +434,7 @@ mod tests {
                 assert_eq!(m.vertices.capacity(), m.vertices.len());
                 assert_eq!(m.indices.capacity(), m.indices.len());
             }
-            for (i, face) in s.parts[1].vertices.chunks_exact(4).enumerate() {
+            for (i, face) in s.parts[1].vertices.as_chunks::<4>().0.iter().enumerate() {
                 assert_eq!(face[0].position.y, i as f32);
             }
         }
