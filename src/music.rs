@@ -478,7 +478,7 @@ pub struct Music {
     tried_output: bool,
     available: bool,
     rotor_active: bool,
-    previous_step: Option<f32>,
+    footsteps: footsteps::Tracker,
 }
 impl Music {
     pub fn new(scripted: bool) -> Self {
@@ -491,7 +491,7 @@ impl Music {
         Self {
             available: output.is_some(),
             rotor_active: false,
-            previous_step: None,
+            footsteps: footsteps::Tracker::default(),
             tried_output: scripted || has_track,
             mix: Mix::default(),
             track: 0,
@@ -531,7 +531,12 @@ impl Music {
         }
     }
     pub fn update(&mut self, g: &mut Game, paused: bool) {
-        if !self.tried_output && (g.bike || g.firearms_mode() || g.pursuit.is_some()) {
+        if !self.tried_output
+            && (g.bike
+                || g.firearms_mode()
+                || g.pursuit.is_some()
+                || footsteps::should_open(g, paused))
+        {
             self.tried_output = true;
             self.output = Output::open(self.track);
         }
@@ -609,7 +614,7 @@ impl Music {
             } else {
                 (self.mix.gain * 3.).min(0.54)
             };
-            if let Some(contact) = footsteps::step(g, &mut self.previous_step, fx) {
+            if let Some(contact) = footsteps::step(g, &mut self.footsteps, fx) {
                 output.thump(contact);
             }
             if self.mix.gain > 0. && !g.map {

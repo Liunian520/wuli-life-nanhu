@@ -227,6 +227,10 @@ fn support(boxes: &[Solid], p: Vec2, max: f32) -> f32 {
 }
 
 impl Motion {
+    pub(crate) fn landing_intensity(&self) -> f32 {
+        self.landing
+    }
+
     pub fn climbing(&self) -> bool {
         self.current.is_some() || self.takeoff.is_some()
     }
