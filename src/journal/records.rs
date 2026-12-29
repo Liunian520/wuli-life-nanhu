@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Keep medals and personal bests separate from the single-player inventory. Value 0 means no time yet.
 use super::*;
 #[cfg(target_arch = "wasm32")]
