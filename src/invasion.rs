@@ -1798,9 +1798,6 @@ impl Raid {
     pub(crate) fn restart_ready(&self) -> bool {
         self.end_time > 0.85
     }
-    pub(super) fn end_time(&self) -> f32 {
-        self.end_time
-    }
 }
 
 #[cfg(pro_edition)]

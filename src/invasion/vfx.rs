@@ -4301,6 +4301,420 @@ impl VfxAssets {
 
         gl_use_default_material();
     }
+
+    #[cfg(pro_edition)]
+    pub(crate) fn draw_freeplay(
+        &self,
+        raid: &Raid,
+        cam: &Camera3D,
+        lite: bool,
+        first_person: bool,
+    ) {
+        let t = raid.time;
+        let cam_pos = cam.position;
+        let cam_fwd = (cam.target - cam.position).normalize_or_zero();
+        let cam_right = cam_fwd.cross(cam.up).try_normalize().unwrap_or(Vec3::X);
+        let cam_up = cam_right.cross(cam_fwd).normalize_or_zero();
+        let thermal = raid.ir_blend().clamp(0.0, 1.0);
+        let mut scratch = self.scratch.borrow_mut();
+
+        // 1. PBR-lit firearms, supply crates & collapsing rubble slabs (no frog, no minions).
+        gl_use_material(&self.lit_tex_mat);
+        self.lit_tex_mat.set_uniform("LightDir", LIGHT_DIR);
+        self.lit_tex_mat.set_uniform("CamPos", cam_pos);
+        self.lit_tex_mat.set_uniform("SpecPower", 34.0f32);
+        self.lit_tex_mat.set_uniform("Thermal", thermal);
+        self.lit_tex_mat.set_uniform("ThermalRole", 1.0f32);
+        self.lit_tex_mat.set_uniform("Time", t);
+        let mut gun_batch = VfxBatch::with_reused(&mut scratch.general, Some(&self.firearms_tex));
+        fill_firearms_meshes(&mut gun_batch, raid, first_person, Some(cam_pos));
+        gun_batch.return_to(&mut scratch.general);
+
+        self.lit_tex_mat.set_uniform("SpecPower", 14.0f32);
+        let mut rubble_batch = VfxBatch::with_reused(&mut scratch.general, Some(&self.rubble_tex));
+        fill_rubble_meshes(&mut rubble_batch, raid, Some(cam_pos));
+        rubble_batch.return_to(&mut scratch.general);
+
+        // 2. Supply crate beacons, building fireballs, tracers, flames, explosions & sparks.
+        let mut runes = VfxBatch::deferred(&mut scratch.runes, Some(&self.rune));
+        let mut sprites = VfxBatch::deferred(&mut scratch.sprites, Some(&self.proj));
+        let mut booms = VfxBatch::deferred(&mut scratch.booms, Some(&self.smoke));
+        let mut beams = VfxBatch::deferred(&mut scratch.beams, Some(&self.beam));
+
+        for b in raid.campus_buildings() {
+            let fire_lv = if b.broken {
+                b.fire_intensity.max(0.65)
+            } else {
+                b.fire_intensity
+            };
+            if fire_lv <= 0.05 {
+                continue;
+            }
+            let b_gy = ground(b.center);
+            let b_pos = xyz(b.center, b_gy + 0.35);
+            let d2 = b_pos.distance_squared(cam_pos);
+            if d2 > 440.0 * 440.0 {
+                continue;
+            }
+            let spread = (b.radius * 0.38).clamp(4.0, 22.0);
+            let count = if d2 > 210.0 * 210.0 { 2usize } else { 4usize };
+            for k in 0..count {
+                let ang = k as f32 * 1.65 + b.id as f32 * 0.9;
+                let off = pt(ang.sin(), ang.cos()) * (spread * (0.45 + 0.25 * (k % 2) as f32));
+                let bob = (t * (1.8 + k as f32 * 0.3) + b.id as f32).sin() * 1.6;
+                let h_off = b.height * (0.28 + 0.16 * (k % 3) as f32) + bob;
+                let fp = xyz(b.center + off, b_gy + h_off);
+                let f_sz = (8.5 + 8.5 * fire_lv) * (0.85 + 0.15 * (t * 6.0 + k as f32).sin());
+                let fire_col = if thermal > 0.05 { 0xffea72 } else { 0xff7b24 };
+                booms.billboard(
+                    fp,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(f_sz),
+                    t * 1.6 + k as f32,
+                    if k % 2 == 0 { UV_FIREBALL } else { UV_MAGMA },
+                    col_a(fire_col, 0.65 + 0.30 * fire_lv),
+                );
+            }
+        }
+
+        for pk in &raid.pickups {
+            if pk.picked {
+                continue;
+            }
+            let by = ground(pk.pos);
+            let col = pk.kind.color();
+            let pulse = 1.0 + 0.14 * (t * 4.2 + pk.pos.x * 0.3).sin();
+            let base_p = xyz(pk.pos, by + 0.20);
+            runes.ground_disc(
+                base_p,
+                2.35 * pulse,
+                t * 1.4,
+                Quat::IDENTITY,
+                UV_FULL,
+                col_a(col, 0.85),
+            );
+            beams.beam_ribbon(
+                base_p,
+                base_p + Vec3::Y * 8.5,
+                0.55,
+                cam_pos,
+                1.4,
+                col_a(col, 0.38),
+            );
+            sprites.billboard(
+                xyz(pk.pos, by + 1.9 + 0.2 * (t * 3.0).sin()),
+                cam_right,
+                cam_up,
+                Vec2::splat(1.75),
+                t * 2.4,
+                UV_STARBURST,
+                col_a(col, 0.82),
+            );
+        }
+
+        for pr in &raid.firearm_projs {
+            if pr.kind == FirearmKind::Flamethrower {
+                let u = (pr.age / pr.life).clamp(0., 1.);
+                let sz = 1.6 + u * 2.8;
+                let fade = (1. - u * 0.85).clamp(0.15, 1.0);
+                booms.billboard(
+                    pr.pos,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(sz),
+                    t * 12. + pr.age * 8.,
+                    UV_FIREBALL,
+                    col_a(0xff7b24, fade),
+                );
+                sprites.billboard(
+                    pr.pos - cam_fwd * 0.1,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(sz * 0.55),
+                    -t * 14.,
+                    UV_COMET_ORB,
+                    col_a(0xffe488, fade * 0.85),
+                );
+                continue;
+            }
+            let tail_dt = match pr.kind {
+                FirearmKind::RocketLauncher => 0.085,
+                FirearmKind::SniperRifle => 0.075,
+                FirearmKind::GrenadeLauncher => 0.06,
+                _ => 0.042,
+            };
+            let tail = pr.pos - pr.vel * tail_dt;
+            let width = match pr.kind {
+                FirearmKind::RocketLauncher => 1.35,
+                FirearmKind::SniperRifle => 0.72,
+                FirearmKind::GrenadeLauncher => 0.65,
+                _ => 0.34,
+            };
+            beams.beam_ribbon(
+                tail,
+                pr.pos,
+                width,
+                cam_pos,
+                2.2,
+                col_a(pr.kind.color(), 0.95),
+            );
+            if pr.kind == FirearmKind::RocketLauncher {
+                booms.billboard(
+                    tail,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(2.4),
+                    t * 10.,
+                    UV_FIREBALL,
+                    col_a(0xffa638, 0.92),
+                );
+            } else {
+                sprites.billboard(
+                    pr.pos,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(if pr.kind == FirearmKind::SniperRifle {
+                        1.45
+                    } else {
+                        0.92
+                    }),
+                    t * 12.,
+                    UV_STARBURST,
+                    col_a(0xfff4cf, 0.9),
+                );
+            }
+        }
+        if !first_person
+            && raid.muzzle_flash > 0.
+            && !raid.player_in_vehicle
+            && let Some(fk) = raid.equipped_firearm
+        {
+            let mp = compute_weapon_pose(raid, fk, false, None).muzzle;
+            let k = (raid.muzzle_flash / 0.09).clamp(0., 1.);
+            sprites.billboard(
+                mp,
+                cam_right,
+                cam_up,
+                Vec2::splat(1.4 * k),
+                t * 22.,
+                UV_STARBURST,
+                col_a(fk.color(), k),
+            );
+        }
+
+        for b in &raid.bursts {
+            let u = (b.age / b.life).clamp(0., 1.);
+            let fade = (1. - u).powf(1.2);
+            let sz = b.size * (0.65 + 0.95 * ease(u * 1.6));
+            match b.kind {
+                BurstKind::Starburst => {
+                    sprites.billboard(
+                        b.pos,
+                        cam_right,
+                        cam_up,
+                        Vec2::splat(sz),
+                        b.age * 3.5,
+                        UV_STARBURST,
+                        col_a(b.color, fade),
+                    );
+                }
+                BurstKind::CritGold => {
+                    sprites.billboard(
+                        b.pos,
+                        cam_right,
+                        cam_up,
+                        Vec2::splat(sz * 1.35),
+                        b.age * 5.0,
+                        UV_STARBURST,
+                        col_a(0xffd84a, fade),
+                    );
+                }
+                BurstKind::Fireball => {
+                    booms.billboard(
+                        b.pos,
+                        cam_right,
+                        cam_up,
+                        Vec2::splat(sz),
+                        b.age * 2.2,
+                        UV_FIREBALL,
+                        col_a(b.color, fade),
+                    );
+                }
+                BurstKind::Vortex => {
+                    sprites.ground_disc(
+                        b.pos,
+                        sz * 0.75,
+                        b.age * 4.5,
+                        Quat::IDENTITY,
+                        UV_VORTEX,
+                        col_a(b.color, fade),
+                    );
+                }
+                BurstKind::HexShatter => {
+                    booms.billboard(
+                        b.pos,
+                        cam_right,
+                        cam_up,
+                        Vec2::splat(sz),
+                        b.age * 1.8,
+                        UV_HEX_SHATTER,
+                        col_a(b.color, fade),
+                    );
+                }
+            }
+        }
+        for p in &raid.particles {
+            let d2 = p.pos.distance_squared(cam_pos);
+            let u = (p.age / p.life).clamp(0., 1.);
+            let fade = (1. - u).max(0.05);
+            match p.kind {
+                ParticleKind::Spark if (!lite || p.size > 0.32) && d2 < 120.0 * 120.0 => {
+                    sprites.spark_streak(
+                        p.pos,
+                        p.vel,
+                        p.size * (0.7 + 0.6 * fade),
+                        cam_pos,
+                        col_a(p.color, fade),
+                    );
+                }
+                ParticleKind::Orb if d2 < 150.0 * 150.0 => {
+                    sprites.billboard(
+                        p.pos,
+                        cam_right,
+                        cam_up,
+                        Vec2::splat(p.size * 3.0 * fade),
+                        p.age * 4.0,
+                        UV_COMET_ORB,
+                        col_a(p.color, fade),
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        gl_use_material(&self.additive_mat);
+        self.additive_mat.set_uniform("Scroll", Vec2::ZERO);
+        self.additive_mat.set_uniform("WrapX", 0.0f32);
+        self.additive_mat.set_uniform("Boost", 1.35f32);
+        runes.return_to(&mut scratch.runes);
+        self.additive_mat.set_uniform("Scroll", vec2(-t * 2.6, 0.0));
+        self.additive_mat.set_uniform("WrapX", 1.0f32);
+        self.additive_mat.set_uniform("Boost", 1.45f32);
+        beams.return_to(&mut scratch.beams);
+        self.additive_mat.set_uniform("Scroll", Vec2::ZERO);
+        self.additive_mat.set_uniform("WrapX", 0.0f32);
+        self.additive_mat.set_uniform("Boost", 1.40f32);
+        booms.return_to(&mut scratch.booms);
+        sprites.return_to(&mut scratch.sprites);
+
+        let mut smoke_batch = VfxBatch::deferred(&mut scratch.general, Some(&self.smoke));
+        for p in &raid.particles {
+            if p.kind != ParticleKind::Smoke || p.pos.distance_squared(cam_pos) > 190.0 * 190.0 {
+                continue;
+            }
+            let u = (p.age / p.life).clamp(0., 1.);
+            let alpha = (1. - u).powf(0.85) * (0.72 - 0.30 * thermal);
+            smoke_batch.billboard(
+                p.pos,
+                cam_right,
+                cam_up,
+                Vec2::splat(p.size * (1.2 + 2.4 * u)),
+                p.age * 0.8,
+                UV_SMOKE,
+                col_a(p.color, alpha),
+            );
+        }
+        gl_use_material(&self.alpha_mat);
+        self.alpha_mat.set_uniform("Scroll", Vec2::ZERO);
+        self.alpha_mat.set_uniform("Boost", 1.15f32);
+        smoke_batch.return_to(&mut scratch.general);
+        let mut equipment = VfxBatch::with_reused(&mut scratch.general, None);
+        field_equipment(raid, cam, first_person, &mut equipment);
+        equipment.return_to(&mut scratch.general);
+
+        if first_person
+            && thermal <= 0.25
+            && let Some(fk) = raid.equipped_firearm
+            && !raid.player_in_vehicle
+            && !raid.is_scoped_view(true)
+        {
+            let cam_basis = Some((cam_pos, cam_fwd, cam_right, cam_up));
+            unsafe {
+                let mut gl = macroquad::window::get_internal_gl();
+                gl.flush();
+                gl.quad_context.clear(None, Some(1.0), None);
+            }
+            gl_use_material(&self.frog_skin_mat);
+            self.frog_skin_mat.set_uniform("LightDir", LIGHT_DIR);
+            self.frog_skin_mat.set_uniform("CamPos", cam_pos);
+            self.frog_skin_mat.set_uniform("HitFlash", 0.0f32);
+            self.frog_skin_mat.set_uniform("Enrage", 0.0f32);
+            self.frog_skin_mat.set_uniform("Thermal", thermal);
+            self.frog_skin_mat.set_uniform("ThermalRole", 4.0f32);
+            self.frog_skin_mat.set_uniform("Time", t);
+            let mut arms_batch = VfxBatch::with_reused(&mut scratch.general, Some(&self.frog_skin));
+            fill_fp_arms_meshes(&mut arms_batch, raid, cam_basis);
+            arms_batch.return_to(&mut scratch.general);
+
+            gl_use_material(&self.lit_tex_mat);
+            self.lit_tex_mat.set_uniform("LightDir", LIGHT_DIR);
+            self.lit_tex_mat.set_uniform("CamPos", cam_pos);
+            self.lit_tex_mat.set_uniform("SpecPower", 38.0f32);
+            self.lit_tex_mat.set_uniform("Thermal", thermal);
+            self.lit_tex_mat.set_uniform("ThermalRole", 4.0f32);
+            self.lit_tex_mat.set_uniform("Time", t);
+            let mut vm_batch =
+                VfxBatch::with_reused(&mut scratch.general, Some(&self.firearms_tex));
+            fill_fp_viewmodel_meshes(&mut vm_batch, raid, cam_basis);
+            vm_batch.return_to(&mut scratch.general);
+
+            let fp_pose = compute_weapon_pose(raid, fk, true, cam_basis);
+            let mut fp_fx = VfxBatch::deferred(&mut scratch.sprites, Some(&self.proj));
+            if raid.muzzle_flash > 0. {
+                let k = (raid.muzzle_flash / 0.09).clamp(0., 1.);
+                fp_fx.billboard(
+                    fp_pose.muzzle,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(0.55 * k),
+                    t * 22.,
+                    UV_STARBURST,
+                    col_a(fk.color(), k),
+                );
+            }
+            if raid.ads > 0.30
+                && let Some(optic_p) = fp_pose.optic
+            {
+                let da = ((raid.ads - 0.30) / 0.35).clamp(0., 1.);
+                fp_fx.billboard(
+                    optic_p,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(0.015),
+                    0.,
+                    UV_COMET_ORB,
+                    col_a(fk.color(), da),
+                );
+                fp_fx.billboard(
+                    optic_p,
+                    cam_right,
+                    cam_up,
+                    Vec2::splat(0.008),
+                    0.,
+                    UV_COMET_ORB,
+                    col_a(0xffffff, da),
+                );
+            }
+            gl_use_material(&self.additive_mat);
+            self.additive_mat.set_uniform("Scroll", Vec2::ZERO);
+            self.additive_mat.set_uniform("WrapX", 0.0f32);
+            self.additive_mat.set_uniform("Boost", 1.55f32);
+            fp_fx.return_to(&mut scratch.sprites);
+        }
+
+        gl_use_default_material();
+    }
 }
 
 #[cfg(test)]

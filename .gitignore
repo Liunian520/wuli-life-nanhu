@@ -1,6 +1,7 @@
 # Generated builds, captures, local reference material
 /target/
 /output/
+/local-guest/
 /.playwright-cli/
 /*.png
 /*.exe

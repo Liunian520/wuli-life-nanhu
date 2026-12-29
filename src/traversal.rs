@@ -2528,7 +2528,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "library route geometry follow-up"]
     fn library_wing_guidance_reaches_the_portal_from_reading_aisles() {
         let scene = world();
         for (x, z, goal) in [
@@ -2665,13 +2664,11 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "library route geometry follow-up"]
     fn south_library_exit_guidance_leads_from_the_hall_to_the_square() {
         let scene = world();
         follow_library_exit(&scene, pt(0., 23.), library::DECK, 0, 1000);
     }
     #[test]
-    #[ignore = "library route geometry follow-up"]
     fn north_library_exit_guidance_uses_the_stairs_from_both_levels() {
         let scene = world();
         follow_library_exit(&scene, pt(0., 29.), library::DECK, 2, 4000);

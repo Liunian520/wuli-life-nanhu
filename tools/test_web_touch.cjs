@@ -158,10 +158,39 @@ async function run(browser,origin,host){
       const pt=at(dims,w/2+(x-423)*scale,h/2+(y-267)*scale);
       await page.touchscreen.tap(pt.x,pt.y);await wait(360);
     };
+    const guide=game.locator('canvas[data-workshop-guide]');
+    await bookTap(226,33);await guide.waitFor();
+    await bookTap(304,32);
+    // Check both destinations without contacting GitHub or submitting anything.
+    const links=[];
+    await ctx.route('https://github.com/**',r=>{
+      links.push(r.request().url());
+      return r.fulfill({status:200,contentType:'text/html',body:'fixture'});
+    });
+    const link=at(dims,w/2+240*scale,h/2+162*scale,82);
+    await start(link);await wait(280);await input('touchCancel');await wait(300);
+    assert.deepEqual(links,[]);
+    for(const dest of ['issues/new?template=workshop.yml','tree/main/workshop']){
+      await start(link);await wait(280);
+      assert.equal(links.length,0);
+      const opened=ctx.waitForEvent('page',{timeout:5000});
+      await end(link);
+      const popup=await opened;await popup.waitForLoadState();
+      assert.deepEqual(links.splice(0),['https://github.com/Liunian520/wuli-life-nanhu/'+dest]);
+      await popup.close();await page.bringToFront();await wait(380);
+      await bookTap(503,37);
+    }
+    await backMenu();assert.equal(await guide.count(),0);
     await bookTap(700,35);
     assert(await game.locator('#pad.title').count());
     await menu(517);await bookTap(430,35);await bookTap(570,430);
     await mode('playing');await wait(360);
+    await tap('#play [data-code="F2"]');await mode('journal');
+    await bookTap(226,33);await guide.waitFor();
+    assert(!await game.locator('#panels [data-code="Backspace"]').isVisible());
+    await tap('#panels [data-code="Escape"]');await mode('journal');
+    assert.equal(await guide.count(),0);
+    await bookTap(570,430);await mode('playing');await wait(360);
     await tap('#play [data-code="Escape"]');await mode('menu');
     await checkGuide(388);
     await menu(446); // Return to title, then exercise the normal new-game flow.
@@ -190,9 +219,11 @@ async function run(browser,origin,host){
     } else {
       await checkLayout('portrait');
       await dual(true);await dual(false);
+      // The workshop link test already exercised a separate single-finger cancel.
+      const beforeCancel=(await events()).length;
       const up=await stick();await start(up,{id:2,x:204,y:520});
       await input('touchCancel');
-      const canceled=(await events()).filter(e=>e.type==='pointercancel');
+      const canceled=(await events()).slice(beforeCancel).filter(e=>e.type==='pointercancel');
       console.log('CDP cancel',JSON.stringify(canceled));
       assert.equal(canceled.length,2);
       await idle('cancel');

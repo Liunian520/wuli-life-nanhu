@@ -3,24 +3,45 @@
 
 #[cfg(any(target_os = "windows", test))]
 pub const BASE_URL: &str = "https://app.liunianai.cn";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const APP_PACKAGE: &str = "cn.liunianai.wulilife.nanhu";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const APP_PACKAGE: &str = "cn.liunianai.wulilife.nanhu.pro";
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const EDITION_ID: &str = "standard";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const EDITION_ID: &str = "pro";
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const EDITION_EXE: &str = "nanhu.exe";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const EDITION_EXE: &str = "nanhu-pro.exe";
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const FORBIDDEN_OTHER_EXE: &str = "nanhu-pro.exe";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const FORBIDDEN_OTHER_EXE: &str = "nanhu.exe";
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const UPDATES_SUBDIR: &str = "Nanhu";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const UPDATES_SUBDIR: &str = "NanhuPro";
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const ZIP_PREFIX: &str = "wuli-life-nanhu-v";
-#[cfg(any(target_os = "windows", test))]
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const ZIP_PREFIX: &str = "wuli-life-nanhu-pro-v";
+#[cfg(all(any(target_os = "windows", test), not(pro_edition)))]
 pub const EDITION_LABEL: &str = "武理人生-南湖";
+#[cfg(all(any(target_os = "windows", test), pro_edition))]
+pub const EDITION_LABEL: &str = "武理人生-南湖 Pro";
 #[cfg(any(target_os = "windows", test))]
 pub const APP_CHANNEL: &str = "stable";
-const BASE_RELEASE: (u32, &str) = (1510, env!("CARGO_PKG_VERSION"));
+const BASE_RELEASE: (u32, &str) = (1531, env!("CARGO_PKG_VERSION"));
+#[cfg(not(pro_edition))]
 const RELEASE: (u32, &str) = BASE_RELEASE;
+#[cfg(pro_edition)]
+const RELEASE: (u32, &str) = if crate::pro_hook::PRO_PATCH.0 > BASE_RELEASE.0 {
+    crate::pro_hook::PRO_PATCH
+} else {
+    BASE_RELEASE
+};
 pub const APP_VERSION_NAME: &str = RELEASE.1;
 #[cfg(any(target_os = "windows", test))]
 pub const APP_VERSION_CODE: u32 = RELEASE.0;
@@ -1116,6 +1137,43 @@ impl Updater {
     }
 }
 
+/// Fixed public links for the About page. No pack or network input.
+#[derive(Clone, Copy)]
+pub(crate) enum AboutLink {
+    Profile,
+    Repository,
+}
+
+impl AboutLink {
+    pub(crate) const fn url(self) -> &'static str {
+        match self {
+            Self::Profile => "https://github.com/Liunian520",
+            Self::Repository => "https://github.com/Liunian520/wuli-life-nanhu",
+        }
+    }
+
+    pub(crate) fn open(self) {
+        #[cfg(target_os = "windows")]
+        win::open_url(self.url());
+        #[cfg(target_arch = "wasm32")]
+        wasm::nanhu_open_about(i32::from(matches!(self, Self::Repository)));
+    }
+}
+
+// Only built-in destinations can leave the game. Packs never supply URLs.
+pub(crate) fn open_workshop(proposal: bool) {
+    #[cfg(target_os = "windows")]
+    win::open_url(if proposal {
+        "https://github.com/Liunian520/wuli-life-nanhu/issues/new?template=workshop.yml"
+    } else {
+        "https://github.com/Liunian520/wuli-life-nanhu/tree/main/workshop"
+    });
+    #[cfg(target_arch = "wasm32")]
+    wasm::nanhu_open_workshop(proposal as i32);
+    #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
+    let _ = proposal;
+}
+
 #[cfg(target_os = "windows")]
 mod win {
     use super::*;
@@ -1805,13 +1863,6 @@ try {
     }
 }
 
-pub(crate) fn open_workshop(_proposal: bool) {
-    #[cfg(target_arch = "wasm32")]
-    unsafe {
-        wasm::nanhu_open_workshop(i32::from(_proposal));
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     #[link(wasm_import_module = "env")]
@@ -1822,7 +1873,8 @@ mod wasm {
         pub(super) fn nanhu_update_size() -> u32;
         pub(super) fn nanhu_update_code() -> u32;
         pub(super) fn nanhu_open_update();
-        pub(super) fn nanhu_open_workshop(proposal: i32);
+        pub(super) safe fn nanhu_open_about(repository: i32);
+        pub(super) safe fn nanhu_open_workshop(proposal: i32);
         pub(super) fn nanhu_update_notice_title(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_notice_body(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_notice_has_url() -> i32;
@@ -2075,6 +2127,7 @@ mod tests {
 
     #[test]
     fn edition_updater_constants_and_mutual_exclusion_guard() {
+        #[cfg(not(pro_edition))]
         {
             assert_eq!(APP_PACKAGE, "cn.liunianai.wulilife.nanhu");
             assert_eq!(EDITION_ID, "standard");
@@ -2082,6 +2135,15 @@ mod tests {
             assert_eq!(FORBIDDEN_OTHER_EXE, "nanhu-pro.exe");
             assert_eq!(UPDATES_SUBDIR, "Nanhu");
             assert_eq!(ZIP_PREFIX, "wuli-life-nanhu-v");
+        }
+        #[cfg(pro_edition)]
+        {
+            assert_eq!(APP_PACKAGE, "cn.liunianai.wulilife.nanhu.pro");
+            assert_eq!(EDITION_ID, "pro");
+            assert_eq!(EDITION_EXE, "nanhu-pro.exe");
+            assert_eq!(FORBIDDEN_OTHER_EXE, "nanhu.exe");
+            assert_eq!(UPDATES_SUBDIR, "NanhuPro");
+            assert_eq!(ZIP_PREFIX, "wuli-life-nanhu-pro-v");
         }
         #[cfg(target_os = "windows")]
         {

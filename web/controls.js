@@ -37,6 +37,47 @@
   const locked = () => document.pointerLockElement === screen;
   let graphicsLost = false;
   const active = () => !graphicsLost && document.hasFocus() && !document.hidden;
+  // Measure completed game callbacks, excluding RAF ticks skipped by the cap.
+  // Update only the small readout twice a second and start fresh after a pause.
+  let fpsCap = 0;
+  const meter = document.querySelector?.('#fps');
+  if (meter) {
+    const count = meter.querySelector('b'), line = meter.querySelector('polyline');
+    let since, frames = 0, sampleCap = 0;
+    const samples = [];
+    function clearMeter() {
+      since = undefined;
+      frames = samples.length = 0;
+      meter.hidden = true;
+    }
+    document.addEventListener('visibilitychange', clearMeter);
+    window.addEventListener('pagehide', clearMeter);
+    screen.addEventListener('webglcontextlost', clearMeter);
+    window.nanhuFrameDrawn = now => {
+      if (mode < 0 || document.hidden || graphicsLost) return;
+      if (sampleCap !== fpsCap) {
+        sampleCap = fpsCap;
+        clearMeter();
+      }
+      if (since === undefined) { since = now; return; }
+      frames++;
+      const span = now - since;
+      if (span < 500) return;
+      const fps = Math.round(frames * 1000 / span);
+      since = now;
+      frames = 0;
+      samples.push(fps);
+      if (samples.length > 12) samples.shift();
+      const plot = samples.length === 1 ? [fps, fps] : samples;
+      const peak = Math.max(60, ...samples);
+      line.setAttribute('points', plot.map((v,i) =>
+        (1 + i * 31 / (plot.length - 1)).toFixed(1) + ',' + (15 - 13*v/peak).toFixed(1)).join(' '));
+      // Match the desktop meter. Leave the graph and frame pacing untouched.
+      count.textContent = sampleCap && Math.abs(fps - sampleCap) <= 2 ? sampleCap : fps;
+      meter.toggleAttribute('data-slow', fps < 30);
+      meter.hidden = false;
+    };
+  }
   function resetMotion() { dx = dy = 0; last = null; }
   function reset() { dragHeld = false; resetMotion(); }
   function updateCursor() {
@@ -170,7 +211,7 @@
     }
     const leavingMap = (mode === 2 || mode === 3) &&
       (/^(KeyM|KeyU|KeyZ|F3|F4|Digit[0-9])$/.test(e.code) || (mode === 3 && e.code === 'KeyL'));
-    const leavingJournal = mode === 4 && (e.code === 'F2' || e.code === 'Enter' || e.code === 'Backspace');
+    const leavingJournal = mode === 4 && !screen.dataset.workshopGuide && (e.code === 'F2' || e.code === 'Enter' || e.code === 'Backspace');
     const leavingLesson = mode === 6 && (e.code === 'F6' || e.code === 'KeyG');
     if ((leavingMap || leavingJournal || leavingLesson) && resumeLock && !e.repeat) {
       // The key gesture is needed to request capture again on browsers.
@@ -183,6 +224,11 @@
   miniquad_add_plugin({
     name:'nanhu', version:1, register_plugin({env}) {
       env.sapp_set_cursor_grab = () => {};
+      env.nanhu_scene_progress = (ptr, len, completed, total, fraction) => {
+        const label = new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+        const note = completed < total ? '场景准备  ' + (completed + 1) + ' / ' + total : '准备完成';
+        window.nanhuBoot?.(label, 68 + 32 * Math.min(1,fraction), note);
+      };
       // Start once when the title is interactive. The character picker shares
       // any outstanding request, including a retry of a failed background fetch.
       const raidHash = 'embedded-raid-assets';
@@ -246,6 +292,7 @@
       // the next simulation step, which sees the full elapsed frame time.
       let interval = 0, deadline = 0;
       env.nanhu_fps = fps => {
+        fpsCap = fps;
         interval = 1000 / fps;
         deadline = 0;
       };
@@ -263,13 +310,80 @@
       // A successful journal write does not clear a failed commit, and a
       // successful commit cannot clear a newer, rejected record submission.
       let recordRejected = false, commitFailed = false;
+      let settingsWarning = '', bankWarning = '';
+      function warnSettings(text) {
+        if (settingsWarning === text) return;
+        settingsWarning = text;
+        updateSaveWarning();
+      }
       function updateSaveWarning() {
         if (!recordWarning) return;
-        const text = recordRejected ? '新增徽章和成绩尚未保存，正在自动重试。'
-          : commitFailed ? '本机存储暂不可用，正在自动重试保存。' : '';
+        const text = bankWarning + settingsWarning + (recordRejected ? '新增徽章和成绩尚未保存，正在自动重试。' : '')
+          || (commitFailed ? '本机存储暂不可用，正在自动重试保存。' : '');
         if (text && recordWarning.textContent !== text) recordWarning.textContent = text;
         recordWarning.hidden = !text;
       }
+      // Inventory and funds form one indivisible snapshot. Combining fields
+      // across two runs could duplicate purchases or resurrect spent supplies.
+      const bankKey = 'nanhu.extraction.v3';
+      let baseline = null, pendingBank = null, bankBusy = false, bankRetry = 0;
+      function warnBank(text) {
+        bankWarning = text;
+        updateSaveWarning();
+      }
+      env.nanhu_bank_load = (ptr, capacity) => {
+        try {
+          const raw = window.localStorage.getItem(bankKey);
+          if (raw === null) return 0;
+          if (!raw.length || raw.length > capacity) return -1;
+          const bytes = new TextEncoder().encode(raw);
+          if (bytes.length > capacity) return -1;
+          new Uint8Array(wasm_memory.buffer, ptr, bytes.length).set(bytes);
+          baseline = raw;
+          return bytes.length;
+        } catch {
+          // A failed read is never permission to overwrite an existing save.
+          // Only allow a retry against empty storage, never a populated slot.
+          warnBank('暂时无法读取仓库，使用临时配置。请恢复存储权限后刷新。');
+          return 0;
+        }
+      };
+      env.nanhu_bank_invalid = () => warnBank('仓库记录无法读取，已保留原记录。本页改动不会保存。');
+      function commitBank() {
+        if (pendingBank === null || bankBusy) return;
+        function write() {
+          const store = window.localStorage;
+          const current = store.getItem(bankKey);
+          if (current !== baseline && current !== pendingBank) {
+            pendingBank = null;
+            warnBank('其他页面已更新仓库。本页改动未保存，请刷新后继续。');
+            return;
+          }
+          if (current !== pendingBank) store.setItem(bankKey, pendingBank);
+          if (store.getItem(bankKey) !== pendingBank) throw new Error('Inventory write failed');
+          baseline = pendingBank;
+          pendingBank = null;
+          warnBank('');
+        }
+        function failed() {
+          warnBank('仓库改动尚未保存，正在自动重试。');
+          if (!bankRetry) bankRetry = setTimeout(() => { bankRetry = 0; commitBank(); }, 2000);
+        }
+        try {
+          const locks = window.navigator?.locks;
+          if (!locks?.request) return write();
+          bankBusy = true;
+          locks.request(bankKey, write).then(() => {
+            bankBusy = false;
+            commitBank();
+          }, () => { bankBusy = false; failed(); });
+        } catch { bankBusy = false; failed(); }
+      }
+      env.nanhu_bank_save = (ptr, len) => {
+        pendingBank = new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+        commitBank();
+      };
+      window.addEventListener('pageshow', commitBank);
       const defaults = 8 | (10 << 5); // Options::pack: volume 8, sensitivity 10
       let previousSettings = defaults, changes = 0, snapshot, known;
       // A denied cross-tab read must not hit localStorage every render frame.
@@ -281,13 +395,16 @@
         }, 2000);
         retryChanges |= mask;
       }
-      function readSettings(text = window.localStorage.getItem(settingsKey)) {
-        if (!text || !/^\d+$/.test(text)) return 0;
-        const n = Number(text);
-        // Match Options::unpack before merging, without i32 wraparound.
-        if (n >= 1 << 18) return 0;
+      // Match Options::unpack before coercion, bitwise merging or journaling.
+      function validSettings(n) {
+        if (!Number.isInteger(n) || n < 0 || n >= 1 << 18) return false;
         const volume = n & 31, sensitivity = (n >> 5) & 31;
-        return volume >= 1 && volume <= 30 && sensitivity >= 3 && sensitivity <= 20 ? n : 0;
+        return volume >= 1 && volume <= 30 && sensitivity >= 3 && sensitivity <= 20;
+      }
+      function readSettings(text = window.localStorage.getItem(settingsKey)) {
+        if (typeof text !== 'string' || !/^\d+$/.test(text)) return 0;
+        const n = Number(text);
+        return validSettings(n) ? n : 0;
       }
       // Each edit has its own durable key. A tab may disappear before it
       // gets the cross-tab lock. The next tab can finish the same merge.
@@ -399,6 +516,10 @@
       const journal = typeof window.crypto?.randomUUID === 'function';
       if (journal) flush();
       env.nanhu_preferences = value => {
+        if (value !== -1 && !validSettings(value)) {
+          warnSettings('设置格式无效，未保存。');
+          return 0;
+        }
         try {
           const old = readSettings();
           if (value < 0) {
@@ -413,9 +534,11 @@
             if (next !== value) changes |= 1;
           }
           previousSettings = value;
+          warnSettings('');
           return 1;
         } catch {
           if (value < 0) retryRead(1);
+          else warnSettings('设置尚未保存，正在自动重试。');
           return 0;
         }
       };
@@ -475,6 +598,9 @@
         }
       });
       env.nanhu_storage_changes = ready => {
+        // SaveState also clears its retry when the user undoes an edit.
+        // Bit 0 means there is no pending settings edit or active slider.
+        if (ready & 1) warnSettings('');
         if (flushing) return 0;
         let apply = changes & ready;
         changes &= ~apply;
@@ -545,7 +671,30 @@
         }
         return music.error || blocked ? 0 : 1;
       };
-      env.nanhu_touch = flags => touch?.state(flags) ?? 0;
+      // Static strings from the compiled inventory. Decode only on item changes.
+      let lastItem = null;
+      env.nanhu_solo_item = (ptr, len, reserve) => {
+        if (!touch?.enabled || (lastItem?.ptr === ptr && lastItem.reserve === reserve)) return;
+        const name = lastItem?.ptr === ptr ? lastItem.name :
+          new TextDecoder().decode(new Uint8Array(wasm_memory.buffer, ptr, len));
+        lastItem = {ptr, name, reserve};
+        touch.soloItem(lastItem);
+      };
+      env.nanhu_touch = flags => {
+        // Query calls (-3, -4) must not move the FPS widget between frames.
+        if (flags === -1 || flags === -2 || flags === -5 || flags === -6 || flags === -7 || flags === -8 || flags === -9) {
+          const page = flags === -1 ? 'title' : flags === -6 ? 'workshop' : flags === -7 ? 'about' : flags === -8 ? 'depot' : flags === -9 ? 'library' : 'panel';
+          if (screen.dataset.menuPage !== page) {
+            if (page === 'about') {
+              screen.setAttribute('aria-description', '关于项目。流年酱（总负责人，打开 GitHub 主页），Blueberry（图书馆攻防），陈(ง •̀_•́)ง（项目反馈策划）。联系 QQ 3510858636。用上下键选择个人主页、项目地址或返回，回车确认。');
+            } else if (screen.dataset.menuPage === 'about') {
+              screen.removeAttribute('aria-description');
+            }
+            screen.dataset.menuPage = page;
+          }
+        }
+        return touch?.state(flags) ?? 0;
+      };
       env.nanhu_status = () => !active() ? -1 : locked() && !drag ? 1 : drag || (pending && mode === 1) ? 2 : 0;
       env.nanhu_dx = () => {const x=dx; dx=0; return x;};
       env.nanhu_dy = () => {const y=dy; dy=0; return y;};
@@ -611,14 +760,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1510',
-            'X-App-Version-Name': '1.5.1',
+            'X-App-Version-Code': '1531',
+            'X-App-Version-Name': '1.5.3',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.5.1');
+          updVer = String(u.version_name || '1.5.3');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -636,7 +785,7 @@
           updNoticeIcon = top ? String(top.icon || top.level || 'info').trim() : 'info';
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1510) && updVer) {
+          if ((u.has_update || updCode > 1531) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -658,6 +807,37 @@
         if (isSafeHttpsUrl(updNoticeUrl)) {
           window.open(updNoticeUrl, '_blank', 'noopener,noreferrer');
         }
+      };
+      // The mobile canvas may be oversampled and scaled back down with CSS.
+      env.nanhu_guide_font = base => {
+        const ratio = screen.clientWidth / Math.max(1,screen.parentElement.clientWidth);
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        return Math.max(base,15*ratio) * Math.max(1,rem/16);
+      };
+      env.nanhu_workshop_guide = open => {
+        if (open) screen.dataset.workshopGuide = 'open';
+        else delete screen.dataset.workshopGuide;
+      };
+      env.nanhu_open_about = repository => {
+        if (repository !== 0 && repository !== 1) return;
+        const onAbout = () => mode === 5 && screen.dataset.menuPage === 'about' && active();
+        if (!onAbout()) return;
+        const url = repository ? 'https://github.com/Liunian520/wuli-life-nanhu' : 'https://github.com/Liunian520';
+        const open = () => {
+          if (onAbout()) window.open(url, '_blank', 'noopener,noreferrer');
+        };
+        if (touch?.enabled) touch.onMenuRelease(open);
+        else open();
+      };
+      env.nanhu_open_workshop = proposal => {
+        if (!screen.dataset.workshopGuide || (mode !== 4 && mode !== 5)) return;
+        const path = proposal ? 'issues/new?template=workshop.yml' : 'tree/main/workshop';
+        const open = () => {
+          if (screen.dataset.workshopGuide && active() && (mode === 4 || mode === 5))
+            window.open('https://github.com/Liunian520/wuli-life-nanhu/' + path, '_blank', 'noopener,noreferrer');
+        };
+        if (touch?.enabled) touch.onMenuRelease(open);
+        else open();
       };
       env.nanhu_open_update = () => {
         const target = isSafeHttpsUrl(updUrl) ? updUrl : 'https://app.liunianai.cn/apps/wuli-life-nanhu';
@@ -765,8 +945,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1510',
-          'X-App-Version-Name':'1.5.1',
+          'X-App-Version-Code':'1531',
+          'X-App-Version-Name':'1.5.3',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers
@@ -800,6 +980,7 @@
   });
   function startupNotice(text) {
     message.setAttribute('data-stopped', '');
+    message.setAttribute('role', 'alert');
     message.textContent = text;
   }
   const fail = () => startupNotice('游戏加载失败，请检查网络和游戏文件后刷新页面。');
@@ -812,6 +993,9 @@
     window.addEventListener('unhandledrejection', fail);
     if (delivery) delivery.start(start);
     else if (location.origin === 'https://app.liunianai.cn') fail();
-    else start('./nanhu.wasm?v=1510-menu');
+    else {
+      window.nanhuBoot?.('正在启动游戏引擎', 4, '正在读取本地构建');
+      start('./nanhu.wasm?v=1521-library');
+    }
   }
 })();

@@ -1,13 +1,36 @@
 // The public builder replaces the placeholder. Local single-file builds do
 // not contact the admission service and have no separate raid assets.
 (() => {
+  const phase = document.getElementById('phase');
+  const detail = document.getElementById('step');
+  const amount = document.getElementById('amount');
+  const rail = document.getElementById('rail');
+  const fill = document.getElementById('fill');
+  const elapsed = document.getElementById('elapsed');
+  // Percentages are a weighted startup plan. The detail line reports real
+  // transfer sizes or task counts. A slow stage never advances on a timer.
+  function show(label, value, note) {
+    if (!phase?.isConnected) return;
+    if (phase.textContent !== label) phase.textContent = label;
+    detail.textContent = note;
+    const pct = Math.round(value);
+    amount.textContent = pct + '%';
+    rail.setAttribute('aria-valuenow', pct);
+    fill.style.width = pct + '%';
+  }
+  window.nanhuBoot = show;
+  if (elapsed) {
+    const timer = setInterval(() => {
+      if (!elapsed.isConnected) return clearInterval(timer);
+      if (!document.hidden) elapsed.textContent = (performance.now()/1000).toFixed(1) + ' s';
+    }, 200);
+  }
   const files = /*PUBLIC_ASSETS*/null;
   if (!files) return;
   const production = location.origin === 'https://app.liunianai.cn';
   const cacheName = 'nanhu-assets-v1';
   const inFlight = new Map();
   const panel = document.getElementById('access');
-  const message = document.getElementById('message');
   const progress = document.getElementById('preload');
   const button = panel.querySelector('button');
   const info = panel.querySelector('span');
@@ -61,7 +84,8 @@
     const renew = until > start;
     if (!renew) {
       freeze();
-      notice('正在连接南湖校区…');
+      if (started) notice('正在连接南湖校区…');
+      else if (panel.hidden) show('正在连接南湖校区…', 1, '正在确认在线名额');
     }
     lease ||= id();
     const token = lease;
@@ -139,47 +163,76 @@
     return Array.from(hash, v => v.toString(16).padStart(2,'0')).join('') === expected;
   }
   function report(name, percent) {
-    if (name === 'nanhu.wasm') message.textContent = '正在加载南湖校区  ' + percent + '%';
+    if (name === 'nanhu.wasm') show('正在下载游戏资源', 4 + percent * .57, '正在接收资源分块');
     else {
       progress.hidden = false;
       progress.textContent = '奶蛙资源  ' + percent + '%';
     }
   }
   async function network(name, file, retry, signal) {
-    const priority = name === 'nanhu.wasm' ? 'high' : 'low';
+    const startup = name === 'nanhu.wasm';
+    const priority = startup ? 'high' : 'low';
+    let received = 0, last = 0, fallback = retry;
+    function transfer(count, total) {
+      received += count;
+      const now = performance.now();
+      if (now - last < 60 && received < total) return;
+      last = now;
+      const mb = n => (n / 1048576).toFixed(1);
+      if (total) show(fallback ? '正在下载完整资源' : '正在下载游戏资源',
+        4 + 52 * Math.min(1,received/total), mb(received) + ' / ' + mb(total) + ' MB');
+    }
     async function part(path) {
       const r = await fetch('./' + path, {signal, priority, credentials:'omit',
         cache:retry ? 'reload' : 'force-cache'});
       if (!r.ok) throw Error('missing resource');
-      return new Uint8Array(await r.arrayBuffer());
+      const full = path === name;
+      const total = full ? file.size : file.compressed;
+      if (!startup || !total || !r.body?.getReader) return new Uint8Array(await r.arrayBuffer());
+      const reader = r.body.getReader(), chunks = [];
+      for (;;) {
+        const {value,done} = await reader.read();
+        if (done) break;
+        if (fallback && !full) { reader.cancel().catch(()=>{}); throw Error('using fallback'); }
+        chunks.push(value);
+        transfer(value.byteLength,total);
+      }
+      return new Blob(chunks);
     }
-    // Small immutable CDN objects, up to three concurrent transfers. The
-    // complete original remains available if chunks or decompression fail.
+    // Three immutable CDN parts. Do not run the background pack through
+    // the foreground progress display, even on a slow connection.
     if (typeof DecompressionStream === 'function' && !retry) {
       try {
         let done = 0;
         const connection = navigator.connection;
-        const serial = name === 'raid.bin' && (connection?.saveData ||
+        const serial = !startup && (connection?.saveData ||
           ['slow-2g', '2g', '3g'].includes(connection?.effectiveType));
         const load = async path => {
           const bytes = await part(path);
-          report(name, Math.round(90 * ++done / file.parts.length));
+          if (!startup || !file.compressed) report(name, Math.round(90 * ++done / file.parts.length));
           return bytes;
         };
         const parts = [];
         if (serial) {
           for (const path of file.parts) parts.push(await load(path));
         } else parts.push(...await Promise.all(file.parts.map(load)));
+        if (startup) show('正在解压游戏资源', 57, '资源下载完成');
         const stream = new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip'));
         const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        if (startup) show('正在校验游戏资源', 60, '解压完成');
         if (bytes.length === file.size && await verify(bytes, file.hash)) return bytes;
       } catch (e) { if (signal.aborted) throw e; }
     }
-    const bytes = await part(name);
+    fallback = true;
+    received = last = 0;
+    if (startup) show('正在下载完整资源', 4, '使用原始文件');
+    const raw = await part(name);
+    const bytes = raw instanceof Blob ? new Uint8Array(await raw.arrayBuffer()) : raw;
+    if (startup) show('正在校验游戏资源', 60, '资源下载完成');
     if (bytes.length !== file.size || !await verify(bytes, file.hash)) throw Error('corrupt resource');
     return bytes;
   }
-  async function retrieve(name, retry) {
+  async function retrieve(name, retry, ready) {
     const file = files[name];
     const key = location.origin + '/nanhu/cache/' + name + '/' + file.hash;
     let store;
@@ -187,7 +240,9 @@
       store = await caches.open(cacheName);
       const hit = !retry && await store.match(key);
       if (hit) {
+        if (name === 'nanhu.wasm') show('正在读取本地资源', 32, '使用浏览器缓存');
         const bytes = new Uint8Array(await hit.arrayBuffer());
+        if (name === 'nanhu.wasm') show('正在校验本地资源', 60, '使用浏览器缓存');
         if (bytes.length === file.size && await verify(bytes, file.hash)) return bytes;
         await store.delete(key);
       }
@@ -198,6 +253,9 @@
     let bytes;
     try { bytes = await network(name, file, retry, ctrl.signal); }
     finally { clearTimeout(timeout); }
+    // Start compilation during the optional cache write. Keep the cross-tab
+    // lock until the write finishes so other pages can reuse this response.
+    ready?.(bytes);
     if (store) {
       try {
         await store.put(key, new Response(bytes));
@@ -207,10 +265,10 @@
     }
     return bytes;
   }
-  function get(name, retry = false) {
+  function get(name, retry = false, ready) {
     if (!inFlight.has(name)) {
       let running;
-      const work = () => running ||= retrieve(name, retry);
+      const work = () => running ||= retrieve(name, retry, ready);
       // Storage restrictions may disable Web Locks. Reuse the same promise
       // if the callback ran, so a network error never starts a duplicate.
       const request = Promise.resolve().then(() => navigator.locks?.request
@@ -253,9 +311,12 @@
       }).catch(() => {});
     }
     try {
-      const bytes = await get('nanhu.wasm', retryWasm);
+      show('正在检查本地缓存', 3, production ? '在线名额已确认' : '准备游戏资源');
+      const bytes = await new Promise((resolve,reject) => {
+        get('nanhu.wasm', retryWasm, resolve).then(resolve,reject);
+      });
       retryWasm = false;
-      message.textContent = '正在准备南湖校区…';
+      show('正在启动游戏引擎', 63, '资源校验完成');
       run(new Response(bytes, {headers:{'Content-Type':'application/wasm'}}));
     } catch {
       release();

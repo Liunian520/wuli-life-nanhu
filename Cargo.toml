@@ -1,6 +1,6 @@
 [package]
 name = "wuli-life-nanhu"
-version = "1.5.1"
+version = "1.5.3"
 edition = "2024"
 description = "武理人生-南湖 · 武汉理工大学南湖校区非官方 3D 探索游戏"
 repository = "https://github.com/Liunian520/wuli-life-nanhu"
@@ -32,3 +32,4 @@ serde_json = "1"
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+

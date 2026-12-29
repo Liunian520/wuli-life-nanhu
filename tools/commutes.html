@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>南湖通学路 · 减速带核对图</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f5f5ee;color:#183e40;font:15px/1.6 "Microsoft YaHei",sans-serif;max-width:1180px;margin:auto;padding:32px 24px}
+h1,h2,p{margin:0}h1{font-size:28px;letter-spacing:1px}h2{font-size:18px}
+header,nav,.legend,.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.top{justify-content:space-between}header p,footer,small{color:#546c6b}
+a{color:#086765;text-underline-offset:4px}
+button,select,input{font:inherit;color:inherit;border:1px solid #cad9d3;border-radius:7px;background:white;padding:7px 14px;cursor:pointer}
+button:hover,select:hover{border-color:#076c69}
+[aria-pressed=true],#download{background:#145d5b;color:white;border-color:#145d5b}
+nav{margin:24px 0 15px}nav strong{margin-left:auto}
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(360px,1fr);background:white;border:1px solid #d3dfd6;border-radius:14px;overflow:hidden}
+figure{margin:0;position:relative;display:flex;flex-direction:column;background:#e5eee3}
+svg{display:block;width:100%;height:468px;flex:auto;max-height:590px;touch-action:manipulation}
+.legend{padding:12px 18px;background:#f8fbf8;font-size:13px}
+b{color:#08685f}.guess{color:#a85116}.weak{color:#754c97}
+#sources{margin:18px 0;background:white;border:1px solid #d3dfd6;border-radius:10px;padding:14px 18px}
+#sources p{margin-top:9px;font-size:14px}#sources a{white-space:nowrap}
+#sources button{padding:3px 8px}
+section{padding:19px 20px;min-width:0}#list{max-height:475px;overflow:auto}
+.row{display:grid;grid-template-columns:29px 1fr auto;gap:9px;align-items:center;border:none;border-top:1px solid #e9efeb;width:100%;border-radius:0;text-align:left;padding:10px 3px;font-size:14px}
+.row:hover,.active{background:#f3f6ec}.row em{color:white;border-radius:50%;width:26px;text-align:center;font:600 14px/26px sans-serif}
+.row small{display:block;font-size:12px}
+#detail{padding:11px 16px;background:#173f41;color:#fff;font-size:14px;min-height:48px}
+#review{margin-top:20px;border-top:1px solid #cdd8ce;padding:17px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#review input{flex:1;min-width:150px;cursor:text}footer{font-size:13px;margin-top:15px}#msg{min-height:24px}
+@media(max-width:810px){main{display:block}body{padding:16px 12px}svg{height:370px}nav{gap:7px}nav strong{width:100%}button,select{padding:6px 9px}h1{font-size:23px}#list{max-height:none}section{padding:12px}.legend{gap:9px}}
+</style>
+<header><div><h1>南湖通学路 · 减速带核对图</h1><p>32 栋宿舍，39 个出发点，78 条游戏路线。越园未标方向的为西侧院口。条数和里程均按模型统计，现场情况待核。</p></div>
+<a href="宿舍通学减速带.csv" download>下载逐条坐标表 ↓</a></header>
+<nav><select id="dorm" aria-label="出发宿舍"></select><button id="library">南湖图书馆</button><button id="hall">博学主楼</button><strong id="stats"></strong></nav>
+<main>
+<figure>
+<div class="legend"><b>● 航拍可辨</b><b class="weak">● 航拍疑似</b><b class="guess">● 游戏推定</b><b style="color:#245da0">● 地图参考</b><span>━ 骑行方向按编号递增</span><span>↑ 北</span></div>
+<svg id="map" aria-label="路线和路面减速带"></svg>
+<div id="detail" aria-live="polite"></div>
+</figure>
+<section><div class="top"><h2>沿途位置</h2><small>累计里程从宿舍门口起算</small></div><div id="list"></div></section>
+</main>
+<div id="sources">
+<div class="top"><h2>视频核对记录</h2><button id="focusEastButton">定位图书馆东侧调整点 ↗</button></div>
+<p>越园东侧去博学主楼沿大创路北行，去图书馆在理工大道向西转。东侧入口及大创路六条带体参考 <a href="https://github.com/ICFY0722/wut-jianhu/blob/17b951b99f197653e532eaf7f2d21377a4f987bc/game/world/layout.json">武理漫游·鉴湖</a>，现场待核。地图参考数据 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>，<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>。</p>
+<p>从卓园去博学主楼，过理工大道后第 1 条向北移了 5 米。旧航拍 B 面（2326，3811）可见浅色横纹，按路面位置估计，标紫待核。去图书馆的路线在路口左转，不经过这条。<a href="道路与门前高差.html#pano" target="_blank" rel="noopener">对照原图</a></p>
+<p>2021 年骑电动逛南湖　<a href="https://www.bilibili.com/video/BV1bh411H7AT/?t=110" target="_blank" rel="noopener">01:50 往图书馆</a>　<a href="https://www.bilibili.com/video/BV1bh411H7AT/?t=145" target="_blank" rel="noopener">02:25 路口和台阶</a>　<a href="https://www.bilibili.com/video/BV1bh411H7AT/?t=215" target="_blank" rel="noopener">03:35 宿舍外</a>　<a href="https://www.bilibili.com/video/BV1bh411H7AT/?t=245" target="_blank" rel="noopener">04:05 博学主楼前</a></p>
+<p>辅助对照　<a href="https://www.bilibili.com/video/BV1si4y1u7VN/?t=281" target="_blank" rel="noopener">2020 年学长导览 04:41</a>　<a href="https://www.bilibili.com/video/BV11Veez3Eno/?t=30" target="_blank" rel="noopener">2025 年步行看图书馆 00:30</a></p>
+<p>此次查看的是平台公开的间隔预览帧。时间点用于辨认道路、路口和建筑，未拍清或帧间跳过的路段仍待核实。没有按斑马线、车道隔栏或路面接缝补点。</p>
+</div>
+<div id="review">
+<strong>补充反馈</strong><select id="kind" aria-label="反馈类型"><option>位置相符</option><option>位置存疑</option><option>已移除</option><option>缺少一条</option></select>
+<input id="note" placeholder="可填观察日期、路口、相邻建筑等" aria-label="现场备注">
+<button id="record">记下此处</button><button id="undo">撤销</button><button id="download">导出反馈</button>
+</div>
+<div id="msg" role="status"></div>
+<footer>选中编号即可核对已有位置。点击地图上的骑行线可补记遗漏，位置会吸附到路线。记录仅保留在本页，关闭前请导出。<br>
+<a href="道路与门前高差.html#pano">查看航拍取景</a>　<a href="道路与门前高差.html#network">全校路网</a>　<a href="https://new.colleges.chat/archived/universities/wu-han-li-gong-da-xue/">学生反馈 A9564</a> 提及减速带多，未提供分路段数量或具体校区。</footer>
+<script>
+const data=/*SURVEY*/null;
+const el=id=>document.getElementById(id), dorm=el('dorm'), map=el('map'), kind=el('kind');
+for(const name in data.routes)dorm.add(new Option(name,name));
+dorm.value='卓园1舍';
+let goal='南湖图书馆', route, selected, scale, notes=[];
+const fixed=n=>Math.round(n*10)/10;
+const hue=h=>({'航拍可辨':'#08736c','航拍疑似':'#754c97','游戏推定':'#ad5215','地图参考':'#245da0'})[h[6]];
+function marker(x,y,r,color,label,edge='white'){
+ return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="'+edge+'" stroke-width="'+2*scale+'"/>'+
+ '<text x="'+x+'" y="'+(y+4.6*scale)+'" text-anchor="middle" font-size="'+13*scale+'" font-weight="bold" fill="white">'+label+'</text>';
+}
+function draw(){
+ const p=route.path,h=route.hits;
+ const xs=p.map(a=>a[0]),zs=p.map(a=>a[1]),minX=Math.min(...xs),minZ=Math.min(...zs);
+ const width=Math.max(...xs)-minX,height=Math.max(...zs)-minZ;
+ scale=Math.max(width/(map.clientWidth-90),height/(map.clientHeight-90),.5);
+ const w=scale*map.clientWidth,t=scale*map.clientHeight;
+ map.setAttribute('viewBox',[minX+(width-w)/2,minZ+(height-t)/2,w,t].join(' '));
+ let s=data.roads.map(([x,y,a,b,l])=>'<line x1="'+x+'" y1="'+y+'" x2="'+a+'" y2="'+b+'" stroke="#fffefa" stroke-width="'+l+'" stroke-linecap="round"/>').join('');
+ s+='<polyline points="'+p.map(([x,y])=>x+','+y).join(' ')+'" stroke="#244d69" stroke-width="'+4*scale+'" stroke-linejoin="round" fill="none"/>';
+ // Keep the exact crossing on the line when adjacent labels need space.
+ const used=[];
+ function pin(x,y,r,color,label,edge){
+   let a=x,b=y;
+   const fits=()=>a>minX+(width-w)/2+r && a<minX+(width+w)/2-r &&
+     b>minZ+(height-t)/2+r && b<minZ+(height+t)/2-r &&
+     used.every(([u,v,l])=>Math.hypot(u-a,v-b)>l+r+2*scale);
+   for(let j=0;!fits() && j<48;j++){
+     const step=scale*(14+Math.floor(j/8)*10),angle=j*Math.PI/4;
+     a=x+Math.cos(angle)*step;b=y+Math.sin(angle)*step;
+   }
+   used.push([a,b,r]);
+   const leader=a===x && b===y?'':'<line x1="'+x+'" y1="'+y+'" x2="'+a+'" y2="'+b+'" stroke="'+color+'" stroke-width="'+2*scale+'"/><circle cx="'+x+'" cy="'+y+'" r="'+3*scale+'" fill="'+color+'"/>';
+   return leader+marker(a,b,r,color,label,edge);
+ }
+ h.forEach((v,i)=>{s+='<g style="cursor:pointer" data-id="'+i+'">'+pin(v[0],v[1],(v===selected?13:10)*scale,hue(v),i+1,v===selected?'#163f42':'white')+'</g>'});
+ for(const [index,label] of [[0,'起'],[p.length-1,'终']]){
+   const [x,y]=p[index];s+=pin(x,y,13*scale,'#244d69',label);
+ }
+ for(const [x,y,name] of [[-3,0,'南湖图书馆'],[0,-148,'博学广场'],[0,245,'中央草坪'],[-161,66,'理工大道'],[160,66,'理工大道'],[-152,-238,'博学路'],[163,-238,'博学路'],[-349,-81,'智苑食堂'],[-475,139,'慧苑食堂'],[315,291,'越园'],[429,-62,'大创路'],[314,495,'卓园'],[-511,276,'慧园'],[-476,-52,'智园']]){
+   if(Math.abs(x-minX-width/2)>w/2-45*scale || Math.abs(y-minZ-height/2)>t/2-14*scale ||
+      used.some(([a,b,l])=>Math.abs(x-a)<l+36*scale && Math.abs(y-b)<l+10*scale))continue;
+   s+='<text x="'+x+'" y="'+y+'" font-size="'+13*scale+'" text-anchor="middle" fill="#58756c" paint-order="stroke" stroke="#e5eee3" stroke-width="'+4*scale+'">'+name+'</text>';
+   used.push([x,y,31*scale]);
+ }
+ if(selected && !h.includes(selected))s+=marker(...selected.slice(0,2),12*scale,'#72469b','+');
+ map.innerHTML=s;
+}
+function select(v){
+ selected=v;
+ const i=route.hits.indexOf(v);
+ kind.value=i<0?'缺少一条':'位置相符';
+ el('detail').textContent=(i<0?'补记位置':'第 '+(i+1)+' 条')+'　距起点 '+fixed(v[2])+' 米　X '+fixed(v[0])+' / Z '+fixed(v[1])+(v[5]?'　'+v[5]:'');
+ [...el('list').children].forEach((item,j)=>item.classList.toggle('active',j===i));
+ draw();
+}
+function show(dest){
+ goal=dest;route=data.routes[dorm.value][goal];
+ for(const option of dorm.options)option.text=option.value+' · '+data.routes[option.value][goal].hits.length+' 条';
+ for(const id of ['hall','library'])el(id).setAttribute('aria-pressed',el(id).textContent===goal);
+ el('stats').textContent=Math.round(route.path.at(-1)[2])+' 米　共 '+route.hits.length+' 条　航拍可辨 '+route.hits.filter(h=>h[6]==='航拍可辨').length+' 条'+(route.hits.some(h=>h[6]==='航拍疑似')?'　疑似 1 条':'');
+ const list=el('list');list.replaceChildren();
+ route.hits.forEach((v,i)=>{
+   const button=document.createElement('button'); button.className='row';
+   const gap=i?'距上一条 '+fixed(v[2]-route.hits[i-1][2])+' 米':'从宿舍出发';
+   button.innerHTML='<em style="background:'+hue(v)+'">'+(i+1)+'</em><span>'+v[4]+'<small>'+gap+' · '+v[6]+'</small></span><strong>'+Math.round(v[2])+' 米</strong>';
+   button.onclick=()=>select(v);list.append(button);
+ });
+ list.scrollTop=0;select(route.hits[0]);
+}
+map.onclick=e=>{
+ const group=e.target.closest('[data-id]');
+ if(group){
+   const i=Number(group.dataset.id);select(route.hits[i]);el('list').children[i].scrollIntoView({block:'nearest'});return;
+ }
+ const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(map.getScreenCTM().inverse());
+ let best=16*scale,point;
+ route.path.slice(1).forEach(([x,y,m],i)=>{
+   const [u,v,d]=route.path[i],dx=x-u,dy=y-v;
+   const t=Math.min(1,Math.max(0,((p.x-u)*dx+(p.y-v)*dy)/(dx*dx+dy*dy)));
+   const a=u+t*dx,b=v+t*dy,gap=Math.hypot(p.x-a,p.y-b);
+   if(gap<best){best=gap;point=[a,b,d+t*(m-d)];}
+ });
+ if(point)select(point);
+};
+function status(){el('msg').textContent='已记录 '+notes.length+' 条。反馈仅保存至导出的文件，不会自动上传。'}
+el('record').onclick=()=>{
+ if((kind.value==='缺少一条')!==(!selected[3])){
+   el('msg').textContent='补记请点击骑行线，核对已有位置请先选中编号。';return;
+ }
+ notes.push({dorm:dorm.value,goal,action:kind.value,band_id:selected[3]||null,x:fixed(selected[0]),z:fixed(selected[1]),metres:fixed(selected[2]),note:el('note').value});
+ el('note').value='';status();
+};
+el('undo').onclick=()=>{notes.pop();status()};
+el('download').onclick=()=>{
+ if(!notes.length){el('msg').textContent='请先记下要反馈的位置。';return;}
+ const a=document.createElement('a');a.download='南湖通学路反馈.json';
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(notes,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+for(const id of ['hall','library'])el(id).onclick=()=>show(el(id).textContent);
+dorm.onchange=()=>show(goal);window.onresize=draw;
+function focusEast(){
+ dorm.value='卓园1舍';show('博学主楼');
+ const i=route.hits.findIndex(h=>h[3]===10);
+ select(route.hits[i]);
+ const list=el('list');
+ list.scrollTop=list.children[i].getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientHeight/2;
+}
+el('focusEastButton').onclick=()=>{focusEast();el('stats').scrollIntoView({block:'start'})};
+if(location.hash==='#east')focusEast();else show(goal);
+status();
+</script>
+</html>

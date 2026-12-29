@@ -94,6 +94,10 @@ impl Game {
     }
 
     pub(crate) fn teacher_labels(&self, font: &Font, cam: &Camera3D, scene: &Scene) {
+        #[cfg(pro_edition)]
+        if crate::pro_hook::ui::aiming(self) {
+            return;
+        }
         if self.bird
             || self.wildlife.watching
             || self.pursuit.is_some()
@@ -149,6 +153,14 @@ impl Game {
                 continue;
             }
             let left = x - 0.5 * width;
+            #[cfg(pro_edition)]
+            if crate::pro_hook::ui::behind_freeplay_hud(
+                self,
+                scene,
+                Rect::new(left, y - 28., width, 31.),
+            ) {
+                continue;
+            }
             let bg = Color::new(0.025, 0.125, 0.19, 0.88);
             overlay::rounded(Rect::new(left, y - 28., width, 27.), 10., bg);
             if id == 0 {

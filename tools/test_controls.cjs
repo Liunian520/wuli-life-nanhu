@@ -3,7 +3,7 @@ const { readFileSync } = require('node:fs');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 require('./test_webgl_buffers.cjs');
-const {position, viewport, movement, raidState, sampleScale} = require('../web/touch.js');
+const {position, viewport, movement, raidState, resultState, sampleScale} = require('../web/touch.js');
 const rect = {top:8, left:12, right:402};
 assert.deepEqual(position(72,108,rect,false), {x:60,y:100});
 assert.deepEqual(position(302,68,rect,true), {x:60,y:100});
@@ -24,6 +24,10 @@ assert.deepEqual(raidState(64 | 128 | (1 << 10) | (27 << 14) | (60 << 22)), {
 });
 assert.equal(raidState(64 | 512 | (1 << 30)).loading, true);
 assert.equal(raidState(64 | 256).ended, true);
+for (const flags of [-5,-3,-1,0,32,64,64|512]) assert.equal(resultState(flags), null);
+for (const raid of [false,true]) for (const ready of [false,true]) {
+  assert.deepEqual(resultState(256 | (raid ? 64 : 0) | (ready ? 0 : 512)), {raid, ready});
+}
 assert.equal(sampleScale(1,16.7,11),1);
 assert.equal(sampleScale(1,38,11),.85);
 assert.equal(sampleScale(.7,48,11),.7);
@@ -60,12 +64,19 @@ window.AudioContext=class {
 const data=new Map();
 window.localStorage={getItem:key=>data.get(key)??null,setItem:(key,v)=>data.set(key,v)};
 const document=new Bus();
-const canvas=Object.assign(new Bus(), {focus(){},style:{},dataset:{},setAttribute(k,v){this[k]=v;}});
+const canvas=Object.assign(new Bus(), {focus(){},style:{},dataset:{},setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];}});
 const message=new Bus();
+const saveWarning={hidden:true,textContent:''};
+const counter={}, trace={setAttribute(name,value){this.points=value;}};
+let meterReset;
+const listen=window.addEventListener.bind(window);
+window.addEventListener=(name,fn)=>{if(name==='pagehide'&&!meterReset)meterReset=fn;listen(name,fn);};
+const meter={hidden:true,toggleAttribute(){},querySelector:s=>s==='b'?counter:trace};
+document.querySelector=s=>s==='#fps'?meter:null;
 const music=Object.assign(new Bus(),{paused:true,volume:1,currentTime:0,plays:0,load(){},play(){this.paused=false;this.plays++;this.send('playing');},pause(){this.paused=true;this.send('pause');}});
 const env={};
 document.hasFocus=()=>true;
-document.getElementById=id=>id==='glcanvas'?canvas:id==='song'?music:message;
+document.getElementById=id=>id==='glcanvas'?canvas:id==='song'?music:id==='record-warning'?saveWarning:message;
 document.exitPointerLock=()=>{document.pointerLockElement=null;document.send('pointerlockchange');};
 const grant=()=>{document.pointerLockElement=canvas; document.send('pointerlockchange');};
 const deny=()=>document.send('pointerlockerror');
@@ -87,12 +98,81 @@ for (const fps of [91,78,67,13]) {
     assert.equal(window.nanhuFrameDue(50001),false);
   }
 }
+// Drive the actual frame callback with a virtual RAF clock. Rendering at
+// 13 FPS on a high refresh display must never show the browser's 144 Hz.
+const animation=readFileSync(require.resolve('../web/mq_js_bundle.js'),'utf8')
+  .match(/function animation\(t\)\{[^}]*\}/)[0];
+let time=0, completed=0;
+const animate=vm.runInNewContext('('+animation+')',{
+  window,performance:{now:()=>time},wasm_exports:{frame(){completed++;}},
+});
+window.blocking_event_loop=true;
+env.nanhu_mode(5);
+for(const fps of [91,78,67,13]){
+  for(const refresh of [60,144]){
+    // The mock event bus has a single handler slot per event.
+    meterReset();
+    assert(meter.hidden);
+    completed=0;
+    env.nanhu_fps(fps);
+    for(let i=0;i<refresh*10;i++)animate(time=i*1000/refresh);
+    assert.equal(completed,10*Math.min(refresh,fps));
+    assert.equal(Number(counter.textContent), Math.min(refresh,fps));
+    assert(!meter.hidden&&trace.points.split(' ').length===12);
+  }
+}
+// A 500 ms measurement with an exact frame count and a variable end time.
+function sampleRate(fps, start=0) {
+  const n=Math.ceil(fps/2);
+  for(let i=0;i<=n;i++) window.nanhuFrameDrawn(start+i*1000/fps);
+  return Number(counter.textContent);
+}
+for(const cap of [91,78,67,13]){
+  env.nanhu_fps(cap);
+  for(let offset=-3;offset<=3;offset++){
+    meterReset();
+    assert.equal(sampleRate(cap+offset),Math.abs(offset)<=2?cap:cap+offset);
+  }
+}
+meterReset();
+env.nanhu_fps(91);
+assert.equal(sampleRate(77),77); // Never snap to another preset.
+env.nanhu_fps(78);
+window.nanhuFrameDrawn(1000);
+assert(meter.hidden); // A new cap starts a fresh window.
+for(let i=1;i<=38;i++) window.nanhuFrameDrawn(1000+i*1000/76);
+assert.equal(Number(counter.textContent),78);
+for(let i=1;i<=40;i++) window.nanhuFrameDrawn(1500+i*1000/80);
+assert.equal(Number(counter.textContent),78);
+assert.equal(trace.points,'1.0,2.7 32.0,2.0'); // Graph still shows 76 then 80.
+console.log('Passed: completed callbacks, FPS cap labels, reset and measured history');
 const sample=()=>[env.nanhu_dx(),env.nanhu_dy()];
 const click=(x=0,y=0)=>canvas.send('mousedown',{button:0,clientX:x,clientY:y});
 const move=(x,y,buttons=0)=>window.send('mousemove',{clientX:x,clientY:y,movementX:x,movementY:y,buttons});
 const key=code=>canvas.send('keydown',{code,preventDefault(){}});
 env.nanhu_mode(5);
 assert.equal(canvas.dataset.mode, 'menu');
+for(const [flags,page] of [[-1,'title'],[-2,'panel'],[-5,'panel'],[-6,'workshop'],[-3,'workshop'],[-4,'workshop'],[-1,'title']]) {
+  env.nanhu_touch(flags);
+  assert.equal(canvas.dataset.menuPage,page);
+}
+const destinations=[];
+window.open=(...args)=>destinations.push(args);
+env.nanhu_open_about(0);
+env.nanhu_touch(-7);
+assert.equal(canvas.dataset.menuPage,'about');
+assert.match(canvas['aria-description'],/流年酱.*Blueberry.*陈.*3510858636/);
+env.nanhu_open_about(0);
+env.nanhu_open_about(1);
+env.nanhu_open_about(2);
+env.nanhu_touch(-1);
+assert.equal(canvas['aria-description'],undefined);
+env.nanhu_open_about(1);
+assert.deepEqual(destinations,[
+  ['https://github.com/Liunian520','_blank','noopener,noreferrer'],
+  ['https://github.com/Liunian520/wuli-life-nanhu','_blank','noopener,noreferrer']
+]);
+delete window.open;
 click(60,220);
 key('Enter');
 assert.equal(env.nanhu_status(),0);
@@ -105,7 +185,24 @@ assert.deepEqual([0,1,2].map(i=>env.nanhu_record(i)),[12,3417,6510]);
 assert.equal(env.nanhu_preferences(-1),0);
 assert.equal(env.nanhu_preferences(328),1);
 assert.equal(env.nanhu_preferences(-1),328);
+// Invalid settings must never become a successful write or advance the baseline.
+for(const value of [null,true,{},[360],'360',NaN,Infinity,0,360.5,65537,4294967656]){
+  assert.equal(env.nanhu_preferences(value),0);
+  assert.equal(data.get('nanhu.settings.v1'),'328');
+  assert.equal(saveWarning.hidden,false);
+  assert.match(saveWarning.textContent,/格式无效/);
+}
 const put=window.localStorage.setItem;
+window.localStorage.setItem=()=>{throw new Error('denied');};
+assert.equal(env.nanhu_preferences(65864),0);
+window.localStorage.setItem=put;
+env.nanhu_storage_changes(2); // Settings retry still pending.
+assert.equal(env.nanhu_store(12,3417,6510),1);
+assert.equal(saveWarning.hidden,false);
+assert.match(saveWarning.textContent,/设置.*未保存.*重试/);
+assert.equal(data.get('nanhu.settings.v1'),'328');
+env.nanhu_storage_changes(3); // The user reverted the unsaved edit.
+assert.equal(saveWarning.hidden,true);
 window.localStorage.setItem=()=>{throw new Error('quota');};
 assert.equal(env.nanhu_store(8,3417,6510),0);
 assert.equal(env.nanhu_preferences(65864),0);
@@ -117,6 +214,7 @@ assert.equal(env.nanhu_preferences(65864),1);
 // A stale tab with only badge 8 cannot remove the existing badge 4.
 assert.equal(env.nanhu_record(0),12);
 assert.equal(env.nanhu_preferences(-1),65864);
+assert.equal(saveWarning.hidden,true);
 data.set('nanhu.records.v1','{');
 assert.equal(env.nanhu_record(0),0);
 for (const [raw,expected] of [
@@ -208,6 +306,12 @@ for (const code of ['KeyL','Digit6','KeyU','KeyZ']) {
 }
 env.nanhu_mode(4);
 assert.equal(canvas.dataset.mode,'journal');
+env.nanhu_workshop_guide(1);
+for (const code of ['Backspace','Enter','F2']) {
+  key(code);
+  assert.equal(env.nanhu_status(),0,'keep the guide unlocked');
+}
+env.nanhu_workshop_guide(0);
 key('Enter');env.nanhu_mode(1);
 assert.equal(env.nanhu_status(),1);
 key('KeyV');

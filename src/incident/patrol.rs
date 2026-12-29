@@ -169,6 +169,29 @@ impl Pursuit {
         self.cruiser.as_ref().is_some_and(|car| !car.parked)
     }
 
+    #[cfg(pro_edition)]
+    pub(super) fn force_dismount(&mut self, origin: Vec2, walls: &[Block]) -> bool {
+        let Some(car) = &mut self.cruiser else {
+            return false;
+        };
+        if car.parked {
+            return false;
+        }
+        car.parked = true;
+        self.summon_cd = 7.0;
+        let right = dir(car.yaw).perp();
+        let side = if right.dot(origin - self.guard) < 0. {
+            -1.
+        } else {
+            1.
+        };
+        self.guard = slide(walls, self.guard, right * (side * 1.55), GUARD_RADIUS);
+        self.run = 0.;
+        self.repath = 0.;
+        self.next = self.way.len();
+        true
+    }
+
     pub(crate) fn parked_car(&self) -> Option<traversal::Solid> {
         let car = self.cruiser.as_ref().filter(|car| car.parked)?;
         let height = floor(car.center);

@@ -13,10 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 FONT = ROOT / "assets/campus.ttf"
 
 
-def required():
+def required(include_pro: bool = False):
     chars = set(map(chr, range(32, 127)))
     # Include nested modules, formatted literals, sign textures and map names.
     roots = [ROOT / "src"]
+    if include_pro and (ROOT / "pro").is_dir():
+        roots.append(ROOT / "pro")
     for base in roots:
         for path in base.rglob("*.rs"):
             text = path.read_text(encoding="utf8")
@@ -44,8 +46,9 @@ def fetch(url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true", help="只检查本地字形")
+    parser.add_argument("--include-pro", action="store_true", help="额外扫描本地私有 pro/ 目录字符")
     args = parser.parse_args()
-    chars = required()
+    chars = required(include_pro=args.include_pro)
     if args.check:
         verify(TTFont(FONT), chars)
         return

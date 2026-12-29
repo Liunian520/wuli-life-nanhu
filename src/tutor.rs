@@ -194,8 +194,14 @@ const PAGES: &[Lesson] = &[
             ),
         ],
     },
+    #[cfg(pro_edition)]
+    crate::pro_hook::ui::FREEPLAY_LESSON,
 ];
 pub fn initial(g: &Game) -> usize {
+    #[cfg(pro_edition)]
+    if g.mode == PlayMode::Freeplay && !g.trial && !g.bike && !g.driving && g.pursuit.is_none() {
+        return PAGES.len() - 1;
+    }
     if g.mode == PlayMode::Invasion {
         5
     } else if g.pursuit.is_some() {
@@ -426,6 +432,11 @@ mod tests {
     fn guide_tracks_mode_and_keeps_targets_separate() {
         let mut g = Game::default();
         assert_eq!(initial(&g), 0);
+        #[cfg(pro_edition)]
+        {
+            g.mode = PlayMode::Freeplay;
+            assert_eq!(initial(&g), PAGES.len() - 1);
+        }
         g.trial = true;
         assert_eq!(PAGES[initial(&g)].title, "环校计时");
         g.mode = PlayMode::Invasion;

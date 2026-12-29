@@ -1,4 +1,5 @@
 use super::*;
+mod about;
 mod depot;
 pub(super) use depot::Depot;
 
@@ -32,7 +33,7 @@ pub(super) struct Layout {
 }
 pub(super) fn update_badge_rect(l: &Layout) -> Rect {
     let right = l.local(pt(l.w - l.origin.x, 0.)).x;
-    let w = 296.;
+    let w = 300.;
     Rect::new((right - w).max(360.), 42., w, 40.)
 }
 pub(super) fn notice_capsule_rect(l: &Layout) -> Option<Rect> {
@@ -130,10 +131,18 @@ fn notice_accent(icon: &str) -> u32 {
     }
 }
 impl Layout {
-    pub(super) fn new() -> Self {
-        let (w, h) = (screen_width(), screen_height());
-        let scale = (h / 720.).min(w / 560.);
+    pub(super) fn new(page: Page) -> Self {
+        Self::for_size(page, screen_width(), screen_height())
+    }
+    pub(super) fn for_size(page: Page, w: f32, h: f32) -> Self {
+        // Keep the same transform for drawing, pointer input and nickname editing.
+        let scale = (h / 720.).min(w / (page.width() + 80.));
         let margin = (w * 0.076).min(128. * scale);
+        let margin = if page == About {
+            margin.min((w - page.width() * scale) * 0.5)
+        } else {
+            margin
+        };
         Self {
             scale,
             origin: pt(margin, (h - 720. * scale) * 0.5),
@@ -144,7 +153,7 @@ impl Layout {
     pub(super) fn local(&self, p: Vec2) -> Vec2 {
         (p - self.origin) / self.scale
     }
-    fn point(&self, x: f32, y: f32) -> Vec2 {
+    pub(super) fn point(&self, x: f32, y: f32) -> Vec2 {
         self.origin + pt(x, y) * self.scale
     }
     fn line(&self, a: Vec2, b: Vec2, width: f32, color: Color) {
@@ -171,6 +180,40 @@ impl Layout {
                 ..Default::default()
             },
         );
+    }
+    fn body(&self) -> f32 {
+        (11.5 / self.scale).clamp(18., 23.)
+    }
+    fn fit(&self, font: &Font, label: &str, at: Vec2, size: f32, width: f32, ink: Color) {
+        let size = size.min(width * 36. / text_width(font, label, 36).max(1.));
+        self.text(font, label, at.x, at.y, size, ink);
+    }
+    fn plate(&self, r: Rect, accent: Color) {
+        self.rect(r, overlay::tint(0x061e31, 0.94));
+        self.rect(Rect::new(r.x, r.y, 4., r.h), accent);
+        self.rect(
+            Rect::new(r.x + 4., r.y, r.w - 4., 1.5),
+            overlay::tint(0xaccfde, 0.3),
+        );
+    }
+    fn option(&self, r: Rect, active: bool) {
+        self.tab(
+            r,
+            if active {
+                c(SUN)
+            } else {
+                overlay::tint(0x061f32, 0.94)
+            },
+        );
+        if active {
+            self.line(pt(r.x + 3., r.y), pt(r.x - 6., r.y + r.h), 4., c(SUN));
+            self.line(
+                pt(r.x + 10., r.y + 1.),
+                pt(r.x + r.w - 1., r.y + 1.),
+                2.,
+                c(0xffe9ac),
+            );
+        }
     }
     fn nickname(&self, font: &Font, s: &str, x: f32, y: f32, px: f32) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -302,6 +345,22 @@ impl Layout {
                 }
                 stroke(0., -11., 0., 0.);
             }
+            10 => {
+                self.ring(o, 10., 1.65, col);
+                stroke(0., -1., 0., 6.);
+                stroke(-2., -1., 0., -1.);
+                stroke(-2., 6., 2., 6.);
+                let p = self.origin + (o + pt(0., -5.)) * self.scale;
+                draw_circle(p.x, p.y, 1.5 * self.scale, col);
+            }
+            8 => {
+                stroke(0., -10., 0., 4.);
+                for sign in [-1., 1.] {
+                    stroke(0., 4., sign * 6., -2.);
+                    stroke(sign * 9., 4., sign * 9., 9.);
+                }
+                stroke(-9., 9., 9., 9.);
+            }
             7 => {
                 // Isometric building block
                 for sign in [-1., 1.] {
@@ -322,7 +381,7 @@ impl Layout {
                 stroke(0., 2., 0., 8.);
                 stroke(-5., 8., 5., 8.);
             }
-            8 => {
+            11 => {
                 // Doorway and outward arrow for the extraction route.
                 stroke(-9., -9., -9., 9.);
                 for k in [-1., 1.] {
@@ -398,7 +457,7 @@ impl Menu {
         shade_edge(
             width,
             h,
-            wash(if panel { 1. } else { 0.89 }),
+            wash(if panel { 1. } else { 0.96 }),
             wash(0.),
             false,
         );
@@ -516,9 +575,23 @@ impl Menu {
                 }
             };
             brush("武理人生", -6., 224., 88., c(0xfffcf1));
-            l.line(pt(343., 177.), pt(364., 176.), 3., c(SUN));
-            l.tab(Rect::new(373., 144., 109., 59.), c(0xc9472c));
-            brush("南湖", 380., 195., 47., WHITE);
+            // Echo the vertical gold seal on the web loading screen.
+            let gold = c(0xffdf96);
+            let corner = l.point(357., 129.);
+            let seal = Rect::new(corner.x, corner.y, 45. * l.scale, 87. * l.scale);
+            overlay::rounded(seal, 7. * l.scale, gold);
+            overlay::rounded(
+                Rect::new(
+                    corner.x + 1.8 * l.scale,
+                    corner.y + 1.8 * l.scale,
+                    41.4 * l.scale,
+                    83.4 * l.scale,
+                ),
+                5. * l.scale,
+                c(0x103144),
+            );
+            brush("南", 361., 168., 37., gold);
+            brush("湖", 361., 207., 37., gold);
             l.line(pt(4., 254.), pt(46., 254.), 1.6, c(SUN));
             l.text(
                 font,
@@ -532,6 +605,7 @@ impl Menu {
             return;
         }
         let name = match self.page {
+            About => "关于项目",
             Settings => "游戏设置",
             Routes => "校园挑战",
             Modes(_) => "选择模式",
@@ -545,6 +619,8 @@ impl Menu {
             Pause => "游戏暂停",
             Return => "返回主菜单？",
             Exit => "退出游戏？",
+            #[cfg(pro_edition)]
+            License => "卡密授权",
             Title | Workshop(_) => unreachable!(),
         };
         let y = match self.page {
@@ -552,14 +628,41 @@ impl Menu {
             Return | Exit => 296.,
             _ => 148.,
         };
-        l.text(
-            font,
-            name,
-            0.,
-            y,
-            if self.page == Pause { 62. } else { 40. },
-            WHITE,
-        );
+        if self.page == Pause {
+            l.text(font, name, 0., y, 62., WHITE);
+        } else {
+            let icon = match self.page {
+                About => 10,
+                Extraction => 9,
+                Settings => 2,
+                Guide | Notice(..) => 3,
+                Routes => 1,
+                Leaderboard => 6,
+                Majors => 7,
+                Exit => 4,
+                Update => 8,
+                Return => 5,
+                _ => 0,
+            };
+            let tint = if matches!(self.page, Return | Exit) {
+                0xffb28d
+            } else {
+                SUN
+            };
+            l.tab(Rect::new(0., y - 38., 51., 43.), c(tint));
+            l.icon(icon, 25., y - 16., c(NAVY));
+            l.text(font, name, 64., y, 38., WHITE);
+            let start = 82. + text_width(font, name, 36) * 38. / 36.;
+            if start + 30. < self.page.width() {
+                l.line(
+                    pt(start, y - 14.),
+                    pt(self.page.width() - 8., y - 14.),
+                    1.5,
+                    overlay::tint(tint, 0.6),
+                );
+                l.ring(pt(self.page.width() - 4., y - 14.), 3., 1.6, c(tint));
+            }
+        }
         if self.page == Pause {
             let reason = if paused_for_focus {
                 "切出游戏窗口，已自动暂停"
@@ -597,18 +700,47 @@ impl Menu {
         } else {
             0.
         };
-        if focus {
-            l.tab(r, c(SUN));
-            l.line(pt(r.x + 3., r.y), pt(r.x - 6., r.y + r.h), 4., c(SUN));
-            l.chevron(r.x + r.w - 34. + active, y, 1., ink);
-        } else if icon.is_none() {
-            l.tab(r, Color::new(0.11, 0.23, 0.30, 0.89));
-        }
         if let Some(id) = icon {
-            l.icon(id, r.x + 30. + active, y, ink);
-            l.text(font, name, r.x + 58. + active, y + 7.5, 22., ink);
+            let arrow = r.x + r.w - 36. + active;
+            let line = if focus { NAVY } else { 0xb5e5e7 };
+            l.option(r, focus);
+            if focus {
+                l.chevron(arrow - 9., y, 1., overlay::tint(NAVY, 0.42));
+            }
+            l.chevron(
+                arrow,
+                y,
+                1.,
+                if focus { ink } else { overlay::tint(line, 0.6) },
+            );
+            let x = r.x + 55. + active;
+            l.line(
+                pt(x, y - 10.),
+                pt(x, y + 10.),
+                1.3,
+                overlay::tint(line, 0.32),
+            );
+            l.icon(id, r.x + 31. + active, y, ink);
+            let size = if l.scale < 0.75 { 26. } else { 23. };
+            l.text(font, name, r.x + 72. + active, y + size * 0.35, size, ink);
         } else {
-            l.text(font, name, r.x + 25., y + 7., 19., ink);
+            l.option(r, focus);
+            let back = matches!(name, "返回" | "取消" | "重选模式");
+            let size = l
+                .body()
+                .max(20.)
+                .min((r.w - 48.) * 36. / text_width(font, name, 36).max(1.));
+            let cx = if back { r.x + 26. } else { r.x + r.w - 26. };
+            let arrow = if focus { ink } else { c(0x9fc6ce) };
+            l.chevron(cx, y, if back { -1. } else { 1. }, arrow);
+            l.text(
+                font,
+                name,
+                r.x + if back { 44. } else { 20. },
+                y + size * 0.36,
+                size,
+                ink,
+            );
         }
     }
     fn settings(
@@ -619,12 +751,13 @@ impl Menu {
         controls: &controls::Controls,
         music: &music::Music,
     ) {
+        let touch = controls::touch_screen();
         for (i, name) in [
             "音量",
             "背景音乐",
             "默认视角",
             "镜头跟随",
-            if controls::touch_screen() {
+            if touch {
                 "镜头灵敏度"
             } else {
                 "鼠标灵敏度"
@@ -639,46 +772,60 @@ impl Menu {
             let r = Settings.row(i);
             let y = r.y + r.h * 0.5;
             let focus = i == self.selected;
-            let tint = if focus { c(SUN) } else { c(PALE) };
+            let ink = if focus { c(NAVY) } else { WHITE };
+            let tint = if focus { ink } else { c(0x84ecd6) };
+            let size = l.body().max(20.);
             l.rect(
                 r,
                 if focus {
-                    Color::new(0.12, 0.28, 0.36, 0.97)
+                    c(SUN)
                 } else {
-                    Color::new(0.03, 0.13, 0.20, 0.84)
+                    overlay::tint(0x071f32, 0.93)
                 },
             );
             if focus {
-                l.rect(Rect::new(0., r.y, 4., r.h), c(SUN));
+                l.rect(Rect::new(-7., r.y, 4., r.h), c(SUN));
             }
-            l.text(font, name, 19., y + 7., 19., tint);
+            l.text(font, name, 17., y + size * 0.35, size, ink);
             let (v, bar) = options::current(g, controls, music, i);
             if let Some(t) = bar {
-                l.line(pt(175., y), pt(335., y), 4., c(0x557180));
-                l.line(pt(175., y), pt(175. + 160. * t, y), 4., tint);
-                let p = l.point(175. + 160. * t, y);
-                draw_circle(p.x, p.y, 6. * l.scale, tint);
+                let knob = 175. + 160. * t;
+                l.line(
+                    pt(175., y),
+                    pt(335., y),
+                    5.,
+                    if focus { c(0xd1a951) } else { c(0x436073) },
+                );
+                if t > 0. {
+                    l.line(pt(175., y), pt(knob, y), 5., tint);
+                }
+                let p = l.point(knob, y);
+                draw_circle(p.x, p.y, 8. * l.scale, tint);
+                draw_circle(p.x, p.y, 3. * l.scale, if focus { c(SUN) } else { c(NAVY) });
             }
-            l.chevron(if bar.is_some() { 152. } else { 291. }, y, -1., tint);
+            let (cx, span, arrow) = if bar.is_some() {
+                (399., 88., 152.)
+            } else {
+                (374., 136., 291.)
+            };
+            l.chevron(arrow, y, -1., tint);
             l.chevron(458., y, 1., tint);
-            let w = text_width(font, &v, 36) * 18. / 36.;
-            l.text(
-                font,
-                &v,
-                if bar.is_some() { 399. } else { 374. } - w * 0.5,
-                y + 6.,
-                18.,
-                WHITE,
-            );
+            let units = text_width(font, &v, 36).max(1.) / 36.;
+            let px = size.min(span / units);
+            l.text(font, &v, cx - units * px * 0.5, y + px * 0.35, px, tint);
         }
         let hint = if self.saved.pending() {
-            "存储不可用，设置只在本次游戏生效"
+            "设置尚未保存，正在自动重试"
         } else {
             match self.selected {
+                0 if touch => "拖动滑块调节音量，滑到最左侧静音    上限 30%",
                 0 => "P 静音    [  ] 调节音乐与骑行音效    上限 30%",
-                1 => "按 \\ 键可随时切换：南湖主题曲（默认） / 经典校歌",
+                1 if touch => "点左右箭头切换背景音乐",
+                1 => "用左右键切换，漫游时也可按 \\ 键",
+                2 if touch => "漫游时点视角切换第一人称与第三人称",
                 2 => "F1 可在漫游时随时切换视角",
                 3 => "自动跟随时，镜头会转向行进方向",
+                4 if touch => "拖动滑块，或点左右箭头微调",
                 4 => "拖动滑块，或按左右方向键微调",
                 5 => "轻柔模式只减弱镜头晃动，保留车轮和悬挂反馈",
                 6 => "流畅模式关闭动态阴影、水面倒影和实时后视镜",
@@ -688,13 +835,26 @@ impl Menu {
                 _ => "设置自动保存到本机",
             }
         };
-        l.text(font, hint, 3., 557., 15., c(PALE));
+        let accent = if self.saved.pending() {
+            c(0xffac89)
+        } else {
+            c(PALE)
+        };
+        l.plate(Rect::new(0., 536., 480., 34.), accent);
+        l.fit(font, hint, pt(14., 560.), l.body() - 1., 454., accent);
         self.button(l, font, 8, "操作指南", None);
         self.button(l, font, 9, "恢复默认", None);
         self.button(l, font, 10, "返回", None);
     }
     fn routes(&self, l: &Layout, font: &Font) {
-        l.text(font, "选好路线，再选择游玩模式", 2., 183., 16., c(PALE));
+        l.text(
+            font,
+            "选好路线，再选择游玩模式",
+            2.,
+            183.,
+            l.body(),
+            c(PALE),
+        );
         for (i, (name, detail)) in [
             (
                 "图书馆自习",
@@ -709,38 +869,33 @@ impl Menu {
             let r = Routes.row(i);
             let focus = i == self.selected;
             let col = if focus { c(NAVY) } else { WHITE };
-            l.tab(
-                r,
-                if focus {
-                    c(SUN)
-                } else {
-                    Color::new(0.04, 0.14, 0.22, 0.89)
-                },
+            l.option(r, focus);
+            let accent = if focus { col } else { c(SUN) };
+            l.text(font, &format!("{:02}", i + 1), 26., r.y + 54., 28., accent);
+            l.line(
+                pt(75., r.y + 18.),
+                pt(75., r.y + 70.),
+                1.5,
+                Color { a: 0.4, ..accent },
             );
-            l.text(
+            l.text(font, name, 96., r.y + 36., 26., col);
+            l.fit(
                 font,
-                &format!("0{}", i + 1),
-                24.,
-                r.y + 38.,
-                19.,
-                if focus { col } else { c(SUN) },
+                detail,
+                pt(96., r.y + 67.),
+                l.body(),
+                444.,
+                if focus { col } else { c(PALE) },
             );
-            l.text(font, name, 75., r.y + 37., 23., col);
-            l.text(font, detail, 75., r.y + 65., 15., col);
-            l.chevron(440., r.y + 44., 1., col);
+            l.chevron(r.w - 34., r.y + 44., 1., accent);
         }
-        l.text(
-            font,
-            if self.selected == 2 {
-                "沿金色箭头打卡，按 M 改选目标，按 T 退出计时。"
-            } else {
-                "过带时速不超过 12 km/h，终点金圈内停稳 1 秒。"
-            },
-            2.,
-            539.,
-            16.,
-            c(PALE),
-        );
+        let hint = match self.selected {
+            2 if controls::touch_screen() => "沿金色箭头打卡，点地图改选目标，在更多中结束计时。",
+            2 => "沿金色箭头打卡，按 M 改选目标，按 T 退出计时。",
+            _ => "过带时速不超过 12 km/h，终点金圈内停稳 1 秒。",
+        };
+        l.plate(Rect::new(0., 510., 600., 46.), c(0x79f1c6));
+        l.fit(font, hint, pt(19., 540.), l.body(), 564., c(PALE));
         self.button(l, font, 3, "返回", None);
     }
     fn modes(&self, l: &Layout, font: &Font, route: Option<usize>) {
@@ -754,8 +909,8 @@ impl Menu {
             font,
             &format!("{activity}    /    本轮游玩规则"),
             2.,
-            183.,
-            16.,
+            181.,
+            l.body(),
             c(PALE),
         );
         for (i, (title, first, second, icon)) in [
@@ -769,7 +924,7 @@ impl Menu {
                 PlayMode::Daily.label(),
                 "保留原有互动、碰撞、设施损坏与追捕。",
                 "留意路上的师生和小动物，靠近时请减速。",
-                1,
+                5,
             ),
             (
                 PlayMode::Invasion.label(),
@@ -783,6 +938,13 @@ impl Menu {
                 "也可选择单人搜打撤，在 8 分钟内带着物资撤离。",
                 9,
             ),
+            #[cfg(pro_edition)]
+            (
+                "畅玩模式 [Pro]",
+                "日常校园 + 奶蛙全套热武器（无奶蛙，更自由）。",
+                "Pro 卡密授权解锁，支持一键修复全校建筑与追捕。",
+                7,
+            ),
         ]
         .into_iter()
         .take(self.page.count() - 1)
@@ -793,62 +955,56 @@ impl Menu {
             let ink = if active { c(NAVY) } else { WHITE };
             let accent = if active { ink } else { c(SUN) };
             let compact = r.h < 96.;
-            l.tab(
-                r,
-                if active {
-                    c(SUN)
-                } else {
-                    Color::new(0.03, 0.13, 0.2, 0.91)
-                },
-            );
-            l.icon(icon, 34., r.y + if compact { 22. } else { 26. }, accent);
+            l.option(r, active);
+            let cy = r.y + if compact { 19. } else { 25. };
+            l.icon(icon, 34., cy, accent);
+            l.chevron(r.w - 34., cy, 1., accent);
             l.text(
                 font,
                 title,
                 60.,
-                r.y + if compact { 27. } else { 33. },
-                if compact { 21. } else { 25. },
+                r.y + if compact { 24. } else { 33. },
+                if compact { 20. } else { 25. },
                 ink,
             );
-            l.text(
+            let size = if compact {
+                (r.h / 4.).min(17.)
+            } else {
+                l.body().max(19.)
+            };
+            let detail = if active { ink } else { c(PALE) };
+            l.fit(
                 font,
                 first,
-                25.,
-                r.y + if compact { 52. } else { 66. },
-                if compact { 14.5 } else { 17. },
+                pt(25., r.y + if compact { r.h * 0.64 } else { 66. }),
+                size,
+                r.w - 54.,
                 ink,
             );
-            l.text(
+            l.fit(
                 font,
                 second,
-                25.,
-                r.y + if compact { 72. } else { 91. },
-                if compact { 13.5 } else { 16. },
-                ink,
+                pt(25., r.y + if compact { r.h - 7. } else { 94. }),
+                size,
+                r.w - 54.,
+                detail,
             );
-            l.chevron(446., r.y + if compact { 22. } else { 27. }, 1., accent);
         }
-        l.text(
-            font,
-            if route.is_none() {
-                "守卫图书馆不损失装备，搜打撤需安全撤离才能带回装备。"
-            } else {
-                "两种模式都能完成校园挑战。返回主菜单可重新选择。"
-            },
-            3.,
-            559.,
-            16.,
-            c(PALE),
-        );
+        let hint = if route.is_some() {
+            "两种模式都能完成校园挑战。返回主菜单可重新选择。"
+        } else {
+            "守卫图书馆不损失装备，搜打撤需安全撤离才能带回装备。"
+        };
+        let y = if route.is_some() { 451. } else { 563. };
+        l.fit(font, hint, pt(3., y), l.body() - 1., 590., c(PALE));
         self.button(l, font, self.page.count() - 1, "返回", None);
     }
     fn mission_picker(&self, l: &Layout, font: &Font) {
-        l.text(font, "单人    /    默认第一人称", 308., 145., 16., c(PALE));
         for mission in Mission::ALL {
             let r = mission.tab();
             let (icon, key) = match mission {
                 Mission::Defend => (9, "Q"),
-                Mission::Extract => (8, "E"),
+                Mission::Extract => (11, "E"),
             };
             let selected = mission == self.mission;
             let ink = if selected { c(MINT) } else { c(PALE) };
@@ -875,6 +1031,7 @@ impl Menu {
             self.mission
         };
         let defense = mission == Mission::Defend;
+        let touch = controls::touch_screen();
         l.rect(
             Rect::new(0., 224., 486., 305.),
             Color::new(0.03, 0.13, 0.2, 0.94),
@@ -883,11 +1040,25 @@ impl Menu {
             Mission::Defend => [
                 ("空降夺馆", "第一波先攻入图书馆，清除馆内奶蛙。"),
                 ("守住入口", "第二波起，拦住从博学广场冲上台阶的奶蛙。"),
-                ("整备阶段", "每波自动补给，按 4 / 5 / 6 加固设施。"),
+                (
+                    "整备阶段",
+                    if touch {
+                        "每波自动补给，点「装备」加固设施。"
+                    } else {
+                        "每波自动补给，按 4 / 5 / 6 加固设施。"
+                    },
+                ),
             ],
             Mission::Extract => [
                 ("限时 8 分钟", "击败至少 3 只奶蛙，拾取至少 1 个掉落包。"),
-                ("搜集物资", "靠近自动拾取，蓝箱可补给。按 M 查看地图。"),
+                (
+                    "搜集物资",
+                    if touch {
+                        "靠近自动拾取，蓝箱可补给。点「地图」查看。"
+                    } else {
+                        "靠近自动拾取，蓝箱可补给。按 M 查看地图。"
+                    },
+                ),
                 ("安全撤离", "在绿色区域停留 4 秒，受伤或离开会中断。"),
             ],
         };
@@ -904,14 +1075,20 @@ impl Menu {
         let divider = if guide { 385. } else { 353. };
         l.text(font, policy, 24., divider - 16., 16., c(ink));
         l.line(pt(24., divider), pt(460., divider), 1., c(0x426075));
-        for (i, line) in [
-            "WASD 移动   Shift 跑   Ctrl 蹲   左键开火   按住右键瞄准",
-            "1 主武器   2 狙击   3 刀   F 检视   R 换弹   H 急救   F1 视角",
-            "轻按空格跳跃，前进时按住空格翻越矮障碍。",
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let instructions = if touch {
+            [
+                "左手摇杆移动，右手滑动转向，按住下蹲可蹲行。",
+                "点「装备」切换或检视，点「急救」使用急救包。",
+                "轻点跳跃，前进时按住跳跃可翻越矮障碍。",
+            ]
+        } else {
+            [
+                "WASD 移动   Shift 跑   Ctrl 蹲   左键开火   按住右键瞄准",
+                "1 主武器   2 狙击   3 刀   F 检视   R 换弹   H 急救   F1 视角",
+                "轻按空格跳跃，前进时按住空格翻越矮障碍。",
+            ]
+        };
+        for (i, line) in instructions.into_iter().enumerate() {
             let y = if guide {
                 426. + i as f32 * 34.
             } else {
@@ -934,7 +1111,17 @@ impl Menu {
                 },
                 None,
             );
-            self.button(l, font, 1, "仓库商店  B", None);
+            self.button(
+                l,
+                font,
+                1,
+                if touch {
+                    "仓库商店"
+                } else {
+                    "仓库商店  B"
+                },
+                None,
+            );
             self.button(l, font, 2, "返回", None);
             let bag = if defense {
                 g.store.defense_bag()
@@ -1016,69 +1203,58 @@ impl Menu {
                     "单击右键持续开镜，T / 中键切换红外热成像（滚轮调倍率）。"
                 },
             ],
+            #[cfg(pro_edition)]
+            PlayMode::Freeplay => [
+                "基于日常校园移除奶蛙，保留全套 8 把奶蛙模式热武器与载具。",
+                "支持真实建筑坍塌、爆破击飞、设施破坏与警车追捕升级。",
+                "按 1-8 切枪，0 切回徒手，K 一键修复全校建筑并清空通缉。",
+            ],
             PlayMode::Daily => [
                 "本模式包含虚构的冲突、受伤和追捕情节。",
                 "攻击或驾车撞到行人会造成伤害，并可能引发追捕。",
                 "车辆也可能损坏设施。请勿在现实中模仿危险行为。",
             ],
         };
-        l.rect(
-            Rect::new(0., 182., 486., 327.),
-            Color::new(0.03, 0.13, 0.2, 0.91),
-        );
-        l.rect(Rect::new(0., 182., 4., 327.), c(SUN));
-        l.text(font, "本轮说明", 24., 222., 21., c(SUN));
+        let touch = controls::touch_screen();
+        let size = l.body().max(19.);
+        l.plate(Rect::new(0., 182., 600., 195.), c(SUN));
+        l.text(font, "本轮说明", 24., 220., 24., c(SUN));
         for (i, text) in lines.iter().enumerate() {
-            l.text(font, text, 24., 259. + i as f32 * 31., 16., WHITE);
+            let y = 261. + i as f32 * 43.;
+            l.ring(pt(29., y - 7.), 4., 2., c(SUN));
+            l.fit(font, text, pt(48., y), size, 534., WHITE);
         }
-        l.line(pt(24., 350.), pt(460., 350.), 1., c(0x426075));
+        let mint = c(0x79f1c6);
+        l.plate(Rect::new(0., 389., 600., 143.), mint);
+        let (heading, first, second) = if mode == PlayMode::Invasion {
+            if touch {
+                (
+                    "守卫南湖    /    虚构事件",
+                    "左手移动，右手滑动转向，点技能选择专业技或合击。",
+                    "点下方切换武器或换弹，弹药用完后可找补给箱。",
+                )
+            } else {
+                (
+                    "守卫南湖    /    虚构事件",
+                    "WASD 移动  C/F/X 载具  M 地图  F1 视角  F4 光影  U 辅瞄",
+                    "左键开火  右键开关镜  T/中键红外(滚轮缩放)  E 净化/技  Q 合击",
+                )
+            }
+        } else {
+            (
+                "一起爱护南湖校园",
+                "尊重师生，善待动物，爱护公共设施。",
+                "骑行和驾车请减速礼让，遇到冲突先沟通、求助。",
+            )
+        };
+        l.text(font, heading, 24., 427., 23., mint);
+        l.fit(font, first, pt(24., 469.), size, 552., WHITE);
+        l.fit(font, second, pt(24., 508.), size, 552., WHITE);
         if mode == PlayMode::Invasion {
-            l.text(font, "守卫南湖    /    虚构事件", 24., 389., 21., c(SUN));
-            l.text(
-                font,
-                if controls::touch_screen() {
-                    "左手移动，右手滑动转向，点技能选择专业技或合击。"
-                } else {
-                    "WASD 移动  C/F/X 载具  M 地图  F1 视角  F4 光影  U 辅瞄"
-                },
-                24.,
-                427.,
-                14.,
-                WHITE,
-            );
-            l.text(
-                font,
-                if controls::touch_screen() {
-                    "点下方切换武器或换弹，弹药用完后可找补给箱。"
-                } else {
-                    "左键开火  右键开关镜  T/中键红外(滚轮缩放)  E 净化/技  Q 合击"
-                },
-                24.,
-                462.,
-                13.5,
-                WHITE,
-            );
             self.button(l, font, 0, "挑选专业", None);
             self.button(l, font, 1, "重选模式", None);
             return;
         }
-        l.text(font, "一起爱护南湖校园", 24., 389., 21., c(SUN));
-        l.text(
-            font,
-            "尊重师生，善待动物，爱护公共设施。",
-            24.,
-            427.,
-            17.,
-            WHITE,
-        );
-        l.text(
-            font,
-            "骑行和驾车请减速礼让，遇到冲突先沟通、求助。",
-            24.,
-            462.,
-            17.,
-            WHITE,
-        );
         self.button(l, font, 0, "我知道了，出发", None);
         self.button(l, font, 1, "重选模式", None);
     }
@@ -1117,14 +1293,23 @@ impl Menu {
         } else {
             rows
         };
+        self.guide_rows(l, font, &rows);
+    }
+    fn guide_rows(&self, l: &Layout, font: &Font, rows: &[(&str, &str)]) {
+        let step = (389. / rows.len() as f32).min(43.);
         for (i, (keys, help)) in rows.iter().enumerate() {
-            let y = 200. + i as f32 * 41.;
+            let y = 172. + step * i as f32;
+            let base = y + step * 0.5 + 6.;
             l.rect(
-                Rect::new(0., y - 26., 490., 38.),
-                Color::new(0.03, 0.13, 0.2, 0.71),
+                Rect::new(0., y, 600., step - 2.),
+                overlay::tint(0x071f32, 0.95),
             );
-            l.text(font, keys, 14., y, 16., c(SUN));
-            l.text(font, help, 176., y, 17., WHITE);
+            l.rect(
+                Rect::new(0., y, 187., step - 2.),
+                overlay::tint(0x1b3e52, 0.96),
+            );
+            l.fit(font, keys, pt(13., base), l.body(), 162., c(SUN));
+            l.fit(font, help, pt(201., base), l.body(), 386., WHITE);
         }
         self.button(l, font, 0, "返回", None);
     }
@@ -1134,18 +1319,12 @@ impl Menu {
         let selected_major = &invasion::majors::MAJORS[base + self.major_slot];
         let tint = c(g.tint);
 
-        l.text(
-            font,
-            if controls::touch_screen() {
-                "点击左右切换学科，选好专业后加入守卫队。"
-            } else {
-                "左右或 Q/E 切换 10 大学科类，挑选你的参战专业（共 80 个）"
-            },
-            2.,
-            174.,
-            15.,
-            c(PALE),
-        );
+        let tip = if controls::touch_screen() {
+            "点左右箭头切换学科，点专业直接加入。"
+        } else {
+            "Q / E 切换学科，方向键选择专业，回车加入。"
+        };
+        l.fit(font, tip, pt(2., 174.), 19., 496., c(PALE));
 
         // Row 0: discipline category switcher bar.
         let bar = Majors.row(0);
@@ -1184,12 +1363,12 @@ impl Menu {
             19.,
             if bar_focus { c(SUN) } else { WHITE },
         );
-        l.text(
+        l.fit(
             font,
-            &format!("普攻：{}", g.weapon),
-            336.,
-            bar.y + 28.,
-            15.,
+            &format!("普攻  {}", g.weapon),
+            pt(324., bar.y + 29.),
+            17.,
+            142.,
             tint,
         );
 
@@ -1214,44 +1393,53 @@ impl Menu {
                 if active { c(NAVY) } else { tint },
             );
             let ink = if active { c(NAVY) } else { WHITE };
-            let px = if m.name.chars().count() > 9 { 14. } else { 16. };
-            l.text(font, m.name, r.x + 14., r.y + 27., px, ink);
+            l.fit(
+                font,
+                m.name,
+                pt(r.x + 14., r.y + 29.),
+                l.body().min(20.),
+                216.,
+                ink,
+            );
         }
 
         // Detail preview card for the currently selected major.
         let panel_rect = Rect::new(0., 440., 504., 128.);
-        l.rect(panel_rect, Color::new(0.025, 0.11, 0.18, 0.94));
-        l.rect(Rect::new(0., 440., 5., 128.), tint);
-        l.text(font, selected_major.name, 18., 471., 21., WHITE);
-        l.text(
+        l.plate(panel_rect, tint);
+        l.fit(font, selected_major.name, pt(18., 471.), 22., 466., WHITE);
+        l.fit(
             font,
             &format!("{}  ·  {}", g.weapon, g.style),
-            18.,
-            498.,
-            15.,
+            pt(18., 498.),
+            17.,
+            466.,
             tint,
         );
-        l.text(
+        let key = if controls::touch_screen() {
+            "专业技"
+        } else {
+            "E 技能"
+        };
+        l.fit(
             font,
             &format!(
-                "E 技能：{}  （冷却 {} 秒）",
+                "{key}  {}    冷却 {} 秒",
                 selected_major.skill, selected_major.cd
             ),
-            18.,
-            524.,
-            15.,
+            pt(18., 524.),
+            17.,
+            466.,
             c(SUN),
         );
         let [line_a, line_b] = selected_major.lines();
-        l.text(
+        l.fit(
             font,
-            &format!("效果：{line_a}；{line_b}"),
-            18.,
-            550.,
-            14.,
+            &format!("{line_a}  ·  {line_b}"),
+            pt(18., 550.),
+            17.,
+            466.,
             c(PALE),
         );
-
         self.button(l, font, 9, "加入守卫队", None);
         self.button(l, font, 10, "返回", None);
     }
@@ -1260,6 +1448,8 @@ impl Menu {
         if r.x + r.w > l.local(pt(l.w, 0.)).x - 8. {
             return;
         }
+        let touch = controls::touch_screen();
+        let open = if touch { "点击查看" } else { "点击或 U" };
         let (msg, bar_col, txt_col) = match (self.updater.state(), self.updater.download_state()) {
             (_, update::DownloadState::ReadyToInstall { .. }) => {
                 ("更新已就绪 · 点击安装重启".to_owned(), 0x79f1c6, 0x79f1c6)
@@ -1284,12 +1474,12 @@ impl Menu {
                 ("正在校验安装包 SHA-256…".to_owned(), 0x6da9bd, 0xdcecf1)
             }
             (update::UpdateState::Available(info), _) if info.forced => (
-                format!("强制更新 v{} · 点击或 U", info.version_name),
+                format!("强制更新 v{} · {open}", info.version_name),
                 0xff5c48,
                 0xffe2dc,
             ),
             (update::UpdateState::Available(info), _) => (
-                format!("发现新版本 v{} · 点击或 U", info.version_name),
+                format!("发现新版本 v{} · {open}", info.version_name),
                 SUN,
                 SUN,
             ),
@@ -1299,24 +1489,34 @@ impl Menu {
                 0xdcecf1,
             ),
             (update::UpdateState::UpToDate { .. }, _) => (
-                format!("v{} · 云端已是最新 · U", update::APP_VERSION_NAME),
+                format!(
+                    "v{} · 云端已是最新{}",
+                    update::APP_VERSION_NAME,
+                    if touch { "" } else { " · U" }
+                ),
                 0x5be3b6,
                 0xdcecf1,
             ),
-            (update::UpdateState::Maintenance, _) => (
-                "云端维护通知 · 点击或 U 查看".to_owned(),
-                0xffb24c,
-                0xffe5b8,
-            ),
+            (update::UpdateState::Maintenance, _) => {
+                (format!("云端维护通知 · {open}"), 0xffb24c, 0xffe5b8)
+            }
             (update::UpdateState::Idle | update::UpdateState::Offline, _) => (
-                format!("v{} · 按 U 检查云端更新", update::APP_VERSION_NAME),
+                format!(
+                    "v{} · {}检查云端更新",
+                    update::APP_VERSION_NAME,
+                    if touch { "点击" } else { "按 U " }
+                ),
                 0x6c8799,
                 0xdcecf1,
             ),
         };
-        l.tab(r, Color::new(0.02, 0.1, 0.16, 0.84));
-        l.rect(Rect::new(r.x + 8., r.y + 8., 4., r.h - 16.), c(bar_col));
-        l.text(font, &msg, r.x + 22., r.y + 26., 15., c(txt_col));
+        l.tab(r, overlay::tint(NAVY, 0.92));
+        let dot = l.point(r.x + 23., r.y + 20.);
+        draw_circle(dot.x, dot.y, 8. * l.scale, overlay::tint(bar_col, 0.18));
+        draw_circle(dot.x, dot.y, 4. * l.scale, c(bar_col));
+        let size = (36. * (r.w - 66.) / text_width(font, &msg, 36).max(1.)).min(16.);
+        l.text(font, &msg, r.x + 38., r.y + 26., size, c(txt_col));
+        l.chevron(r.x + r.w - 23., r.y + 20., 1., c(PALE));
     }
     fn title_notice_capsule(
         &self,
@@ -1332,7 +1532,7 @@ impl Menu {
             return;
         };
         let accent = notice_accent(&ann.icon);
-        l.tab(r, Color::new(0.02, 0.1, 0.16, 0.86));
+        l.tab(r, overlay::tint(NAVY, 0.92));
         l.rect(Rect::new(r.x + 8., r.y + 9., 4., r.h - 18.), c(accent));
         let total = self.updater.announcements().len();
         let title_max_w = if total > 1 { r.w - 72. } else { r.w - 36. };
@@ -1356,19 +1556,36 @@ impl Menu {
                 l.text(cloud_font, line, r.x + 22., r.y + 43., 12., c(PALE));
             }
         } else {
-            l.text(font, "点击查看详情 · U", r.x + 22., r.y + 43., 12., c(PALE));
+            l.text(
+                font,
+                if controls::touch_screen() {
+                    "点击查看详情"
+                } else {
+                    "点击查看详情 · U"
+                },
+                r.x + 22.,
+                r.y + 43.,
+                12.,
+                c(PALE),
+            );
         }
     }
     fn update_page(&self, l: &Layout, font: &Font, cloud_font: &Font, has_cloud_font: bool) {
         let card = Rect::new(0., 176., 486., 340.);
-        l.rect(card, Color::new(0.03, 0.13, 0.2, 0.92));
-        l.rect(Rect::new(0., 176., 4., 340.), c(SUN));
+        l.plate(card, c(SUN));
         l.text(
             font,
-            &format!(
-                "当前版本：v{}   ·   流年 App 云端",
-                update::APP_VERSION_NAME
-            ),
+            &if cfg!(pro_edition) {
+                format!(
+                    "当前版本：v{} Pro   ·   专享更新通道",
+                    update::APP_VERSION_NAME
+                )
+            } else {
+                format!(
+                    "当前版本：v{}   ·   流年 App 云端",
+                    update::APP_VERSION_NAME
+                )
+            },
             24.,
             208.,
             17.,
@@ -1413,8 +1630,8 @@ impl Menu {
                 c(PALE),
             ),
         };
-        l.text(font, &status, 24., 242., 18., sub_col);
-        l.text(font, &detail, 24., 270., 13., WHITE);
+        l.fit(font, &status, pt(24., 244.), 22., 438., sub_col);
+        l.fit(font, &detail, pt(24., 274.), 17., 438., WHITE);
 
         match self.updater.download_state() {
             update::DownloadState::Downloading {
@@ -1482,22 +1699,13 @@ impl Menu {
                 }
             }
             update::DownloadState::Idle => {
-                l.text(
-                    font,
-                    "Cloudflare 8 线程 HTTP Range 分片加速  ·  SHA-256 校验",
-                    24.,
-                    306.,
-                    13.,
-                    c(0x79f1c6),
-                );
-                l.text(
-                    font,
-                    "更新渠道：stable  ·  仅访问公开接口，不含管理密钥",
-                    24.,
-                    332.,
-                    12.5,
-                    c(PALE),
-                );
+                let tip = if cfg!(target_arch = "wasm32") {
+                    "重新打开在线游玩入口，进入最新版本。"
+                } else {
+                    "下载完成后会自动校验安装包，再确认重启。"
+                };
+                l.rect(Rect::new(20., 296., 446., 40.), c(0x123849));
+                l.fit(font, tip, pt(30., 322.), 17., 426., c(0x88efce));
             }
         }
 
@@ -1511,7 +1719,7 @@ impl Menu {
 
         if let Some(ann) = active_ann {
             let accent = notice_accent(&ann.icon);
-            l.text(font, "云端公告", 24., 384., 14., c(accent));
+            l.text(font, "云端公告", 24., 384., 18., c(accent));
             if announcements.len() > 1 {
                 let hint = format!(
                     "{}/{}  ·  ←/→ 切换",
@@ -1525,65 +1733,53 @@ impl Menu {
                 flush_cloud_glyphs(&format!("{}{}…", ann.title, ann.body));
             }
             let body_y = if !ann.title.is_empty() {
-                if let Some(t) = wrap_lines(cloud_font, &ann.title, 15., 438., 1).first() {
-                    l.text(cloud_font, t, 24., 412., 15., c(SUN));
+                if let Some(t) = wrap_lines(cloud_font, &ann.title, 18., 438., 1).first() {
+                    l.text(cloud_font, t, 24., 412., 18., c(SUN));
                 }
                 436.
             } else {
                 414.
             };
-            for (i, line) in wrap_lines(cloud_font, &ann.body, 13., 438., 4)
+            for (i, line) in wrap_lines(cloud_font, &ann.body, 16., 438., 4)
                 .into_iter()
                 .enumerate()
             {
-                l.text(cloud_font, &line, 24., body_y + i as f32 * 20., 13., WHITE);
+                l.text(cloud_font, &line, 24., body_y + i as f32 * 20., 16., WHITE);
             }
         } else if !maint_msg.is_empty() {
-            l.text(font, "维护公告", 24., 384., 14., c(0xffb24c));
+            l.text(font, "维护公告", 24., 384., 18., c(0xffb24c));
             if has_cloud_font {
                 flush_cloud_glyphs(&format!("{maint_msg}…"));
             }
-            for (i, line) in wrap_lines(cloud_font, maint_msg, 13., 438., 4)
+            for (i, line) in wrap_lines(cloud_font, maint_msg, 16., 438., 4)
                 .into_iter()
                 .enumerate()
             {
-                l.text(cloud_font, &line, 24., 414. + i as f32 * 22., 13., WHITE);
+                l.text(cloud_font, &line, 24., 414. + i as f32 * 22., 16., WHITE);
             }
         } else if !changelog.is_empty() {
-            l.text(font, "更新内容", 24., 384., 14., c(0x79f1c6));
+            l.text(font, "更新内容", 24., 384., 18., c(0x79f1c6));
             if has_cloud_font {
                 flush_cloud_glyphs(&format!("{changelog}…"));
             }
-            for (i, line) in wrap_lines(cloud_font, changelog, 13., 438., 4)
+            for (i, line) in wrap_lines(cloud_font, changelog, 16., 438., 4)
                 .into_iter()
                 .enumerate()
             {
-                l.text(cloud_font, &line, 24., 414. + i as f32 * 22., 13., WHITE);
+                l.text(cloud_font, &line, 24., 414. + i as f32 * 22., 16., WHITE);
             }
         } else {
-            l.text(font, "云端公告与更新内容", 24., 384., 14., c(SUN));
-            for (i, line) in wrap_lines(
-                font,
-                "云端公告：暂无新通知（已接入流年 App 云控通知中心）",
-                13.,
-                438.,
-                2,
-            )
-            .into_iter()
-            .enumerate()
-            {
-                l.text(font, &line, 24., 416. + i as f32 * 22., 13., c(PALE));
-            }
+            l.text(font, "云端公告与更新内容", 24., 384., 18., c(SUN));
+            l.text(font, "暂无新公告", 24., 424., 19., c(PALE));
             l.text(
                 font,
-                "官方页面：app.liunianai.cn/apps/wuli-life-nanhu",
+                "app.liunianai.cn/apps/wuli-life-nanhu",
                 24.,
-                474.,
-                12.,
-                c(0x8aa3b2),
+                483.,
+                15.,
+                c(0xb6cfdc),
             );
         }
-
         let (btn0, btn1) = match (self.updater.state(), self.updater.download_state()) {
             (_, update::DownloadState::ReadyToInstall { .. }) => ("安装并重启", "打开目录"),
             (_, update::DownloadState::Downloading { .. } | update::DownloadState::Verifying) => {
@@ -1632,11 +1828,9 @@ impl Menu {
                 lb.next_change.chars().take(16).collect::<String>()
             )
         };
-        l.text(font, &hint, 406., 206., 13., c(0x79f1c6));
-
-        let card = Rect::new(0., 234., 660., 332.);
-        l.rect(card, Color::new(0.03, 0.13, 0.2, 0.92));
-        l.rect(Rect::new(0., 234., 4., 332.), c(SUN));
+        l.rect(Rect::new(404., 178., 256., 44.), overlay::tint(NAVY, 0.94));
+        l.fit(font, &hint, pt(416., 206.), 17., 232., c(0x79f1c6));
+        l.plate(Rect::new(0., 234., 660., 332.), c(SUN));
 
         let name_line = match &lb.draft {
             Some(draft) => format!(
@@ -1658,50 +1852,65 @@ impl Menu {
             let pos = l.point(77., 268.);
             macroquad::miniquad::window::set_ime_position(pos.x as i32, pos.y as i32);
         }
-        l.nickname(cloud_font, &name_line, 18., 263., 14.);
+        l.nickname(
+            cloud_font,
+            &name_line,
+            18.,
+            263.,
+            if editing { 14. } else { 17. },
+        );
         let id_str = format!("身份：{}", lb.identity_label());
-        let id_w = text_width(font, &id_str, 36) * 13. / 36.;
-        l.text(
+        let id_w = text_width(font, &id_str, 36) * 16. / 36.;
+        l.fit(
             font,
             &id_str,
-            (644. - id_w).max(340.),
-            263.,
-            13.,
+            pt((644. - id_w).max(340.), 263.),
+            16.,
+            304.,
             c(if lb.has_submit_auth() {
                 0x79f1c6
             } else {
                 0xffb24c
             }),
         );
-        l.rect(
-            Rect::new(16., 278., 628., 1.),
-            Color::new(0.45, 0.62, 0.72, 0.45),
-        );
-
-        l.text(font, "排名", 22., 300., 12.5, c(PALE));
-        l.text(font, "玩家昵称", 80., 300., 12.5, c(PALE));
-        l.text(font, "成绩", 292., 300., 12.5, c(PALE));
-        l.text(font, "详情", 418., 300., 12.5, c(PALE));
-
-        if lb.loading && lb.entries.is_empty() {
-            l.text(font, "正在拉取云端排行榜…", 248., 416., 16., c(PALE));
-        } else if !lb.error.is_empty() && lb.entries.is_empty() {
-            if has_cloud_font {
-                flush_cloud_glyphs(&lb.error);
-            }
-            l.text(cloud_font, &lb.error, 24., 416., 14., c(0xff856e));
-        } else if lb.entries.is_empty() {
-            l.text(
-                font,
-                "暂无上榜记录，快来拿下榜首！",
-                214.,
-                416.,
-                16.,
-                c(PALE),
+        if lb.entries.is_empty() {
+            let (message, ink, face) = if lb.loading {
+                ("正在拉取云端排行榜…", c(PALE), font)
+            } else if !lb.error.is_empty() {
+                if has_cloud_font {
+                    flush_cloud_glyphs(&lb.error);
+                }
+                (lb.error.as_str(), c(0xffb89f), cloud_font)
+            } else {
+                ("暂无上榜记录，快来拿下榜首！", c(PALE), font)
+            };
+            l.rect(
+                Rect::new(16., 280., 628., 233.),
+                overlay::tint(0x143349, 0.85),
             );
+            l.ring(pt(330., 365.), 28., 2., c(SUN));
+            l.icon(6, 330., 365., c(SUN));
+            let size = 23_f32.min(580. * 36. / text_width(face, message, 36).max(1.));
+            let x = 330. - text_width(face, message, 36) * size / 72.;
+            l.text(face, message, x, 442., size, ink);
         } else {
+            l.rect(Rect::new(16., 276., 628., 29.), c(0x1b3c51));
+            for (label, x) in [
+                ("排名", 22.),
+                ("玩家昵称", 80.),
+                ("成绩", 292.),
+                ("详情", 418.),
+            ] {
+                l.text(font, label, x, 297., 16., c(PALE));
+            }
             for (idx, row) in lb.entries.iter().take(10).enumerate() {
-                let y = 322. + idx as f32 * 21.;
+                let y = 322. + idx as f32 * 22.;
+                if idx % 2 == 1 {
+                    l.rect(
+                        Rect::new(16., y - 16., 628., 22.),
+                        overlay::tint(0x244961, 0.42),
+                    );
+                }
                 if lb
                     .my_standing
                     .as_ref()
@@ -1718,7 +1927,14 @@ impl Menu {
                     3 => 0xe0a16b,
                     _ => 0xb9cdd6,
                 };
-                l.text(font, &format!("#{}", row.rank), 22., y, 13.5, c(rank_col));
+                l.fit(
+                    font,
+                    &format!("#{}", row.rank),
+                    pt(22., y),
+                    18.,
+                    52.,
+                    c(rank_col),
+                );
                 let who = &row.display_name;
                 let detail = match lb.board {
                     leaderboard::BoardKey::InvasionScore => {
@@ -1739,10 +1955,12 @@ impl Menu {
                 if has_cloud_font {
                     flush_cloud_glyphs(&format!("{who}{detail}"));
                 }
-                l.nickname(cloud_font, who, 80., y, 13.5);
+                // Browser nicknames use the system font, with up to one em per character.
+                let name_size = (198. / who.chars().count().max(1) as f32).min(18.);
+                l.nickname(cloud_font, who, 80., y, name_size);
                 let score_str = leaderboard::format_score(lb.board, row.score_value);
-                l.text(font, &score_str, 292., y, 13.5, c(SUN));
-                l.text(cloud_font, &detail, 418., y, 12.5, c(PALE));
+                l.fit(font, &score_str, pt(292., y), 18., 116., c(SUN));
+                l.fit(cloud_font, &detail, pt(418., y), 18., 222., c(PALE));
             }
         }
 
@@ -1788,7 +2006,18 @@ impl Menu {
         if has_cloud_font {
             flush_cloud_glyphs(&foot_msg);
         }
-        l.text(cloud_font, &foot_msg, 18., 553., 12.5, c(foot_col));
+        if lb.entries.is_empty() && !lb.error.is_empty() && foot_msg == lb.error {
+            l.text(
+                font,
+                "连接恢复后，点刷新重新加载榜单",
+                18.,
+                555.,
+                17.,
+                c(PALE),
+            );
+        } else {
+            l.fit(cloud_font, &foot_msg, pt(18., 555.), 17., 624., c(foot_col));
+        }
 
         self.button(
             l,
@@ -1824,21 +2053,26 @@ impl Menu {
     ) {
         let cloud_font = notice_font.unwrap_or(font);
         let has_cloud_font = notice_font.is_some();
-        let l = Layout::new();
+        let l = Layout::new(self.page);
         clear_background(c(NAVY));
         self.background(&l);
         if let Some(depot) = &self.depot {
+            #[cfg(target_arch = "wasm32")]
+            crate::controls::nanhu_touch(-8);
             depot.draw(font, g);
             return;
         }
         if let Workshop(mode) = self.page {
             #[cfg(target_arch = "wasm32")]
-            crate::controls::nanhu_touch(-2);
+            crate::controls::nanhu_touch(-6);
             g.draw_workshop_menu(font, mode);
             return;
         }
         if self.page == Title {
             self.summer(&l, g.calm);
+        }
+        if matches!(self.page, Return | Exit) {
+            l.plate(Rect::new(-22., 224., 504., 270.), c(0xffb28d));
         }
         self.school(&l, font);
         self.heading(&l, font, g, controls.paused_for_focus);
@@ -1852,6 +2086,7 @@ impl Menu {
                         ("云端排行榜", 6),
                         ("游戏设置", 2),
                         ("创意工坊", 7),
+                        ("关于项目", 10),
                         ("退出游戏", 4),
                     ]
                 } else {
@@ -1862,12 +2097,14 @@ impl Menu {
                         ("", 0),
                         ("", 0),
                         ("", 0),
+                        ("", 0),
                     ]
                 };
                 for (i, (s, id)) in items.iter().take(self.page.count()).enumerate() {
                     self.button(&l, font, i, s, Some(*id));
                 }
             }
+            About => self.about(&l, font),
             Settings => self.settings(&l, font, g, controls, music),
             Routes => self.routes(&l, font),
             Modes(route) => self.modes(&l, font, route),
@@ -1876,25 +2113,18 @@ impl Menu {
             Majors => self.majors(&l, font),
             Update => self.update_page(&l, font, cloud_font, has_cloud_font),
             Leaderboard => self.leaderboard_page(&l, font, cloud_font, has_cloud_font, g),
+            #[cfg(pro_edition)]
+            License => pro_hook::draw_license_page(font, self.selected, l.origin, l.scale),
             Guide if self.from == Pause && g.mode == PlayMode::Invasion && g.raid.extracting() => {
                 self.extraction(&l, font, g);
             }
             Guide if self.from == Pause && g.mode == PlayMode::Invasion => {
-                for (i, (name, desc)) in invasion::GUIDE.iter().enumerate() {
-                    let y = 200. + i as f32 * 41.;
-                    l.rect(
-                        Rect::new(0., y - 26., 490., 38.),
-                        Color::new(0.03, 0.13, 0.2, 0.85),
-                    );
-                    l.text(font, name, 14., y, 16., c(SUN));
-                    l.text(font, desc, 176., y, 16., WHITE);
-                }
-                self.button(&l, font, 0, "返回", None);
+                self.guide_rows(&l, font, &invasion::GUIDE);
             }
             Guide => self.guide(&l, font, self.from == Pause && g.sightseeing()),
             Return | Exit => {
                 let home = self.page == Return;
-                l.text(
+                l.fit(
                     font,
                     if home && g.mode == PlayMode::Invasion && g.raid.defending() {
                         "结束本局将中止图书馆守卫，仓库装备会保留。"
@@ -1905,18 +2135,18 @@ impl Menu {
                     } else {
                         "将关闭武理人生-南湖。"
                     },
-                    2.,
-                    345.,
-                    19.,
+                    pt(2., 345.),
+                    23.,
+                    440.,
                     WHITE,
                 );
-                l.text(
+                l.fit(
                     font,
                     "校园徽章、已保存的最佳成绩和设置会保留。",
-                    2.,
-                    376.,
-                    16.,
-                    c(PALE),
+                    pt(2., 382.),
+                    20.,
+                    440.,
+                    c(0x93f3d7),
                 );
                 self.button(&l, font, 0, "取消", None);
                 self.button(
@@ -1935,6 +2165,8 @@ impl Menu {
         #[cfg(target_arch = "wasm32")]
         if crate::controls::nanhu_touch(match self.page {
             Title => -1,
+            About => -7,
+            Extraction => -9,
             Guide => -5,
             _ => -2,
         }) != 0
@@ -1955,6 +2187,14 @@ impl Menu {
             self.title_notice_capsule(&l, font, cloud_font, has_cloud_font);
             l.key(font, "U", 248., 658., 25.);
             l.text(font, "版本更新", 282., 676., 15., WHITE);
+            #[cfg(pro_edition)]
+            {
+                l.key(font, "K", 360., 658., 25.);
+                l.text(font, "卡密授权", 394., 676., 15., c(SUN));
+                l.key(font, "B", 472., 658., 25.);
+                l.text(font, "排行榜", 506., 676., 15., c(0x79f1c6));
+            }
+            #[cfg(not(pro_edition))]
             {
                 l.key(font, "B", 360., 658., 25.);
                 l.text(font, "排行榜", 394., 676., 15., c(0x79f1c6));

@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Session-independent equipment. A plan reserves nothing until deployment.
 //! All numbers are game balance values in this single-player mode.
 use crate::wardrobe::{GLOVES, SKINS};

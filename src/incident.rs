@@ -195,6 +195,74 @@ fn floor(p: Vec2) -> f32 {
     traversal::surface_height(p, 99.) + street::ground(p)
 }
 
+#[cfg(pro_edition)]
+fn segment_hits_cylinder(
+    a: Vec3,
+    b: Vec3,
+    center_xz: Vec2,
+    base_y: f32,
+    top_y: f32,
+    radius: f32,
+) -> Option<Vec3> {
+    let ab_xz = b.xz() - a.xz();
+    let len_sq = ab_xz.length_squared();
+    let t = if len_sq > 1e-6 {
+        ((center_xz - a.xz()).dot(ab_xz) / len_sq).clamp(0., 1.)
+    } else {
+        1.0
+    };
+    let q = a.lerp(b, t);
+    (q.xz().distance(center_xz) <= radius && q.y >= base_y && q.y <= top_y).then_some(q)
+}
+
+#[cfg(pro_edition)]
+#[allow(clippy::too_many_arguments)]
+fn ray_hits_cylinder_fp(
+    ray_o: Vec3,
+    ray_d: Vec3,
+    min_t: f32,
+    max_t: f32,
+    center_xz: Vec2,
+    base_y: f32,
+    top_y: f32,
+    radius: f32,
+) -> Option<(f32, Vec3)> {
+    let ox = ray_o.x - center_xz.x;
+    let oz = ray_o.z - center_xz.y;
+    let dx = ray_d.x;
+    let dz = ray_d.z;
+    let a = dx * dx + dz * dz;
+    let (mut t0, mut t1) = if a > 1e-6 {
+        let b = ox * dx + oz * dz;
+        let c = ox * ox + oz * oz - radius * radius;
+        let disc = b * b - a * c;
+        if disc < 0. {
+            return None;
+        }
+        let s = disc.sqrt();
+        ((-b - s) / a, (-b + s) / a)
+    } else if ox * ox + oz * oz <= radius * radius {
+        (min_t, max_t)
+    } else {
+        return None;
+    };
+    if ray_d.y.abs() > 1e-6 {
+        let ty0 = (base_y - ray_o.y) / ray_d.y;
+        let ty1 = (top_y - ray_o.y) / ray_d.y;
+        t0 = t0.max(ty0.min(ty1));
+        t1 = t1.min(ty0.max(ty1));
+    } else if ray_o.y < base_y || ray_o.y > top_y {
+        return None;
+    }
+    let lo = t0.max(min_t);
+    let hi = t1.min(max_t);
+    if lo > hi {
+        return None;
+    }
+    let t_aim = (lo + hi) * 0.5;
+    Some((t_aim, ray_o + ray_d * t_aim))
+}
+
 // The broad map protects building envelopes. Local, oriented colliders
 // also catch glass, fences and doors which have no map footprint.
 #[derive(Clone, Copy)]
@@ -651,6 +719,33 @@ impl Pursuit {
             * if weapon == Weapon::Stick { 0.42 } else { 0.18 };
         true
     }
+    #[cfg(pro_edition)]
+    fn take_gunshot(&mut self, origin: Vec2, damage: f32, explosive: bool) -> bool {
+        if self.caught > 0. || self.health <= 0. {
+            return false;
+        }
+        self.health = (self.health - damage).max(0.);
+        if self.armed {
+            self.return_fire = true;
+        }
+        self.stun = if self.health <= 0. {
+            2.4
+        } else if explosive {
+            0.95
+        } else if self.armed {
+            0.36
+        } else {
+            0.58
+        };
+        self.guard_attack = 0.;
+        self.guard_attack_hit = false;
+        self.repath = 0.;
+        self.next = self.way.len();
+        self.hit_flash = 0.18;
+        self.recoil =
+            (self.guard - origin).normalize_or_zero() * if explosive { 0.85 } else { 0.30 };
+        true
+    }
     fn foot_speed(&self) -> f32 {
         if self.armed {
             5.15 + self.tier as f32 * 0.8
@@ -729,10 +824,11 @@ impl Pursuit {
     }
     pub fn draw_ui(&self, font: &Font, health: f32, weapon: Weapon) {
         let x = screen_width() * 0.5;
-        if self.caught >= 0.64 {
+        if self.caught >= RESTART_READY {
             end_screen(
                 font,
                 self.caught,
+                self.shot || health <= 0.,
                 if self.shot {
                     "反抗后被汪警卫击毙"
                 } else if health <= 0. {
@@ -772,34 +868,48 @@ impl Pursuit {
     }
 }
 
-pub(super) fn end_screen(font: &Font, caught: f32, reason: &str) {
-    let (x, y) = (screen_width() * 0.5, screen_height() * 0.5);
-    draw_rectangle(0., 0., x * 2., y * 2., Color::new(0.047, 0.05, 0.069, 0.84));
-    let w = (x * 1.85).min(554.);
-    panel(x - w * 0.5, y - 119., w, 238., c(0x14202b));
-    draw_rectangle(x - w * 0.5, y - 119., w, 4., c(0xd96549));
-    label(
-        font,
-        "武理人生-南湖    /    虚构剧情",
-        x,
-        y - 72.,
-        17,
-        c(0xedb093),
-        true,
+pub(super) const RESTART_READY: f32 = 0.64;
+pub(super) const AUTO_RESTART: f32 = 4.2;
+
+pub(super) fn end_screen(font: &Font, caught: f32, down: bool, reason: &str) {
+    let ready = caught >= RESTART_READY;
+    #[cfg(target_arch = "wasm32")]
+    let touch = controls::nanhu_touch(256 | (i32::from(!ready) << 9)) != 0;
+    #[cfg(not(target_arch = "wasm32"))]
+    let touch = false;
+    let accent = if down { overlay::CORAL } else { overlay::SUN };
+    let report = overlay::report::Report::new(font, 520., 194., touch, accent);
+    report.heading(
+        "武理人生  /  虚构剧情",
+        if down {
+            "你已倒下"
+        } else {
+            "你已被开除"
+        },
+        reason,
     );
-    label(font, "你已被开除", x, y - 4., 42, c(0xffeee3), true);
-    label(font, reason, x, y + 36., 19, WHITE, true);
-    let left = (4.2 - caught).max(0.);
-    label(
-        font,
-        &format!("{} 秒后自动重开    ·    按回车立即重开", left.ceil() as u8),
-        x,
-        y + 85.,
-        16,
-        c(0xbccedc),
-        true,
+    let left = (AUTO_RESTART - caught).max(0.);
+    let hint = if touch || !ready {
+        ""
+    } else {
+        "    ·    按回车立即重开"
+    };
+    report.ui.center(
+        &format!("{left:.1} 秒后自动重开{hint}"),
+        report.x,
+        report.y + 155.,
+        17.,
+        overlay::PAPER,
+        470.,
     );
-    draw_rectangle(x - w * 0.5, y + 116., w * left / 3.56, 3., c(0xd96549));
+    report.ui.meter(
+        report.x - 220.,
+        report.y + 172.,
+        440.,
+        5.,
+        left / AUTO_RESTART,
+        accent,
+    );
 }
 
 fn health_bar(s: &mut Scene, p: Vec2, y: f32, health: f32) {
@@ -1100,6 +1210,10 @@ impl Game {
         }
     }
     pub fn start_attack(&mut self) {
+        #[cfg(pro_edition)]
+        if self.mode == PlayMode::Freeplay && self.raid.has_equipped_firearm() {
+            return;
+        }
         if self.sightseeing()
             || self.mode == PlayMode::Invasion
             || self.bike
@@ -1410,7 +1524,426 @@ impl Game {
             self.say("石子未命中".into());
         }
     }
+    // A post and its dispatched guard share one identity, including when riding or climbing.
+    #[cfg(pro_edition)]
+    fn guard_volume(&self, i: usize) -> Option<(Vec2, f32, bool)> {
+        if let Some(g) = self.pursuit.as_ref().and_then(|lead| lead.at_post(i)) {
+            (g.health > 0. && g.caught <= 0.).then(|| (g.guard, g.level(), g.in_car()))
+        } else {
+            let p = door(i);
+            Some((p, floor(p), false))
+        }
+    }
 
+    #[cfg(pro_edition)]
+    pub(crate) fn freeplay_crosshair_aim_point(&self, ray_o: Vec3, ray_d: Vec3) -> Option<Vec3> {
+        let rd = ray_d.try_normalize()?;
+        let chest = xyz(self.p, self.h + street::ground(self.p) + 1.35);
+        let min_t = ((chest - ray_o).dot(rd) + 0.2).max(0.4);
+        let max_t = 140.0;
+        let mut best: Option<(f32, Vec3)> = None;
+        let mut offer = |cand: Option<(f32, Vec3)>| {
+            if let Some((t, q)) = cand
+                && best.is_none_or(|(bt, _)| t < bt)
+            {
+                best = Some((t, q));
+            }
+        };
+        for i in 0..POSTS.len() {
+            let Some((gp, gy, car)) = self.guard_volume(i) else {
+                continue;
+            };
+            let (radius, base_y, top_y) = if car {
+                (2.45, gy - 0.30, gy + 2.25)
+            } else {
+                (0.95, gy - 0.35, gy + 2.30)
+            };
+            offer(ray_hits_cylinder_fp(
+                ray_o, rd, min_t, max_t, gp, base_y, top_y, radius,
+            ));
+        }
+        for i in 0..COUNT {
+            if !self.crowd.available(i) {
+                continue;
+            }
+            let pos = self.crowd.walker(i, self.time).p;
+            let gy = floor(pos);
+            offer(ray_hits_cylinder_fp(
+                ray_o,
+                rd,
+                min_t,
+                max_t,
+                pos,
+                gy - 0.35,
+                gy + 2.30,
+                0.88,
+            ));
+        }
+        for i in 0..wildlife::ANIMAL_COUNT {
+            let Some((pos, _)) = self.wildlife.animal_position(i, self.time) else {
+                continue;
+            };
+            let gy = floor(pos);
+            offer(ray_hits_cylinder_fp(
+                ray_o,
+                rd,
+                min_t,
+                max_t,
+                pos,
+                gy - 0.30,
+                gy + 1.25,
+                0.80,
+            ));
+        }
+        best.map(|(_, q)| q)
+    }
+    #[cfg(pro_edition)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_freeplay_impact(
+        &mut self,
+        origin: Vec2,
+        prev: Vec3,
+        hit: Vec3,
+        dir_xz: Vec2,
+        damage: f32,
+        blast_radius: f32,
+        explosive: bool,
+        detonated: bool,
+        pursuit_chaos: bool,
+        scene: &Scene,
+    ) -> (u32, u32, Option<Vec3>) {
+        #[derive(Clone, Copy)]
+        enum HitTarget {
+            Post(usize),
+            Crowd(usize),
+            Animal(usize),
+        }
+
+        let push_dir = if dir_xz.length_squared() > 0.01 {
+            dir_xz.normalize()
+        } else {
+            (hit.xz() - origin).normalize_or_zero()
+        };
+
+        let find_direct_hit = || -> Option<(HitTarget, Vec3)> {
+            let mut best: Option<(f32, HitTarget, Vec3)> = None;
+            let mut offer = |target: HitTarget, q: Vec3| {
+                let d2 = prev.distance_squared(q);
+                if best.is_none_or(|(bd, _, _)| d2 < bd) {
+                    best = Some((d2, target, q));
+                }
+            };
+            for i in 0..POSTS.len() {
+                let Some((gp, gy, car)) = self.guard_volume(i) else {
+                    continue;
+                };
+                let (radius, base_y, top_y) = if car {
+                    (2.45, gy - 0.30, gy + 2.25)
+                } else {
+                    (0.95, gy - 0.35, gy + 2.30)
+                };
+                if let Some(q) = segment_hits_cylinder(prev, hit, gp, base_y, top_y, radius) {
+                    offer(HitTarget::Post(i), q);
+                }
+            }
+            for i in 0..COUNT {
+                if !self.crowd.available(i) {
+                    continue;
+                }
+                let pos = self.crowd.walker(i, self.time).p;
+                let gy = floor(pos);
+                if let Some(q) = segment_hits_cylinder(prev, hit, pos, gy - 0.35, gy + 2.30, 0.88) {
+                    offer(HitTarget::Crowd(i), q);
+                }
+            }
+            for i in 0..wildlife::ANIMAL_COUNT {
+                let Some((pos, _)) = self.wildlife.animal_position(i, self.time) else {
+                    continue;
+                };
+                let gy = floor(pos);
+                if let Some(q) = segment_hits_cylinder(prev, hit, pos, gy - 0.30, gy + 1.25, 0.80) {
+                    offer(HitTarget::Animal(i), q);
+                }
+            }
+            best.map(|(_, t, q)| (t, q))
+        };
+
+        let apply_aoe = |this: &mut Self, center: Vec3| -> (u32, u32) {
+            let hit_xz = center.xz();
+            let radius = if blast_radius > 0.5 {
+                blast_radius
+            } else {
+                1.65
+            };
+            let ao_space = ContactSpace {
+                walls: &scene.walls,
+                solids: &this.motion.solids,
+                feet: floor(hit_xz),
+            };
+            let mut hits = 0u32;
+            let mut kos = 0u32;
+            let launch_spd = if explosive { 16.5 } else { 7.8 };
+            let prop_v = push_dir * if explosive { 28. } else { 14. };
+            this.props.strike(
+                hit_xz - push_dir * 1.4,
+                hit_xz + push_dir * 1.4,
+                prop_v,
+                explosive,
+            );
+            if explosive {
+                for k in 0..4 {
+                    let a = k as f32 * PI * 0.5;
+                    let radial = dir(a);
+                    let p1 = hit_xz + radial * 1.2;
+                    let p2 = hit_xz + radial * radius.min(6.0);
+                    this.props.strike(p1, p2, radial * 24., true);
+                }
+            }
+
+            let mut alarm_any = false;
+            for i in 0..COUNT {
+                if !this.crowd.available(i) {
+                    continue;
+                }
+                let pos = this.crowd.walker(i, this.time).p;
+                let d = pos.distance(hit_xz);
+                if d > radius {
+                    continue;
+                }
+                let gy = floor(pos);
+                if (center.y - gy).abs() > radius + 3.5 {
+                    continue;
+                }
+                let falloff = if explosive {
+                    (1.0 - d / radius).clamp(0.35, 1.0)
+                } else {
+                    1.0
+                };
+                let amount = damage * falloff;
+                let remaining = this.crowd.damage(i, amount);
+                let out = if d > 0.1 && explosive {
+                    (pos - hit_xz).normalize_or_zero()
+                } else {
+                    push_dir
+                };
+                this.combat_fx.damage(pos, gy + 1.06, amount, out);
+                if explosive || damage >= 36. {
+                    this.crowd
+                        .launch(i, this.time, pos, out * (launch_spd * falloff), ao_space);
+                } else {
+                    this.crowd
+                        .alarm(Some(i), this.time, origin, pos, 1.0, ao_space);
+                }
+                hits += 1;
+                if remaining <= 0. {
+                    kos += 1;
+                }
+                alarm_any = true;
+            }
+
+            for i in 0..wildlife::ANIMAL_COUNT {
+                let Some((pos, _)) = this.wildlife.animal_position(i, this.time) else {
+                    continue;
+                };
+                let d = pos.distance(hit_xz);
+                if d > radius {
+                    continue;
+                }
+                let gy = floor(pos);
+                if (center.y - gy).abs() > radius + 3.5 {
+                    continue;
+                }
+                let falloff = if explosive {
+                    (1.0 - d / radius).clamp(0.35, 1.0)
+                } else {
+                    1.0
+                };
+                let amount = damage * falloff;
+                let remaining = this.wildlife.damage_animal(i, amount);
+                this.combat_fx
+                    .damage(pos, gy + 0.35, amount, (pos - origin).normalize_or_zero());
+                hits += 1;
+                if remaining <= 0. {
+                    kos += 1;
+                }
+            }
+
+            // Dispatch only after evaluating the blast, so the same explosion cannot
+            // damage a newly arrived police unit or count a mobile guard twice.
+            let mut guard_hit = false;
+            let mut guard_down = false;
+            for i in 0..POSTS.len() {
+                let Some((gp, gy, car)) = this.guard_volume(i) else {
+                    continue;
+                };
+                let d = gp.distance(hit_xz);
+                let reach = radius + if car { 1.9 } else { 0.85 };
+                if d > reach || (center.y - gy).abs() > radius + 3.5 {
+                    continue;
+                }
+                let amount = damage
+                    * if explosive {
+                        (1. - d / reach).clamp(0.35, 1.)
+                    } else {
+                        1.
+                    };
+                let lead = this
+                    .pursuit
+                    .get_or_insert_with(|| Pursuit::dispatch(i, this.p, &scene.walls));
+                let chase = lead.mobilize(i, this.p, &scene.walls);
+                if explosive && car {
+                    chase.force_dismount(origin, &scene.walls);
+                }
+                let loss = amount.min(chase.health);
+                if chase.take_gunshot(origin, amount, explosive) {
+                    hits += 1;
+                    guard_hit = true;
+                    let from = if d > 0.1 && explosive { hit_xz } else { origin };
+                    this.combat_fx
+                        .damage(gp, gy + 1.22, loss, (gp - from).normalize_or_zero());
+                    if chase.health <= 0. {
+                        kos += 1;
+                        guard_down = true;
+                    }
+                }
+            }
+            if guard_hit && let Some(lead) = &mut this.pursuit {
+                lead.call_posts(this.p, &scene.walls);
+            }
+            if guard_down || (pursuit_chaos && (kos > 0 || (explosive && alarm_any))) {
+                let lead = this
+                    .pursuit
+                    .get_or_insert_with(|| Pursuit::new(this.p, &scene.walls));
+                lead.escalate(this.p, ao_space);
+                let unit = lead.who();
+                this.say(format!("{unit}已出动"));
+            } else if alarm_any && this.pursuit.is_none() {
+                this.pursuit = Some(Pursuit::new(this.p, &scene.walls));
+            }
+            (hits, kos)
+        };
+
+        let apply_single = |this: &mut Self, target: HitTarget| -> (u32, u32) {
+            let sp = ContactSpace {
+                walls: &scene.walls,
+                solids: &this.motion.solids,
+                feet: floor(hit.xz()),
+            };
+            let mut hits = 0u32;
+            let mut kos = 0u32;
+            let mut alarm_any = false;
+            let mut notice = None;
+            match target {
+                HitTarget::Crowd(i) => {
+                    let pos = this.crowd.walker(i, this.time).p;
+                    let gy = floor(pos);
+                    let remaining = this.crowd.damage(i, damage);
+                    this.combat_fx.damage(pos, gy + 1.06, damage, push_dir);
+                    if damage >= 36. {
+                        this.crowd.launch(i, this.time, pos, push_dir * 7.8, sp);
+                    } else {
+                        this.crowd.alarm(Some(i), this.time, origin, pos, 1.0, sp);
+                    }
+                    hits = 1;
+                    if remaining <= 0. {
+                        kos = 1;
+                    }
+                    alarm_any = true;
+                }
+                HitTarget::Animal(i) => {
+                    if let Some((pos, _)) = this.wildlife.animal_position(i, this.time) {
+                        let remaining = this.wildlife.damage_animal(i, damage);
+                        this.combat_fx.damage(
+                            pos,
+                            floor(pos) + 0.35,
+                            damage,
+                            (pos - origin).normalize_or_zero(),
+                        );
+                        hits = 1;
+                        if remaining <= 0. {
+                            kos = 1;
+                        }
+                    }
+                }
+                HitTarget::Post(i) => {
+                    let lead = this
+                        .pursuit
+                        .get_or_insert_with(|| Pursuit::dispatch(i, this.p, &scene.walls));
+                    let chase = lead.mobilize(i, this.p, &scene.walls);
+                    let gp = chase.guard;
+                    let gy = chase.level();
+                    let car = chase.in_car();
+                    let amount = if car { damage * 0.72 } else { damage };
+                    let loss = amount.min(chase.health);
+                    if chase.take_gunshot(origin, amount, false) {
+                        hits = 1;
+                        this.combat_fx.damage(
+                            gp,
+                            gy + 1.22,
+                            loss,
+                            (gp - origin).normalize_or_zero(),
+                        );
+                        if chase.health <= 0. {
+                            kos = 1;
+                        } else if car
+                            && chase.health < chase.max_health() * 0.60
+                            && chase.force_dismount(origin, &scene.walls)
+                        {
+                            notice = Some("车辆受损，追捕人员已下车".to_owned());
+                        } else if !lead.radioed {
+                            notice = Some("汪警卫已呼叫其他岗亭增援".to_owned());
+                        }
+                        lead.call_posts(this.p, &scene.walls);
+                    }
+                }
+            }
+            if (pursuit_chaos || matches!(target, HitTarget::Post(_))) && kos > 0 {
+                let lead = this
+                    .pursuit
+                    .get_or_insert_with(|| Pursuit::new(this.p, &scene.walls));
+                lead.escalate(this.p, sp);
+                notice = Some(format!("{}已出动", lead.who()));
+            } else if alarm_any && this.pursuit.is_none() {
+                this.pursuit = Some(Pursuit::new(this.p, &scene.walls));
+            }
+            if let Some(msg) = notice {
+                this.say(msg);
+            }
+            (hits, kos)
+        };
+
+        if !detonated {
+            let Some((target, impact_pos)) = find_direct_hit() else {
+                return (0, 0, None);
+            };
+            let (hits, kos) = if explosive {
+                apply_aoe(self, impact_pos)
+            } else {
+                apply_single(self, target)
+            };
+            return (hits, kos, Some(impact_pos));
+        }
+
+        if explosive || blast_radius > 0.5 {
+            let (hits, kos) = apply_aoe(self, hit);
+            return (hits, kos, None);
+        }
+
+        let direct = find_direct_hit();
+        let hit_xz = hit.xz();
+        self.props.strike(
+            hit_xz - push_dir * 1.4,
+            hit_xz + push_dir * 1.4,
+            push_dir * 14.,
+            false,
+        );
+        if let Some((target, impact_pos)) = direct {
+            let (hits, kos) = apply_single(self, target);
+            (hits, kos, Some(impact_pos))
+        } else {
+            (0, 0, None)
+        }
+    }
     pub fn advance_attack(&mut self, dt: f32, w: &[Block]) {
         if self.sightseeing() {
             return;

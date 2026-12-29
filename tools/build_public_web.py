@@ -1,4 +1,5 @@
 """Build the public browser bundle in isolation. Does not upload anything."""
+import base64
 import gzip
 import hashlib
 import json
@@ -54,7 +55,7 @@ def build(work):
         env.pop(name, None)
     env["CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS"] = " ".join(
         f"--remap-path-prefix={origin}=/build"
-        for origin in dict.fromkeys([str(src), src.as_posix(), str(Path.home()), Path.home().as_posix()])
+        for origin in dict.fromkeys([str(Path.home()), Path.home().as_posix()])
     )
     subprocess.run(
         ["cargo", "build", "--locked", "--release", "--target", TARGET,
@@ -103,7 +104,12 @@ def package(files, folder):
             key = f"{name.split('.')[0]}-{i}-{digest(chunk)[:16]}.bin"
             files[key] = chunk
             parts.append(key)
-        assets[name] = dict(hash=digest(data), size=len(data), parts=parts)
+        assets[name] = dict(hash=digest(data), size=len(data), parts=parts, compressed=len(compressed))
+    title = base64.b64encode((ROOT / "assets/title.ttf").read_bytes())
+    files["index.html"] = files["index.html"].replace(
+        b"/*BOOT_FONT*/",
+        b"@font-face{font-family:BootTitle;src:url(data:font/ttf;base64," + title + b");font-display:swap}",
+    )
     marker = b"/*PUBLIC_ASSETS*/null"
     if files["delivery.js"].count(marker) != 1:
         raise ValueError("Missing delivery manifest placeholder")
@@ -129,11 +135,7 @@ def package(files, folder):
     (folder / "checksums").write_bytes(checksums.encode())
     with tarfile.open(folder / "site.tar.gz", "w:gz", compresslevel=6) as archive:
         for name in manifest:
-            # Do not distribute local account names or original file times.
-            member = tarfile.TarInfo(name)
-            member.size = len(files[name])
-            with (site / name).open("rb") as stream:
-                archive.addfile(member, stream)
+            archive.add(site / name, arcname=name, recursive=False)
     return digest(checksums.encode())[:16]
 
 

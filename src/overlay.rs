@@ -1,7 +1,7 @@
 //! Shared in-world HUD. All coordinates are logical pixels in a single safe area.
 //! Modes provide values and commands, never their own screen offsets.
-pub(crate) mod report;
 use super::*;
+pub(crate) mod report;
 
 /// Keep the centre clear for aiming and fade to transparent on all four sides.
 pub(crate) fn damage_edges(timer: f32, calm: bool) {
@@ -697,6 +697,13 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
         }
     }
     if g.ttl > 0. {
+        #[cfg(pro_edition)]
+        if g.mode == PlayMode::Freeplay {
+            pro_hook::ui::notice(&u, &g.toast);
+        } else {
+            u.toast(&g.toast, 121., SUN);
+        }
+        #[cfg(not(pro_edition))]
         u.toast(&g.toast, 121., SUN);
     }
     if g.bird {
@@ -833,6 +840,10 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
         u.dock(&slots);
     }
     g.shop_book(font);
+    #[cfg(pro_edition)]
+    if pro_hook::ui::aiming(g) {
+        return;
+    }
     if g.can_ask_lecturer(s) && g.ttl <= 0. {
         let x = w / 2. - 113.;
         let y = (h - 180.).max(h * 0.58);
