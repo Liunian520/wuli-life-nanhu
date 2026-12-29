@@ -27,7 +27,6 @@ pub(crate) const WING_EDGE: f32 = 37.55;
 pub const NORTH_STAIR_X: f32 = 44.;
 pub const NORTH_STAIR_HALF: f32 = 4.;
 pub const NORTH_LANDING_Z: f32 = -44.;
-pub const NORTH_WALL_HALF: f32 = 25.5;
 
 pub(crate) fn inside(q: Vec2) -> bool {
     let q = q.abs();
