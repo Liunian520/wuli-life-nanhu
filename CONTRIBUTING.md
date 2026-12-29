@@ -2,6 +2,12 @@
 
 可以从[反馈入口](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose)开始。无需先写代码，提供一条能复现的路线也很有用。请先搜索是否已有相同问题，有新线索可以补充到已有讨论。
 
+## 使用 Agent 协作
+
+[一键复制投稿自审与交接契约](docs/AGENT_CONTRACT.md) · [仓库规则](AGENTS.md) · [PR 模板](.github/pull_request_template.md)
+
+请把同一份契约交给投稿和接收的 Agent，另附任务或 PR 链接。投稿方负责说明改变了什么和如何验证。接收方负责检查最新主线与尚未发布的工作。外部贡献者无需接触维护者的本地文件或任何私有版本。
+
 ## 共创活动
 
 从[创意工坊指南](workshop/README.md)开始。已有能力能表达的活动，直接提交一个 JSON 文件。希望新增宿主能力，请先开[工坊提案](https://github.com/Liunian520/wuli-life-nanhu/issues/new?template=workshop.yml)，说明为什么现有接口不够。内容 PR 和引擎 PR 分开评审。
@@ -25,12 +31,20 @@
 git clone https://github.com/YOUR-NAME/wuli-life-nanhu.git
 cd wuli-life-nanhu
 git remote add upstream https://github.com/Liunian520/wuli-life-nanhu.git
-git switch -c fix/sidewalk-crossing
+git fetch upstream main
+git switch -c fix/sidewalk-crossing --no-track upstream/main
+git status -sb
+git rev-parse upstream/main
+git merge-base upstream/main HEAD
 ```
+
+下文使用 `upstream` 表示主仓库、`origin` 表示自己的 Fork。直接在主仓库建分支时，两者都可用指向主仓库的 `origin`。先检查远端归属，不要贴出带凭据的 URL。已有工作目录请先运行 `git status -sb` 和 `git worktree list`，保留所有未提交工作。分支混有无关改动时，从最新主线另建干净工作树。
 
 一次只解决一组相关问题。涉及地形和建筑时请同时核对画面、步行、车辆、导航与地图，说明哪些尺寸有依据，哪些是估算。新增中文文案时运行字体检查。缺字时可在 Windows 上运行 `python tools/font.py` 重新生成子集，该命令会将字形集合发送给字体服务。
 
 ### 提交前检查
+
+先列出本次新增行为以及改动可能影响的旧行为。下面是公开标准版的基础检查。涉及工坊时另运行 `python tools/workshop.py check --base upstream/main`。涉及文档时逐个检查相对链接、操作步骤和命令对应的文件。不要把文案修订当成游戏发版。
 
 使用当前稳定版 Rust。网页输入测试需要 Node.js，离线字体检查需要 Python 和 fontTools。
 
@@ -49,25 +63,51 @@ python -m unittest discover -s server
 python tools/font.py --check
 ```
 
-如无法验证某个平台，请在 PR 中注明。提交前检查文件列表，只加入本次修改的源码、测试和相关说明。
+### 检查候选提交
+
+以下示例只暂存已经跟踪文件中选中的改动。新文件用 `git add -- 文件路径` 单独加入。每组命令完成后先看结果，发现异常先修正。
 
 ```sh
+git status --short --untracked-files=all
+git diff
 git add -p
+git diff --cached --name-status
+git diff --cached --check
 git diff --cached
-git commit -m "调整过街线旁的路缘坡度"
-git push -u origin fix/sidewalk-crossing
 ```
 
-新增文件需要用 `git add 文件路径` 单独加入。在 GitHub 创建指向 `Liunian520/wuli-life-nanhu:main` 的 Pull Request，写明改动原因、复现步骤和验证结果。关联问题可以写 `Closes #123`。画面改动建议提供同一视角的前后截图。
+确认暂存范围后再提交。检查这次 PR 相对共同祖先的改动，也检查主线单独新增的内容。三点比较只能说明一侧的变化。
 
-### 评审和合并
+```sh
+git commit -m "调整过街线旁的路缘坡度"
+git fetch upstream main
+git rev-parse upstream/main HEAD
+git merge-base upstream/main HEAD
+git diff --name-status upstream/main...HEAD
+git diff --name-status HEAD...upstream/main
+git diff --check upstream/main...HEAD
+git diff upstream/main...HEAD
+git log --name-status upstream/main..HEAD
+git status -sb
+```
 
-- 首次贡献者的工作流可能需要维护者批准运行。批准运行和批准代码是两步。
-- `nanhu-owner-review` 检查当前提交的审核记录。仓库所有者从自己的仓库发起 PR 可免自审。其他贡献者需等待所有者在 GitHub 上选择 **Approve**，检查会自动重跑。追加提交或撤销批准后需重新审核。
-- 维护者检查来源、行为与回归风险。请在原分支继续修正，新的代码提交会触发复检和重新评审。
-- 保持分支与主分支同步，处理完评审意见，等待 `nanhu-check` 通过。由维护者审核后使用 **Squash and merge** 合并。
-- 提交的原创改动沿用仓库的 MIT 许可证。保留依赖原有的版权和许可证声明，勿提交密钥、未获许可的素材、私有数据或本地构建包。
+- 用 `git show 提交号` 检查每个待推送提交。查看二进制来源、文件元数据、提交邮箱、截图、日志和已删除文件。最终差异为空也可能有早期提交泄露隐私。发现不应公开的内容时停止推送，从干净主线重新挑选可公开改动。已公开的凭据应立即通知负责人撤销，删除分支无法保证清除历史。
+- 若主线有新提交，先核对影响，在独立工作树验证合并结果。若工作区仍有改动，确认测试使用的内容确实都在候选提交中。不要通过复制整份旧工程、放宽检查或忽略失败测试来合并。
+- 检查通过并获得推送授权后，本例运行 `git push -u origin fix/sidewalk-crossing`。向 `Liunian520/wuli-life-nanhu:main` 创建 PR，按模板写清复现和验证结果，注明未测平台。关联问题可写 `Closes #123`。
 
-### 标准版发布核对
+## 接收与合并
 
-在干净的公开检出目录中完成 README 的桌面和 Web 构建，确认版本号、网页更新请求、README 下载链接和更新记录一致。用 `python tools/package_standard.py` 生成下载文件。在临时目录解压两个包，检查启动、地图和操作，核对 `SHA256SUMS.txt`。将附件上传到与已验证主分支提交对应的 GitHub Release，保留历史版本。请勿把构建目录、原始模型、个人存档或凭据加入 Git。
+1. **固定比较对象。** 记录当前主线、PR 最新 HEAD 和共同祖先的完整 SHA。接收方另查本地未发布的相关改动，逐项标注“已在主线、已在本次候选、另行保留、待确认”。私有细节只留在本地。缺少上下文时写未知，不推断功能已经删除或已经上线。
+2. **先审再跑。** 先看脚本、依赖、工作流、权限和素材。使用隔离环境、合成记录和无发布权限的测试配置。首次贡献者可能需要批准运行工作流，批准运行不等于批准代码。
+3. **验证合并结果。** 在独立的干净工作树中以当前主线为起点试合并已审的 HEAD。记录候选树 `git write-tree` 的结果，确认待测文件已经暂存且无额外输入。逐处说明冲突两侧的意图、采用方案和验证方式。涉及未约定的删除、数据迁移、授权或兼容性争议时，保留原状交负责人决定。
+4. **按影响走正常入口。** 例如新增菜单入口后，验证原有「关于项目」、设置、工坊仍可选中、进入和返回，检查 FPS 显示及结算反馈。涉及网页时核对实际响应的 JS 和 WASM，验证触控、键鼠、横竖屏及刷新读回。界面改动附脱敏前后截图。注明系统、浏览器、实机或模拟环境。
+5. **核实审批。** `nanhu-owner-review` 仅当 PR 作者和来源仓库所有者均为主仓库所有者时免本人审批。其他投稿需要所有者在 GitHub 上批准当前 HEAD。不得用维护者身份重发他人投稿以绕过审批。追加提交、撤销批准或主线变化后，应重新核对当前结果。所有人都需通过 `nanhu-check` 和 `nanhu-owner-review`。
+6. **确认交付。** 获得合并授权后，以复核过的 HEAD 执行 **Squash and merge**，保留真实作者及同意公开的共同署名。用 `git diff --exit-code 候选树SHA 实际合并提交SHA --` 核对内容。若不一致，先定位差异并复测，再考虑发版。合并报告分别列出已合并、已发布、未验证项。
+
+## 标准版发布核对
+
+仅在另有发版授权时执行。保持原创贡献的 MIT 许可和第三方署名。按以下顺序核对，保留上一版用于回退。
+
+- **源码与版本**　从验证过的合并提交干净检出。核对 Cargo 包版本和锁文件、客户端更新码、网页请求、README、更新记录与标签。同名修订版也需递增构建号。确认标签指向实测提交。
+- **产物**　独立生成 Windows 和 Web 构建，避免混用其他工作树的输出。运行 `python tools/package_standard.py`，解压核对标准版身份、文件清单和启动结果，检查本地专用素材与私人路径。核对 Release 的桌面包、网页包、地图及 `SHA256SUMS.txt`。
+- **上线回查**　公开站点使用 `python tools/build_public_web.py` 生成独立版本目录和清单。先验资源再切换。分别从正式下载页按钮、固定入口和旧书签进入，核对实际落点、资源摘要、菜单、关于和 FPS。下载页版本、云端对象校验与完整客户端下载分开记录。受限或无法实测的项目标为未验证。

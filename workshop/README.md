@@ -8,6 +8,8 @@
 
 ## 第一次投稿
 
+委托 Agent 投稿时，先[复制投稿自审契约](../docs/AGENT_CONTRACT.md)，再补充作品 ID、公开署名和玩法目标。请把作品数据与新增引擎能力分开提交。只改活动时无需调整游戏版本或附带安装包。
+
 作品通过 GitHub Pull Request 投稿，仓库所有者审核后随统一版本内置。没有后台订阅、自动下载或本地插件执行。只想提想法时可以直接[开工坊提案](https://github.com/Liunian520/wuli-life-nanhu/issues/new?template=workshop.yml)。
 
 1. 按[贡献指南](../CONTRIBUTING.md) Fork 并配置 upstream，安装稳定版 Rust、Python 3.10+ 和 fontTools。下例把 River 和 river 换成个人 GitHub 公开账号及其小写形式。
@@ -15,7 +17,7 @@
 
 ```sh
 git fetch upstream main
-git switch -c workshop/lake-walk upstream/main
+git switch -c workshop/lake-walk --no-track upstream/main
 python tools/workshop.py new River lake-walk
 ```
 
@@ -27,12 +29,15 @@ python tools/workshop.py check --base upstream/main
 python tools/font.py --check
 cargo run --locked --release
 git add -- workshop/packs/river.lake-walk.json
+git diff --cached --check
 git diff --cached
 git commit -m "添加湖畔步行活动"
-git push -u origin workshop/lake-walk
+git fetch upstream main
+git diff --name-status upstream/main...HEAD
+git diff --check upstream/main...HEAD
 ```
 
-5. 向主仓库 main 发起 PR。在说明中填写作者、ID、版本、玩法与实测平台。缺字时先用现有字形，或提议由维护者统一更新字库。只提交自己有权按 MIT 发布的原创文本与活动数据。不得冒用他人账号、附带私人资料、上传第三方模型或重发其他作者的作品。协作者在 PR 中公开确认署名，合并时保留实际作者。原创贡献的版权仍归各自作者，按[项目许可](../LICENSE)授权。游戏自带第三方素材的许可不因此改变。
+5. 按[提交前检查](../CONTRIBUTING.md#提交前检查)核对最新主线和全部待推送提交。确认后运行 `git push -u origin workshop/lake-walk`，向主仓库 main 发起 PR。在说明中填写作者、ID、版本、玩法与实测平台。缺字时先用现有字形，或提议由维护者统一更新字库。只提交自己有权按 MIT 发布的原创文本与活动数据。不得冒用他人账号、附带私人资料、上传第三方模型或重发其他作者的作品。协作者在 PR 中公开确认署名，合并时保留实际作者。原创贡献的版权仍归各自作者，按[项目许可](../LICENSE)授权。游戏自带第三方素材的许可不因此改变。
 
 ## 文件契约
 

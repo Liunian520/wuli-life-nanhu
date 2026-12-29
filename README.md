@@ -7,7 +7,7 @@
 
 从博学广场骑车出发，绕过中央草坪，去图书馆借一本植物图鉴，再到梅岭公园找观察点。路过驿站，也可以顺手帮同学把包裹送到越园 5 舍。想试试自己有多熟悉南湖？按 **T** 开始环校挑战，自己规划路线，跑完七处地标。
 
-**[在线游玩](https://app.liunianai.cn/nanhu/play.html) · [下载最新版本](https://app.liunianai.cn/apps/wuli-life-nanhu) · [反馈故障或校正地图](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose) · [参与开发](CONTRIBUTING.md)**
+**[在线游玩](https://app.liunianai.cn/nanhu/play.html) · [下载最新版本](https://app.liunianai.cn/apps/wuli-life-nanhu) · [反馈故障或校正地图](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose) · [参与开发](CONTRIBUTING.md) · [复制 Agent 投稿契约](docs/AGENT_CONTRACT.md)**
 
 **标准版 v1.5.3**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.3-r2/nanhu-v1.5.3-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.3-r2/nanhu-v1.5.3-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.3-r2/nanhu-v1.5.3-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.5.3-r2) · [更新记录](CHANGELOG.md)
 
@@ -161,9 +161,9 @@ Windows MSVC 版启动时会请求高性能显卡，实际选择由系统和驱�
 
 按 **L** 打开校园生活目录。越园 1–7 舍分西侧院口和东侧楼前两排，点击楼号导航，每排的“直达”到该侧 1 舍。原快捷键和快递交接仍走西侧。到东侧后按 **F4**，沿大创路北行去博学主楼，留意连续三条减速带。按 **F3** 去图书馆时会在理工大道西转。
 
-从越苑食堂沿大创路向北，依次经过立德楼、立功楼、立言楼、立行楼和立心楼。按 **L** 在「大创园」逐栋导航，艺设学院选「立心楼·艺设」。去土建楼可在「教学楼与湖区」选择西侧或南侧。按 **M** 悬停查看楼名，点击楼体导航。两处土建楼落点均在室外，现实门位仍待核对。详见[土建楼与大创园](docs/SURVEY.md#土建楼与大创园)。
+从越苑食堂沿大创路向北，依次经过立德楼、立功楼、立言楼、立行楼和立心楼。按 **L** 在「大创园」逐栋导航，艺设学院选「立心楼·艺设」。去土建楼可在「教学楼与湖区」选择西侧或南侧。按 **M** 悬停查看楼名，点击楼体导航。两处土建楼落点均在室外，现实门位仍待核对。核对方法见[场景验证指南](docs/SURVEY.md#查看改动)。
 
-图书馆东侧四排教学楼可从目录选择，也可在 **M** 地图点击楼体。楼名、入口和减速带为游戏复原，依据及待核项见[校正说明](docs/SURVEY.md#南院东侧复核)。
+图书馆东侧四排教学楼可从目录选择，也可在 **M** 地图点击楼体。楼名、入口和减速带为游戏复原，校正时可参考[场景验证指南](docs/SURVEY.md#查看改动)。
 
 ## 平稳通学挑战
 
@@ -192,7 +192,7 @@ Windows MSVC 版启动时会请求高性能显卡，实际选择由系统和驱�
 ## 游玩提示
 
 - **第一人称骑电动自行车**　车把中央的仪表盘实时显示车速（km/h）。上方弧线随车速点亮，下方短条显示油门开度，捏刹车时红色指示灯亮起。两侧后视镜能看到身后的路况。按 H 隐藏界面后仍能看表。电机和轮胎的声音会随车速和油门变化。
-- **试骑减速带**　自由漫游时按 Z 到智园入口，按 F1 切到第一人称，按 F 上车。前两条减速带距起点约 33 米和 51 米。按住 W + J 以约 8 km/h 慢行，松开 J 恢复正常加速。按 W + 左 Shift 加速过带时，前轮先抬车把，后轮再顶起坐垫，视野短暂下沉后回稳。按 M 查地图，黄黑短线标出减速带。[点位依据和核对方式](docs/SURVEY.md#减速带与骑行反馈)
+- **试骑减速带**　自由漫游时按 Z 到智园入口，按 F1 切到第一人称，按 F 上车。前两条减速带距起点约 33 米和 51 米。按住 W + J 以约 8 km/h 慢行，松开 J 恢复正常加速。按 W + 左 Shift 加速过带时，前轮先抬车把，后轮再顶起坐垫，视野短暂下沉后回稳。按 M 查地图，黄黑短线标出减速带。[道路与骑行相关代码](docs/SURVEY.md#从哪里改)
 - **校园帮送**　自由漫游时按回车跟随青绿色箭头，也可以按 6 到菜鸟驿站或按 7 到多多驿站。进门到柜台按 G 取件，转身出站。菜鸟的包裹送到智园 12 舍，多多的包裹送到越园 5 舍。在门前找到挥手的同学，靠近后按 G 交件。可以一次带两件。回车可暂停或恢复帮送导航，包裹留在背包里。
 - **东门集章**　按 8 到美食街，进店到柜台按 G。集章卡按街道两侧从西向东排列，当前店铺有青色圆环。24 家店各收集一次即可集齐。
 - **进度**　看地图、切换载具和按 R 回起点都会保留包裹和印章。切换计时模式、结算重开或退出游戏会重置本轮进度。
@@ -238,6 +238,8 @@ python -m http.server 8367 --bind 127.0.0.1 --directory web
 公开站点使用 `python tools/build_public_web.py` 独立打包。脚本从公共源码构建，排除本地专用素材，在 `output/public-web/<版本标识>/` 生成站点目录、压缩包和校验清单。请完整部署该版本的 `site/`，包括与 WASM 配套的 `raid.bin`，并使用 HTTPS 或 localhost。脚本只负责本地构建。
 
 ## 贡献与许可
+
+使用 AI 协作时，打开[Agent 投稿自审与交接契约](docs/AGENT_CONTRACT.md)，复制整段给投稿或接收 PR 的 Agent。双方使用同一份[交接清单](.github/pull_request_template.md)，说明要保留的功能、实际验证的提交和未测风险。
 
 请 Fork 后在自己的分支修改，向本仓库的 `main` 提交 Pull Request。维护者会检查功能、测试和素材来源。详见[贡献指南](CONTRIBUTING.md)和[待处理反馈](https://github.com/Liunian520/wuli-life-nanhu/issues)。
 
