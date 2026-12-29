@@ -9,7 +9,9 @@
 
 **[在线游玩](https://app.liunianai.cn/nanhu/play.html) · [下载最新版本](https://app.liunianai.cn/apps/wuli-life-nanhu) · [反馈故障或校正地图](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose) · [参与开发](CONTRIBUTING.md)**
 
-**标准版 v1.5.1**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.1/nanhu-v1.5.1-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.1/nanhu-v1.5.1-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.1/nanhu-v1.5.1-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.5.1) · [更新记录](CHANGELOG.md)
+**标准版 v1.5.3**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.3-r2/nanhu-v1.5.3-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.3-r2/nanhu-v1.5.3-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.3-r2/nanhu-v1.5.3-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.5.3-r2) · [更新记录](CHANGELOG.md)
+
+主菜单的「关于项目」可打开项目主页、查看参与人员与联系方式。网页版右上角的 FPS 数字在实测值与上限相差不超过 2 帧时显示所选档位，曲线保留实测变化。
 
 ## 创意工坊
 
@@ -40,11 +42,11 @@
 
 手机和平板使用横屏触控布局。点「全屏」可请求浏览器锁定横屏。若浏览器仍为竖屏，游戏会将画面与控件一起横置，请将手机向左转。左手推摇杆移动，推到外圈加速，右手滑动转向，双指缩放。点「更多」可换载具或查看讲解。主菜单或暂停菜单中选择「游戏设置 → 操作指南」，手机上还可点「触控指南」查看详细手势。桌面浏览器保留键鼠操作。
 
-选择「开始漫游」→「图书馆攻防」，可在准备页选择[守卫图书馆或单人搜打撤](#图书馆攻防)。图书馆与广场改动见[照片依据和待核点位](docs/NANHU_LIBRARY.md)。
+选择「开始漫游」→「图书馆攻防」，可在准备页选择[守卫图书馆或单人搜打撤](#图书馆攻防)。
 
 **奶蛙入侵触屏操作**　按住「攻击」连续攻击，按住滑动可同时转向。点「开镜」或「关镜」切换视野。下方的「切换武器」会循环选择当前可用武器。弹量按“弹匣 / 备用”显示，点「换弹」从备用弹药装填，空匣后自动换弹。换弹不会增加弹药总数。点「技能」使用专业技、合击与支援技能，点「更多」可打开地图、切换视角或骑车。
 
-在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.5.1-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
+在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.5.3-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
 
 公开网页版进入主菜单后，在后台预加载奶蛙模型与贴图，网络中断时可点「重新加载」。主程序和资源包由浏览器在本地解压、校验、缓存。内容没变且缓存还在时，重新进入无需再下载这两个大文件。游戏在玩家设备上运行，网页进入后台时暂停绘制，持续隐藏 20 秒后尝试释放在线名额。服务器繁忙时会自动重试。手机默认保留精细画质。持续掉帧时，游戏会降低额外的渲染分辨率，帧时间恢复后逐步调回。菜单和触控按钮不随之缩小。
 - **第一次游玩**　按 M 查看地图，点选地标后沿路线前进。按 T 开始七处地标计时挑战。日常和观赏模式都能攀爬、游泳、与角色互动。日常模式还包含虚构冲突、追捕和受伤效果。
@@ -99,6 +101,8 @@ Windows 版中，阅读讲解时切换窗口会保留当前页。按 **Esc** 关
 
 ## 图书馆攻防
 
+感谢 [Blueberry（Blueb1rry）](https://github.com/Blueb1rry) 在 [PR #9](https://github.com/Liunian520/wuli-life-nanhu/pull/9) 中贡献图书馆与广场改进、单人玩法及仓库系统。
+
 单人模式包含守卫和搜打撤两种玩法，独立于创意工坊的 JSON 活动。准备页按 **B** 进入[仓库与商店](docs/NANHU_ARMORY.md)。选择装备、补充弹药和急救包，拖动模型可以旋转查看。桌面版可用 `--survey target/hall --extraction --hall` 复核 6 个进出馆机位。
 
 ### Q · 守卫图书馆（默认）
@@ -130,7 +134,9 @@ Windows 版中，阅读讲解时切换窗口会保留当前页。按 **Esc** 关
 
 Windows MSVC 版启动时会请求高性能显卡，实际选择由系统和驱动决定。可用 `--lite` 启动本次流畅模式，同时减少抗锯齿采样。桌面版 `--sortie-bench --survey target/bench` 导出固定视角、关闭限帧的渲染测试，仅用于同机对比。
 
-原生版在校园记录目录中独立保存 `extraction-v3.txt`。没有新档时会依次尝试读取 v2 仓库或 v1 余额，首次改动时写入新档，保留旧文件。Windows 默认目录为 `%LOCALAPPDATA%\Nanhu`，目录无法写入时只在内存中保留。网页端仓库仅在本次页面会话有效。所有购买均使用单人游戏内余额，不含付费、玩家间交易或多人玩法。
+手机横屏点「开始漫游 → 图书馆攻防」，在准备页选择玩法、落点或仓库。点「装备」可切换主武器、狙击、近战或检视，守卫时还可操作三种设施。点「急救」使用急救包，按住「下蹲」蹲行。前进时按住跳跃可攀爬。「更多」中可切换视角和使用左右探头。结算后可重试、回准备页或直接打开仓库。
+
+原生版在校园记录目录中独立保存 `extraction-v3.txt`。没有新档时会依次尝试读取 v2 仓库或 v1 余额，首次改动时写入新档，保留旧文件。Windows 默认目录为 `%LOCALAPPDATA%\Nanhu`，目录无法写入时只在内存中保留。网页端使用当前站点的浏览器本地存储，仓库与余额一起保存，刷新后可继续。请在同一标签页操作仓库。遇到多页冲突时，旧页面会提示刷新并保留已保存的记录。清除网站数据会移除本地进度。所有购买均使用单人游戏内余额，不含付费、玩家间交易或多人玩法。
 
 开发复测可运行 `cargo test --release --locked invasion::extraction`。运行 `cargo run --release --locked -- --survey target/sortie --extraction` 可导出开镜、撤离、结算、地图和实弹回放等画面。追加 `--arrival` 可检查三个落点，追加 `--arrival --film` 或 `--shot-demo` 可分别导出北沿索降和狙击的 30 FPS 序列帧。固定画面由程序设置场景，三个落点的完整回合另由模拟输入测试覆盖。
 

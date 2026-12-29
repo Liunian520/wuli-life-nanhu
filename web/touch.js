@@ -29,6 +29,13 @@
     return {keys, x:x * scale, y:y * scale};
   }
 
+  // Result flags are shared with the Rust ending screens. Negative values
+  // identify menus and queries, never a result (even with bit 8 set).
+  function resultState(flags) {
+    if (flags < 0 || !(flags & 256)) return null;
+    return {raid:!!(flags & 64), ready:!(flags & 512)};
+  }
+
   function raidState(flags) {
     return {
       kind: (flags >>> 10) & 15, loaded: (flags >>> 14) & 255, reserve: (flags >>> 22) & 255,
@@ -44,7 +51,7 @@
   }
 
   if (typeof document === 'undefined') {
-    module.exports = {position, viewport, movement, raidState, sampleScale};
+    module.exports = {position, viewport, movement, raidState, resultState, sampleScale};
     return;
   }
 
@@ -58,20 +65,21 @@
   let toastTimer, queued = 0, firing = false;
   const skills = byId('skills'), spells = byId('spells');
   const names = ['专业武装','突击步枪','战术冲锋枪','战术霰弹枪','重型狙击步枪','加特林机枪','榴弹发射器','火箭筒','火焰喷射器'];
-  const blades = ['匕首','蝴蝶刀','龙脊','折刀','刺刀','锯背刺刀','钩刃','爪刀','猎刀','弯刃','双匕','鲍伊刀','短折刀','细剑','鹰爪','熊刃','经典刀','系绳刀','游猎刀','求生刀','镂骨刀','反曲刀','直刀'];
+  let soloItem = null, itemChanged = false;
   function renderRaid(flags) {
     const next = raidState(flags);
-    pad.classList.toggle('ended', next.ended);
     pad.classList.toggle('mounted', !!(flags & 15));
     const scope = byId('scope'), reload = byId('reload'), weapon = byId('weapon');
     scope.setAttribute('aria-pressed', String(next.ads));
     const blade = next.kind === 9;
+    if (flags & 32) byId('jump').textContent = next.intro ? '跳过' : '跳跃';
     scope.textContent = blade ? '重击' : next.ads ? '关镜' : '开镜';
     reload.textContent = next.loading ? '装填中' : '换弹';
     reload.disabled = next.loading || !next.kind || !next.reserve;
     reload.classList.toggle('busy', next.loading);
-    weapon.firstElementChild.textContent = blade ? blades[next.loaded] : names[next.kind];
-    weapon.lastElementChild.textContent = next.intro ? '准备中' : blade ? '近战' : next.kind ? next.loaded + ' / ' + next.reserve : '无限';
+    const item = flags & 32 && next.kind ? soloItem : null;
+    weapon.firstElementChild.textContent = item?.name ?? names[next.kind] ?? '近战';
+    weapon.lastElementChild.textContent = next.intro ? '准备中' : blade ? '近战' : next.kind ? next.loaded + ' / ' + (item?.reserve ?? next.reserve) : '无限';
     if (next.ended || flags & 15) {
       queued = 0;
       firing = false;
@@ -117,8 +125,35 @@
     skills.setAttribute('aria-expanded', String(open));
   });
   more.addEventListener('click', () => showExtras(extras.hidden));
-  byId('tips').addEventListener('click', () => { guide.hidden = false; });
-  byId('dismiss').addEventListener('click', () => { guide.hidden = true; canvas.focus(); });
+  byId('tips').addEventListener('click', () => {
+    guide.hidden = false;
+    canvas.inert = byId('menu-tools').inert = true;
+    const content = guide.firstElementChild;
+    content.scrollTop = 0;
+    content.focus({preventScroll:true});
+  });
+  function closeGuide(restore = true) {
+    if (guide.hidden) return;
+    guide.hidden = true;
+    canvas.inert = byId('menu-tools').inert = false;
+    if (restore) byId('tips').focus({preventScroll:true});
+  }
+  byId('dismiss').addEventListener('click', () => closeGuide());
+  guide.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeGuide();
+    } else if (e.key === 'Tab') {
+      // The scrollable text and close button are the only two focus stops.
+      e.preventDefault();
+      const content = guide.firstElementChild;
+      if (e.target === content) byId('dismiss').focus();
+      else {
+        content.scrollTop = 0;
+        content.focus({preventScroll:true});
+      }
+    }
+  });
 
   // Multiple pointers can own a key. Releasing one must not cancel another.
   function syncKeys() {
@@ -150,7 +185,7 @@
     stick.firstElementChild.style.transform = 'translate(' + move.x + 'px,' + move.y + 'px)';
     syncKeys();
   }
-  function release(id) {
+  function release(id, confirmed = false) {
     const p = pointers.get(id);
     if (!p) return;
     pointers.delete(id);
@@ -159,6 +194,7 @@
     if (p.kind === 'stick') stick.firstElementChild.style.transform = '';
     p.el.classList.remove('active');
     syncKeys();
+    if (confirmed) p.onRelease?.();
   }
   function cancel() {
     for (const id of pointers.keys()) release(id);
@@ -220,22 +256,26 @@
     if (!enabled || mode < 1 || e.button !== 0 || !guide.hidden) return;
     const button = e.target.closest('button');
     const el = button || e.target.closest('#stick, #glcanvas');
-    if (!el || (button && !button.dataset.code && !button.dataset.raid)) return;
+    if (!el || button?.disabled || (button && !button.dataset.code && !button.dataset.raid)) return;
     e.preventDefault();
     canvas.focus({preventScroll:true});
+    if (el === canvas && pad.classList.contains('ended')) return;
     if (el === canvas && (!extras.hidden || !spells.hidden)) return showExtras(false);
     const kind = el.id === 'fire' ? 'fire' : button ? 'key' : el === stick ? 'stick' : mode === 1 ? 'look' : 'menu';
     const same = [...pointers.values()].filter(p => p.el === el);
     if (same.length >= (kind === 'look' ? 2 : 1)) return;
     const p = {...point(e), kind, el, keys:[]};
     pointers.set(e.pointerId, p);
-    el.setPointerCapture(e.pointerId);
+    // The action palette closes on press. Keep capture on a visible parent
+    // so a held inspection/lean is released only on lift or cancellation.
+    const paletteKey = extras.contains(el) || spells.contains(el);
+    (paletteKey ? stage : el).setPointerCapture(e.pointerId);
     if (el.dataset.raid) {
       el.classList.add('active');
       if (kind === 'fire') firing = true;
       if (el.id === 'reload' && !el.disabled) {
         const info = raidState(state);
-        if (info.loaded >= [0,30,40,8,5,60,4,1,40][info.kind]) notify('弹匣已满');
+        if (!(state & 32) && info.loaded >= [0,30,40,8,5,60,4,1,40][info.kind]) notify('弹匣已满');
       }
       queued |= Number(el.dataset.raid);
     } else if (kind === 'menu') {
@@ -248,7 +288,7 @@
       el.classList.add('active');
       p.keys = [el.dataset.code];
       syncKeys();
-      if (extras.contains(el) || spells.contains(el)) showExtras(false);
+      if (paletteKey) showExtras(false);
     }
   }
   function move(e) {
@@ -279,10 +319,17 @@
       e.stopImmediatePropagation();
     }, {capture:true, passive:false});
   }
+  // Chromium can retarget a synthetic click to the button revealed underneath
+  // a dismissed palette. Its keyboard actions already ran on pointerdown.
+  for (const panel of [extras, spells]) {
+    panel.addEventListener('touchstart', e => {
+      if (e.target.closest('button[data-code]')) e.preventDefault();
+    }, {passive:false});
+  }
   stage.addEventListener('pointerdown', down);
   stage.addEventListener('pointermove', move);
   for (const type of ['pointerup','pointercancel','lostpointercapture']) {
-    window.addEventListener(type, e => release(e.pointerId), true);
+    window.addEventListener(type, e => release(e.pointerId, type === 'pointerup'), true);
   }
   for (const type of ['blur','pagehide']) window.addEventListener(type, cancel);
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
@@ -300,6 +347,13 @@
 
   window.nanhuTouch = {
     trackFrame,
+    // Touch grants transient activation on pointerup. A quick tap can already
+    // be over when WASM processes it. Cancellation must discard pending links.
+    onMenuRelease(fn) {
+      const p = [...pointers.values()].find(p => p.kind === 'menu');
+      if (p) p.onRelease = fn;
+      else fn();
+    },
     get enabled() { return enabled; },
     connect(add, reset, sound) { addLook = add; clearLook = reset; unlockSound = sound; },
     mode(value) {
@@ -307,7 +361,7 @@
       mode = value;
       pad.dataset.mode = value;
       pad.hidden = !enabled || mode < 1;
-      guide.hidden = true;
+      closeGuide(false);
       // Avoid re-entering Rust input callbacks while it is changing scene.
       since = 0;
       if (enabled) queueMicrotask(() => {
@@ -315,6 +369,7 @@
         if (scale !== 1) { fitCanvas(); window.onresize?.(); }
       });
     },
+    soloItem(item) { soloItem = item; itemChanged = true; },
     state(flags) {
       if (!enabled) return 0;
       if (flags === -4) {
@@ -322,30 +377,51 @@
         queued = 0;
         return result;
       }
-      if (flags === -3 || flags === state) return 1;
+      if (flags === -3 || (flags === state && !itemChanged)) return 1;
+      itemChanged = false;
       const previous = state;
       state = flags;
       const raid = flags >= 0 && !!(flags & 64);
+      const result = resultState(flags);
+      const solo = raid && !!(flags & 32);
+      const defense = solo && !!(flags & 16);
+      if (solo !== pad.classList.contains('solo') || defense !== pad.classList.contains('defense')) {
+        showExtras(false);
+        pad.classList.toggle('solo', solo);
+        pad.classList.toggle('defense', defense);
+        skills.textContent = solo ? '装备' : '技能';
+        byId('return-round').textContent = solo ? '准备页' : '重选专业';
+      }
+      if (!!result !== pad.classList.contains('ended')) {
+        // Release held movement after leaving the WASM render callback.
+        queueMicrotask(cancel);
+        pad.classList.toggle('ended', !!result);
+      }
+      if (result) {
+        pad.classList.toggle('raid', raid);
+        pad.classList.remove('mounted', 'title');
+        const retry = byId('retry-round');
+        retry.disabled = !result.ready;
+        retry.textContent = !result.ready ? '准备中…' : raid ? '再来一局' : '立即重开';
+        return 1;
+      }
       if (raid) {
         renderRaid(flags);
-        if (previous >= 0 && (previous & 127) === (flags & 127)) return 1;
+        if (previous >= 0 && !(previous & 256) && (previous & 127) === (flags & 127)) return 1;
       } else {
-        pad.classList.remove('ended','mounted');
+        pad.classList.remove('mounted');
       }
       pad.classList.toggle('raid', raid);
-      const solo = raid && !!(flags & 32);
-      pad.classList.toggle('solo', solo);
-      byId('raid-result').lastElementChild.textContent = solo ? '重选落点' : '重选专业';
       pad.classList.toggle('title', flags === -1);
       byId('tips').hidden = flags !== -5;
-      if (flags !== -5) guide.hidden = true;
-      pad.classList.toggle('trial', flags >= 0 && !!(flags & 16));
+      if (flags !== -5) closeGuide(false);
+      pad.classList.toggle('trial', !raid && flags >= 0 && !!(flags & 16));
       if (flags >= 0) {
         // Bit layout matches overlay::campus. Use the current vehicle's own exit key.
         const ride = byId('ride');
         ride.dataset.code = flags & 4 ? 'KeyC' : flags & 2 ? 'KeyX' : 'KeyF';
         ride.textContent = flags & 7 ? '下车' : '骑车';
-        byId('jump').textContent = flags & 7 ? '刹车' : '跳跃';
+        if (!solo) byId('jump').textContent = flags & 7 ? '刹车' : '跳跃';
         byId('bird').textContent = flags & 8 ? '落地' : '鸟瞰';
         byId('pose').textContent = flags & 1 ? '低速' : '下蹲';
         byId('trial').textContent = flags & 16 ? '结束计时' : '计时';

@@ -52,6 +52,17 @@ async function test() {
     });
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(() => {
+      window.bootSteps = [];
+      new MutationObserver(() => {
+        const step = document.getElementById('step');
+        if (!step) return;
+        const value = +document.getElementById('rail').getAttribute('aria-valuenow');
+        const row = [step.textContent, value];
+        const prev = bootSteps.at(-1);
+        if (!prev || prev[0] !== row[0] || prev[1] !== value) bootSteps.push(row);
+      }).observe(document, {subtree:true,childList:true});
+    });
     const menu = () => page.waitForFunction(() => document.querySelector('canvas').dataset.mode === 'menu');
     const cached = async () => {
       for (let attempt = 0; attempt < 120; ++attempt) {
@@ -70,6 +81,15 @@ async function test() {
     busy = false;
     await menu();
     await cached();
+    const steps = await page.evaluate(()=>bootSteps);
+    assert.equal(steps.at(-1)[1],100);
+    assert(steps.every((row,i)=>!i || steps[i-1][1]<=row[1]));
+    for (let i=1; i<=8; i++) assert(steps.some(([text])=>text.endsWith(i+' / 8')));
+    assert(!await page.locator('#message').isVisible());
+    await page.locator('#fps').waitFor({state:'visible'});
+    assert.match(await page.locator('#fps b').innerText(),/^[1-9]\d*$/);
+    assert.equal(await page.locator('#fps').evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+    console.log('PASS all scene steps, completed progress, menu handoff and FPS meter');
     assert.equal(downloads.filter(f=>f.startsWith('nanhu-')).length,3);
     assert.equal(downloads.filter(f=>f.startsWith('raid-')).length,3);
     assert.equal(downloads.length,6);
@@ -106,6 +126,7 @@ async function test() {
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
     await visibility(true);
+    assert(!await page.locator('#fps').isVisible());
     assert.equal(await page.evaluate(() => window.nanhuFrameDue(performance.now())), false);
     const leave = page.waitForResponse('**/nanhu-session.php', {timeout:5000});
     await page.clock.fastForward(20500);

@@ -16,8 +16,14 @@ pub(crate) fn inside(q: Vec2) -> bool {
 pub(crate) fn wing_exit(path: &mut Vec<Vec2>, q: Vec2, side: f32) {
     let turn = |x: f32, z: f32| CENTER + pt(x * q.x.signum(), z);
     let x = q.x.abs();
-    let lane = 14.0;
-    let end = side * 35.2;
+    let lane = if x < 22.85 {
+        18.65
+    } else if x < 31.3 {
+        27.1
+    } else {
+        35.7
+    };
+    let end = side * ROWS[5];
     if (q.y - end).abs() > 0.42 {
         if (x - lane).abs() > 0.45 {
             let gap = ROWS
@@ -32,7 +38,7 @@ pub(crate) fn wing_exit(path: &mut Vec<Vec2>, q: Vec2, side: f32) {
         }
         path.push(turn(lane, end));
     }
-    path.extend([turn(0., side * 34.2), turn(0., side * 38.)]);
+    path.extend([turn(0., end), turn(0., side * 32.)]);
 }
 
 fn shell(s: &mut Scene, k: f32) {

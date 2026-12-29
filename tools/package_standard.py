@@ -29,7 +29,22 @@ def main():
         raise ValueError("Expected a standard Windows build")
     if not wasm.startswith(b"\0asm") or version.encode() not in web["controls.js"]:
         raise ValueError("Check the Web build and its version")
+    controls = web["controls.js"]
+    code = re.search(rb'BASE_RELEASE: .*? = \((\d+),', (ROOT / "src/update.rs").read_bytes())[1]
+    if (re.findall(rb"'X-App-Version-Code':\s*'(\d+)'", controls) != [code, code]
+            or re.findall(rb"'X-App-Version-Name':\s*'([0-9.]+)'", controls) != [version.encode()] * 2
+            or b'id="fps"' not in web["index.html"] or b"nanhu_open_about" not in controls):
+        raise ValueError("Inconsistent release or missing Web UI")
     for data in (exe, wasm):
+        if any(marker in data for marker in (
+                str(Path.home()).encode(), Path.home().as_posix().encode(),
+                b"lnau_", b"AGENT_TOKEN", b"license_key", b"/api/v1/agent/licenses/")):
+            raise ValueError("Private build data in standard package")
+        if any(file.read_bytes() in data for file in (
+                *ROOT.glob("web/*.mp3"), *ROOT.glob("assets/whut-*.png")) if file.stat().st_size):
+            raise ValueError("Local-only artwork or recording in standard package")
+        if "关于项目".encode() not in data:
+            raise ValueError("Missing About page in build")
         if version.encode() not in data or b"cn.liunianai.wulilife.nanhu.pro" in data:
             raise ValueError("Unexpected version or edition")
         for model in ("guest", "mj"):

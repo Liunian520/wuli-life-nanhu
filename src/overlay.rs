@@ -1,7 +1,7 @@
 //! Shared in-world HUD. All coordinates are logical pixels in a single safe area.
 //! Modes provide values and commands, never their own screen offsets.
-pub(crate) mod report;
 use super::*;
+pub(crate) mod report;
 
 /// Keep the centre clear for aiming and fade to transparent on all four sides.
 pub(crate) fn damage_edges(timer: f32, calm: bool) {

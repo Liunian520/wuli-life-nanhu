@@ -7,6 +7,7 @@ use options::Options;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Title,
+    About,
     Workshop(PlayMode),
     Pause,
     Routes,
@@ -44,8 +45,9 @@ fn drop_rect(i: usize) -> Rect {
 impl Page {
     fn count(self) -> usize {
         match self {
-            Title if !cfg!(target_arch = "wasm32") => 6,
-            Title => 5,
+            Title if !cfg!(target_arch = "wasm32") => 7,
+            Title => 6,
+            About => 3,
             Workshop(_) => 0, // The shared workshop picker handles its own focus and hits.
             Pause => 3,
             Routes => 4,
@@ -60,9 +62,24 @@ impl Page {
             Extraction => 3,
         }
     }
+    fn width(self) -> f32 {
+        match self {
+            About => 920.,
+            Leaderboard => 660.,
+            Modes(_) | Notice(..) | Routes | Guide => 600.,
+            Majors => 504.,
+            Update | Extraction => 486.,
+            _ => 480.,
+        }
+    }
     fn row(self, i: usize) -> Rect {
         match self {
             Title => Rect::new(0., 286. + i as f32 * 52., 286., 46.),
+            About => match i {
+                0 => Rect::new(20., 395., 234., 46.),
+                1 => Rect::new(172., 555., 748., 52.),
+                _ => Rect::new(0., 555., 154., 52.),
+            },
             Pause => Rect::new(0., 304. + i as f32 * 58., 286., 53.),
             Leaderboard => match i {
                 0 => Rect::new(0., 178., 250., 44.),
@@ -71,10 +88,15 @@ impl Page {
                 3 => Rect::new(214., 578., 230., 46.),
                 _ => Rect::new(458., 578., 202., 46.),
             },
-            Modes(None) if i < 4 => Rect::new(0., 196. + i as f32 * 86., 480., 81.),
-            Modes(Some(_)) if i < 2 => Rect::new(0., 196. + i as f32 * 118., 480., 109.),
+            Modes(None) if i + 1 < self.count() => {
+                let pitch = 344. / (self.count() - 1) as f32;
+                Rect::new(0., 196. + i as f32 * pitch, self.width(), pitch - 5.)
+            }
             Extraction => Rect::new([0., 174., 366.][i], 548., [158., 175., 116.][i], 56.),
-            Notice(..) => Rect::new(i as f32 * 247., 556., 228., 56.),
+            Modes(_) if i + 1 < self.count() => {
+                Rect::new(0., 196. + i as f32 * 118., self.width(), 109.)
+            }
+            Notice(..) => Rect::new(i as f32 * 308., 556., 292., 56.),
             Majors if i == 0 => Rect::new(0., 184., 504., 46.),
             Majors if i <= 8 => {
                 let idx = i - 1;
@@ -90,7 +112,7 @@ impl Page {
             Update if i == 0 => Rect::new(0., 522., 234., 48.),
             Update if i == 1 => Rect::new(252., 522., 234., 48.),
             Update => Rect::new(0., 582., 234., 48.),
-            Routes if i < 3 => Rect::new(0., 205. + i as f32 * 100., 470., 88.),
+            Routes if i < 3 => Rect::new(0., 205. + i as f32 * 100., self.width(), 88.),
             Settings if i < 8 => Rect::new(0., 165. + i as f32 * 46., 480., 44.),
             Settings => Rect::new((i - 8) as f32 * 164., 577., 152., 48.),
             Return | Exit => Rect::new(i as f32 * 224., 411., 212., 54.),
@@ -282,6 +304,12 @@ impl Menu {
             return Action::Stay;
         }
         let esc = is_key_pressed(Escape);
+        if matches!(self.page, Workshop(_))
+            && (esc || is_key_pressed(Backspace))
+            && g.journal.workshop.close_guide()
+        {
+            return Action::Stay;
+        }
         if let Some(depot) = &mut self.depot {
             if depot.update(g) {
                 self.change(Extraction, 0);
@@ -301,7 +329,7 @@ impl Menu {
                 let click = is_mouse_button_pressed(MouseButton::Left);
                 let hit = self
                     .page
-                    .at(paint::Layout::new().local(mouse_position().into()));
+                    .at(paint::Layout::new(self.page).local(mouse_position().into()));
                 #[cfg(target_os = "windows")]
                 let composing = controls::windows_keys::composition_active();
                 #[cfg(not(target_os = "windows"))]
@@ -370,7 +398,7 @@ impl Menu {
             return Action::Stay;
         }
         let mouse: Vec2 = mouse_position().into();
-        let layout = paint::Layout::new();
+        let layout = paint::Layout::new(self.page);
         let pos = layout.local(mouse);
         let click = is_mouse_button_pressed(MouseButton::Left);
         if self.page == Title && click && paint::update_badge_rect(&layout).contains(pos) {
@@ -558,7 +586,7 @@ impl Menu {
             }
             return Action::Stay;
         }
-        let pair = matches!(self.page, Return | Exit | Notice(..))
+        let pair = matches!(self.page, Return | Exit | Notice(..) | About)
             || (self.page == Update && notice_len <= 1);
         if is_key_pressed(Up) || is_key_pressed(W) || tab && reverse || pair && left {
             self.selected = (self.selected + self.page.count() - 1) % self.page.count();
@@ -592,7 +620,10 @@ impl Menu {
             }
             (Title, 3) | (Pause, 1) => self.open(Settings),
             (Title, 4) => self.open(Workshop(PlayMode::Sightseeing)),
-            (Title, 5) => self.open(Exit),
+            (Title, 5) => self.open(About),
+            (Title, 6) => self.open(Exit),
+            (About, 0) => update::AboutLink::Profile.open(),
+            (About, 1) => update::AboutLink::Repository.open(),
             (Pause, 2) => self.open(Return),
             (Routes, i @ 0..=2) => self.change(Modes(Some(i)), 0),
             (Modes(None), 2) => {
@@ -713,6 +744,7 @@ impl Menu {
             (Extraction, "skin-detail.png"),
             (Extraction, "blade-fit.png"),
             (Extraction, "original.png"),
+            (About, "about.png"),
         ]
         .get(index)?;
         self.change(page, 0);
@@ -722,7 +754,7 @@ impl Menu {
             Mission::Defend
         };
         const DEPOT_START: usize = 14;
-        if index >= DEPOT_START {
+        if index >= DEPOT_START && page == Extraction {
             self.depot = Some(paint::Depot::preview(index - DEPOT_START));
         }
         self.glow = 1.;
@@ -733,6 +765,59 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn about_links_match_public_project_and_owner() {
+        let repo = env!("CARGO_PKG_REPOSITORY");
+        assert_eq!(update::AboutLink::Repository.url(), repo);
+        assert_eq!(
+            update::AboutLink::Profile.url(),
+            repo.rsplit_once('/').unwrap().0
+        );
+        assert_eq!(Title.at(pt(115., 569.)), Some(5));
+        assert_eq!(About.at(pt(65., 415.)), Some(0));
+        assert_eq!(About.at(pt(480., 580.)), Some(1));
+        assert_eq!(About.at(pt(80., 580.)), Some(2));
+    }
+
+    #[test]
+    fn nested_menu_rows_fit_and_hit_after_resizing() {
+        for page in [
+            About,
+            Extraction,
+            Settings,
+            Leaderboard,
+            Modes(None),
+            Modes(Some(0)),
+            Notice(None, PlayMode::Daily),
+            Routes,
+            Guide,
+            Majors,
+            Update,
+            Return,
+            Pause,
+        ] {
+            for (w, h) in [
+                (320., 640.),
+                (480., 660.),
+                (568., 320.),
+                (844., 390.),
+                (1024., 768.),
+                (1920., 1080.),
+            ] {
+                let l = paint::Layout::for_size(page, w, h);
+                for i in 0..page.count() {
+                    let r = page.row(i);
+                    let edge = l.point(r.x + r.w, r.y + r.h);
+                    assert!(edge.x < w && edge.y < h, "{page:?} row {i} at {w}x{h}");
+                    assert_eq!(
+                        page.at(l.local(l.point(r.center().x, r.center().y))),
+                        Some(i)
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn mission_tabs_do_not_select_a_drop_or_deploy() {
         for m in Mission::ALL {
@@ -776,6 +861,7 @@ mod tests {
     fn menu_focus_and_click_targets_match_without_overlap() {
         for page in [
             Title,
+            About,
             Pause,
             Guide,
             Routes,

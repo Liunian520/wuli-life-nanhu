@@ -137,23 +137,25 @@ float stripe(float d,float halfWidth,float pixel){
  return clamp((halfWidth+.5*w-abs(d))/w,0.,min(1.,2.*halfWidth/w));
 }
 vec3 squareStone(vec2 p,vec2 span,vec3 stone){
- float x=abs(p.x), z=p.y;
- vec3 inlay=vec3(187.,164.,144.)/255.;
- vec3 pale=vec3(212.,199.,180.)/255.;
- stone=mix(stone,vec3(194.,184.,171.)/255.,stripe(x,31.5,span.x));
- vec4 a=abs(x-vec4(5.8,15.8,24.,30.8));
- float thin=stripe(min(min(a.x,a.y),min(a.z,a.w)),.095,span.x)*stripe(z+123.,56.5,span.y);
- float walk=max(stripe(abs(x-37.25)-5.45,.135,span.x),stripe(x-37.5,.675,span.x));
- stone=mix(stone,inlay,max(thin,walk*stripe(z+125.,51.,span.y)));
- float mast=min(abs(z+125.),abs(abs(z+125.)-32.));
- stone=mix(stone,pale,stripe(x-40.6,3.325,span.x)*stripe(mast,.38,span.y));
- vec4 lines=z+vec4(181.,148.8,109.5,84.);
- vec4 b=abs(lines);
- float end=stripe(x,43.,span.x);
- float wide=stripe(min(min(b.x,b.y),min(b.z,b.w)),.29,span.y);
- b=abs(lines-.62);
- float narrow=stripe(min(min(b.x,b.y),min(b.z,b.w)),.075,span.y);
- return mix(stone,pale,wide*end)+(inlay-stone)*narrow*end;
+ // The event court has large, shallow-contrast diagonal fields inside
+ // a finer square grid. Both patterns meet the same side walk at x=36.
+ vec2 q=vec2(abs(p.x),p.y+125.);
+ float court=stripe(q.x,36.,span.x)*stripe(q.y,54.,span.y);
+ vec2 d=abs(mod(q+vec2(0.,18.),36.)-18.);
+ float diamond=stripe(d.x+d.y,18.,span.x+span.y);
+ vec3 field=mix(vec3(.779,.709,.643),vec3(.851,.804,.746),diamond);
+ field*=1.-.064*jointMask(q/9.,span/9.,.024);
+ // The northern flag court has a checker of light and honey-coloured
+ // granite blocks. Filter both axes before the squares go subpixel.
+ float north=stripe(q.x,25.,span.x)*stripe(p.y+195.75,12.25,span.y);
+ vec2 check=abs(mod(vec2(q.x,p.y+195.75)+1.2,4.8)-2.4);
+ float a=stripe(check.x,1.2,span.x), b=stripe(check.y,1.2,span.y);
+ float checker=mix(a+b-2.*a*b,.5,smoothstep(2.,4.8,max(span.x,span.y)));
+ vec3 walk=mix(stone,vec3(.819,.733,.631),checker*north);
+ vec2 band=abs(mod(vec2(q.x-36.,q.y)+4.,8.)-4.);
+ float grid=max(stripe(band.x,.24,span.x),stripe(band.y,.24,span.y));
+ walk*=1.-.16*grid*(1.-north);
+ return mix(walk,field,court);
 }
 float visibility(vec2 texel){
  vec2 h=texture2D(Shadow,(texel+.5)/2048.).rg;
@@ -184,6 +186,20 @@ vec3 sky(vec3 ray){
  float halo=.32*pow(a,9.)+.63*pow(a,110.)+pow(a,1600.);
  return mix(hue,vapour,.84*cloud)+sun_col*halo*(1.-.64*cloud);
 }
+// Repeating right angles at the woven end of each green shade.
+float keyFret(vec2 p) {
+ vec2 a=abs(p-.5);
+ float outer=max(a.x,a.y);
+ float d=abs(outer-.43);
+ if(p.x<.16 && p.y<.3)d=1.;
+ d=min(d,max(abs(p.y-.25),abs(p.x-.41)-.34));
+ d=min(d,max(abs(p.x-.75),abs(p.y-.50)-.25));
+ d=min(d,max(abs(p.y-.75),abs(p.x-.50)-.25));
+ d=min(d,max(abs(p.x-.25),abs(p.y-.585)-.165));
+ d=min(d,max(abs(p.y-.42),abs(p.x-.414)-.164));
+ d=min(d,max(abs(p.x-.58),abs(p.y-.5)-.08));
+ return 1.-smoothstep(.038,.060,d);
+}
 void main(){
  float t=ST.z;
  vec3 base=C.rgb;
@@ -206,6 +222,21 @@ void main(){
  // The invasion boss has its own textured pass. Keep the coarse proxy
  // for shadow and water reflection passes without drawing it over the skin.
  if(t < -76.5) discard;
+ if(t < -62.5 && t > -64.5){
+    vec3 clothColor=base;
+    if(t < -63.5) {
+       float u=ST.x;
+       float v=ST.y;
+       float mark=keyFret(vec2(u,v*6.05));
+       clothColor*=.94+.025*cos(u*45.)+.022*sin(u*23.);
+       clothColor=mix(clothColor,vec3(.86,.97,.85),.53*mark+.57*v*v+.13);
+       clothColor*=1.-.072*smoothstep(.477,.497,abs(u-.5));
+    } else {
+       clothColor*=1.-.156*length(ST.xy-.5);
+    }
+    gl_FragColor=vec4(clothColor,1.);
+    return;
+ }
  vec3 eye=P-View.xyz;
  float dist=length(eye);
  vec3 ray=eye/max(.001,dist);
@@ -391,10 +422,11 @@ void main(){
     // Boxue paving. Retain the individual inlay colours and keep the
     // library's longitudinal joints out of the radial forecourt.
     if(t>24.125)base=squareStone(p,footprint,base);
-    vec2 grid=p*vec2(1.11,1.67);
-    float stone=blockTone(grid,footprint*vec2(1.11,1.67),2.37,0.)-.5;
+    vec2 scale=t>24.125?vec2(1./.9):vec2(1.11,1.67);
+    vec2 grid=p*scale;
+    float stone=blockTone(grid,footprint*scale,2.37,0.)-.5;
     base*=.99+.092*broad+.12*grain+.094*stone*fade;
-    base*=1.-fade*.17*jointMask(grid,footprint*vec2(1.11,1.67),.027);
+    base*=1.-fade*.17*jointMask(grid,footprint*scale,.027);
     float pores=texture2D(Grain,p*.42).g-.5;
     base*=1.+.16*pores*fade-.06*jointMask(grid+.017,footprint*vec2(1.11,1.67),.034)*fade;
  }else if(t>22.5){
@@ -598,6 +630,23 @@ void main(){
     float shine=glass ? .38*pow(spec,112.) : (.016+.053*grit)*pow(spec,5.+7.*grit);
     result+=warm*shine*shade*max(facing,0.);
     if(paving && t>2.5 && t<3.5)result+=cool*.05*fres*skyWeight;
+ }
+ // Diffuse skylight under the library roof. The exterior shadow map
+ // alone would treat this whole court as a closed concrete slab.
+ vec2 hall=abs(P.xz+vec2(3.25,1.));
+ if(P.y>5.41 && ((hall.x<19. && hall.y<34.4 && P.y<25.55) || (hall.x<37.6 && hall.y<32.25 && P.y<10.405))){
+    float well=(1.-smoothstep(7.,14.5,abs(P.x+3.25)))*(1.-smoothstep(11.,22.,abs(P.z+1.)));
+    vec3 room=vec3(.88,.892,.89)+well*vec3(.054,.094,.085);
+    room+=vec3(.054,.076,.09)*smoothstep(28.,37.5,hall.x);
+    result=mix(result,base*room,.72);
+    if(t < -64.5 && t > -65.5){
+       vec2 q=abs(ST.xy*2.-1.);
+       float falloff=1.-smoothstep(.22,1.,max(q.x,q.y));
+       if(falloff<.025)discard;
+       result=vec3(.606,.636,.622)*(1.-.325*falloff);
+    }
+    if(P.y>9.96 && abs(N.y)>.94 && abs(P.y-10.2)<.06)result*=1.19;
+    if(t>14.5 && t<15.5)result=vec3(.996,1.,.968);
  }
  float range=dist*mix(1.,.27,smoothstep(18.,200.,View.y));
  float fog=1.-exp(-.00086*range-.0000026*range*range);

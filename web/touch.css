@@ -25,6 +25,7 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad:is([data-mode="1"],[data-mode="5"]) #panels,
 #pad:not([data-mode="2"]) #panels [data-code="KeyL"],
 #pad[data-mode="6"] #panels,
+#glcanvas[data-workshop-guide] ~ #pad #panels [data-code="Backspace"],
 #pad:not([data-mode="4"]) #panels [data-code="Backspace"],
 #pad.title #menu-tools [data-code="Escape"] {display:none}
 #pad button, #stick, #guide, #extras {pointer-events:auto; touch-action:none}
@@ -43,6 +44,15 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad svg {width:17px; fill:none; stroke:currentColor; stroke-width:4; stroke-linecap:round}
 #pad .row, #extras {display:flex; gap:clamp(4px,1.6vmin,10px); position:absolute}
 #menu-tools {right:4%; bottom:3%}
+#pad #menu-tools button {background:#081f32ef; border-color:#b6d7e36b; border-radius:10px}
+#pad #menu-tools #tips {color:#94f6dd; border-color:#72edc980}
+#pad #menu-tools button:is(:active,.active) {background:#ffd471; color:#092438}
+#pad #menu-tools button[data-full] {display:flex; gap:6px; align-items:center; justify-content:center}
+#menu-tools button[data-full]::before {
+  content:""; width:10px; height:10px; border:2px solid #ffdc92;
+  mask:linear-gradient(90deg,#000 40%,transparent 40% 60%,#000 60%),linear-gradient(#000 40%,transparent 40% 60%,#000 60%);
+  mask-composite:intersect;
+}
 #pad .top, #pad .bottom, #extras, #toast {left:50%; transform:translateX(-50%)}
 #pad .top {top:8px}
 /* Reserve the journal footer for navigation, clear of the workshop tab. */
@@ -78,8 +88,12 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #action {right:calc(4% + var(--ring)*.57); bottom:18%}
 #guide {position:absolute; inset:0; display:grid; place-items:center; background:#061521a8}
 #guide>div {width:min(420px,80%); max-height:85%; overflow:auto; overscroll-behavior:contain; touch-action:pan-y; padding:16px 22px; background:#112f40; border-radius:18px; border:1px solid #ffffff40}
-#guide strong {font-size:18px; color:#ffdb8b}
+#guide-heading {margin:0; font-size:18px; color:#ffdb8b}
 #guide p {margin:9px 0}
+#guide>div:focus-visible {outline:3px solid #ffdb8b; outline-offset:-4px}
+#menu-tools button:focus-visible, #dismiss:focus-visible {
+  outline:3px solid white; outline-offset:2px; box-shadow:0 0 0 6px #102336;
+}
 #dismiss {margin-left:auto}
 #toast {position:absolute; bottom:22%; padding:7px 16px; text-align:center}
 #toast:empty {display:none}
@@ -96,16 +110,39 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 /* Keep the center of the invasion HUD free for the boss and status bars. */
 #pad:not(.raid) :is(#skills,#spells,#raid-controls,.raid-only),
 #pad:not(.ended) #raid-result,
-#pad.ended #play > :not(#raid-result),
-#pad.raid :is(#action, #play > .top button[data-code^="Key"], #play > .top button[data-code="F2"]),
-#pad.raid:not(.mounted) #play > .bottom:not(#raid-result),
+#pad:not([data-mode="1"]) #raid-result,
+#pad.ended #play,
+#pad.raid :is(#action, #play > .top button[data-code^="Key"]:not(.solo-only), #play > .top button[data-code="F2"]),
+#pad.raid:not(.mounted) #play > .bottom,
 #pad.mounted #raid-controls,
 #pad.raid #extras button:not(.raid-only):is([data-code="KeyL"],[data-code="KeyK"],[data-code="KeyT"],[data-code="KeyR"],[data-code="Enter"],[data-code="KeyI"],[data-code="F3"],[data-code="F4"]) {display:none}
+/* Keep the bottom fifth free for the actual actions, outside the canvas report. */
+#pad #raid-result {bottom:clamp(3px,2vmin,16px); white-space:nowrap}
+#pad #raid-result button {background:#0c293d; border-color:#98bed599; min-width:clamp(76px,25vmin,126px)}
+#pad #raid-result #retry-round {background:#ffd471; border-color:#fff0c5; color:#092438}
+#pad #raid-result #retry-round:disabled {background:#284153; color:#dae5ec; border-color:#8199a8}
+#pad #raid-result button:is(:active,.active):enabled {background:#ffefc7; color:#092438}
+#stage:has(#pad.ended[data-mode="1"]) #fps {top:auto;bottom:calc(8px + var(--bottom))}
+@media (max-aspect-ratio: 3/2) and (min-aspect-ratio: 2/3), (max-width:500px) and (max-height:500px) {
+  #stage:has(#pad.ended[data-mode="1"]) #fps {display:none}
+}
 #pad.raid #play .top {top:37%; left:2%; transform:none; gap:4px}
 #pad.raid #play .top button {padding:0 8px}
-#pad.solo #skills, #pad.solo #spells,
-#pad.solo #extras button:not([data-code="F1"],[data-code="KeyM"],[data-code="KeyP"],[data-code="F5"],[data-full]),
+#pad:not(.solo) .solo-only, #pad:not(.defense) .defense-only,
+#pad.solo #spells button:not(.solo-only,.defense-only),
+#pad.solo #extras button:not(.solo-only,[data-code="F1"],[data-code="KeyP"],[data-code="F5"],[data-full]),
+#glcanvas[data-menu-page="depot"] ~ #pad #menu-tools,
+#glcanvas[data-mode="menu"][data-menu-page="depot"] ~ #fps,
 #pad.solo #panels button:not([data-code="Escape"]) {display:none}
+#stage:has(#pad.solo[data-mode="1"]:not(.ended)) #fps {top:39%}
+#pad.raid.solo #play .top button.map-button {display:grid}
+#pad.solo #play .top {top:29%; max-width:calc(40% - 8px); flex-wrap:wrap}
+#pad.solo #play .top button {padding:0 7px; min-width:var(--unit)}
+#pad.solo #spells {grid-template-columns:repeat(4,1fr)}
+#pad.solo #play:has(:is(#spells,#extras):not([hidden])) .top {visibility:hidden}
+#pad.solo #weapon strong {max-width:21vmin;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#pad.solo #crouch {right:calc(5% + var(--ring)*.46);bottom:4%;width:calc(var(--ring)*.44)}
+#pad.solo #raid-result button {min-width:0}
 #pad.raid #stick {bottom:6%; left:4%}
 #pad.raid #jump {right:3%; bottom:4%; width:calc(var(--ring)*.44)}
 #pad #fire {

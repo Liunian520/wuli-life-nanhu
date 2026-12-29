@@ -729,10 +729,11 @@ impl Pursuit {
     }
     pub fn draw_ui(&self, font: &Font, health: f32, weapon: Weapon) {
         let x = screen_width() * 0.5;
-        if self.caught >= 0.64 {
+        if self.caught >= RESTART_READY {
             end_screen(
                 font,
                 self.caught,
+                self.shot || health <= 0.,
                 if self.shot {
                     "反抗后被汪警卫击毙"
                 } else if health <= 0. {
@@ -772,34 +773,48 @@ impl Pursuit {
     }
 }
 
-pub(super) fn end_screen(font: &Font, caught: f32, reason: &str) {
-    let (x, y) = (screen_width() * 0.5, screen_height() * 0.5);
-    draw_rectangle(0., 0., x * 2., y * 2., Color::new(0.047, 0.05, 0.069, 0.84));
-    let w = (x * 1.85).min(554.);
-    panel(x - w * 0.5, y - 119., w, 238., c(0x14202b));
-    draw_rectangle(x - w * 0.5, y - 119., w, 4., c(0xd96549));
-    label(
-        font,
-        "武理人生-南湖    /    虚构剧情",
-        x,
-        y - 72.,
-        17,
-        c(0xedb093),
-        true,
+pub(super) const RESTART_READY: f32 = 0.64;
+pub(super) const AUTO_RESTART: f32 = 4.2;
+
+pub(super) fn end_screen(font: &Font, caught: f32, down: bool, reason: &str) {
+    let ready = caught >= RESTART_READY;
+    #[cfg(target_arch = "wasm32")]
+    let touch = controls::nanhu_touch(256 | (i32::from(!ready) << 9)) != 0;
+    #[cfg(not(target_arch = "wasm32"))]
+    let touch = false;
+    let accent = if down { overlay::CORAL } else { overlay::SUN };
+    let report = overlay::report::Report::new(font, 520., 194., touch, accent);
+    report.heading(
+        "武理人生  /  虚构剧情",
+        if down {
+            "你已倒下"
+        } else {
+            "你已被开除"
+        },
+        reason,
     );
-    label(font, "你已被开除", x, y - 4., 42, c(0xffeee3), true);
-    label(font, reason, x, y + 36., 19, WHITE, true);
-    let left = (4.2 - caught).max(0.);
-    label(
-        font,
-        &format!("{} 秒后自动重开    ·    按回车立即重开", left.ceil() as u8),
-        x,
-        y + 85.,
-        16,
-        c(0xbccedc),
-        true,
+    let left = (AUTO_RESTART - caught).max(0.);
+    let hint = if touch || !ready {
+        ""
+    } else {
+        "    ·    按回车立即重开"
+    };
+    report.ui.center(
+        &format!("{left:.1} 秒后自动重开{hint}"),
+        report.x,
+        report.y + 155.,
+        17.,
+        overlay::PAPER,
+        470.,
     );
-    draw_rectangle(x - w * 0.5, y + 116., w * left / 3.56, 3., c(0xd96549));
+    report.ui.meter(
+        report.x - 220.,
+        report.y + 172.,
+        440.,
+        5.,
+        left / AUTO_RESTART,
+        accent,
+    );
 }
 
 fn health_bar(s: &mut Scene, p: Vec2, y: f32, health: f32) {
@@ -1410,6 +1425,7 @@ impl Game {
             self.say("石子未命中".into());
         }
     }
+    // A post and its dispatched guard share one identity, including when riding or climbing.
 
     pub fn advance_attack(&mut self, dt: f32, w: &[Block]) {
         if self.sightseeing() {

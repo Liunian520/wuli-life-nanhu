@@ -1,4 +1,5 @@
 """Build the public browser bundle in isolation. Does not upload anything."""
+import base64
 import gzip
 import hashlib
 import json
@@ -103,7 +104,12 @@ def package(files, folder):
             key = f"{name.split('.')[0]}-{i}-{digest(chunk)[:16]}.bin"
             files[key] = chunk
             parts.append(key)
-        assets[name] = dict(hash=digest(data), size=len(data), parts=parts)
+        assets[name] = dict(hash=digest(data), size=len(data), parts=parts, compressed=len(compressed))
+    title = base64.b64encode((ROOT / "assets/title.ttf").read_bytes())
+    files["index.html"] = files["index.html"].replace(
+        b"/*BOOT_FONT*/",
+        b"@font-face{font-family:BootTitle;src:url(data:font/ttf;base64," + title + b");font-display:swap}",
+    )
     marker = b"/*PUBLIC_ASSETS*/null"
     if files["delivery.js"].count(marker) != 1:
         raise ValueError("Missing delivery manifest placeholder")

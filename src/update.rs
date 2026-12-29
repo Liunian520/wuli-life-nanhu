@@ -19,7 +19,7 @@ pub const ZIP_PREFIX: &str = "wuli-life-nanhu-v";
 pub const EDITION_LABEL: &str = "武理人生-南湖";
 #[cfg(any(target_os = "windows", test))]
 pub const APP_CHANNEL: &str = "stable";
-const BASE_RELEASE: (u32, &str) = (1510, env!("CARGO_PKG_VERSION"));
+const BASE_RELEASE: (u32, &str) = (1532, env!("CARGO_PKG_VERSION"));
 const RELEASE: (u32, &str) = BASE_RELEASE;
 pub const APP_VERSION_NAME: &str = RELEASE.1;
 #[cfg(any(target_os = "windows", test))]
@@ -1116,6 +1116,43 @@ impl Updater {
     }
 }
 
+/// Fixed public links for the About page. No pack or network input.
+#[derive(Clone, Copy)]
+pub(crate) enum AboutLink {
+    Profile,
+    Repository,
+}
+
+impl AboutLink {
+    pub(crate) const fn url(self) -> &'static str {
+        match self {
+            Self::Profile => "https://github.com/Liunian520",
+            Self::Repository => "https://github.com/Liunian520/wuli-life-nanhu",
+        }
+    }
+
+    pub(crate) fn open(self) {
+        #[cfg(target_os = "windows")]
+        win::open_url(self.url());
+        #[cfg(target_arch = "wasm32")]
+        wasm::nanhu_open_about(i32::from(matches!(self, Self::Repository)));
+    }
+}
+
+// Only built-in destinations can leave the game. Packs never supply URLs.
+pub(crate) fn open_workshop(proposal: bool) {
+    #[cfg(target_os = "windows")]
+    win::open_url(if proposal {
+        "https://github.com/Liunian520/wuli-life-nanhu/issues/new?template=workshop.yml"
+    } else {
+        "https://github.com/Liunian520/wuli-life-nanhu/tree/main/workshop"
+    });
+    #[cfg(target_arch = "wasm32")]
+    wasm::nanhu_open_workshop(proposal as i32);
+    #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
+    let _ = proposal;
+}
+
 #[cfg(target_os = "windows")]
 mod win {
     use super::*;
@@ -1805,13 +1842,6 @@ try {
     }
 }
 
-pub(crate) fn open_workshop(_proposal: bool) {
-    #[cfg(target_arch = "wasm32")]
-    unsafe {
-        wasm::nanhu_open_workshop(i32::from(_proposal));
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     #[link(wasm_import_module = "env")]
@@ -1822,7 +1852,8 @@ mod wasm {
         pub(super) fn nanhu_update_size() -> u32;
         pub(super) fn nanhu_update_code() -> u32;
         pub(super) fn nanhu_open_update();
-        pub(super) fn nanhu_open_workshop(proposal: i32);
+        pub(super) safe fn nanhu_open_about(repository: i32);
+        pub(super) safe fn nanhu_open_workshop(proposal: i32);
         pub(super) fn nanhu_update_notice_title(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_notice_body(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_notice_has_url() -> i32;

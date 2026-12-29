@@ -33,7 +33,7 @@
 
 手腕和刀具分别驱动，手指接触点随握姿变化。刀身与两片柄通过两个活动轴连接。机械声由时间点触发，打断动作不会继续播放后面的转动声。参考了 [CS2 蝴蝶刀动作介绍](https://strikeistan.com/blog/best-knife-animation-cs2/) 的切出与检视节奏区分。动作曲线、声效和时长由本项目自行设计。
 
-在桌面版使用 --survey target/butterfly --extraction --butterfly 可以导出 270 个 60 fps 回放画面。演示只采用游戏内的虚构装备。检视支持键盘，不增加新的触屏键位。
+在桌面版使用 --survey target/butterfly --extraction --butterfly 可以导出 270 个 60 fps 回放画面。演示只采用游戏内的虚构装备。触屏可在「装备」中点按或长按「检视」。
 
 ## 两种玩法如何结算
 
@@ -66,5 +66,5 @@
 
 - 按[公开的 CS2 武器表](https://github.com/SteamTracking/GameTracking-CS2/blob/master/game/csgo/pak01_dir/scripts/weapons.vdata)核对类别与常规枪名，另参考[Steam 商城蝴蝶刀说明](https://steamcommunity.com/market/listings/730/G18830420263003)中的翻转特征。[17173 对屠龙的介绍](https://cf.17173.com/content/2014-01-02/20140102091817091.shtml)是游戏媒体资料，启发了原创重刃龙脊。
 - [三角洲行动官方配装更新](https://www.playdeltaforce.com/en/detail.html?content_id=de0db9f6a0ac1a4621a864eaa9442413c49d&father_content_id=de0db9f6a0ac1a4621a864eaa9442413c49d)介绍了仓库弹药和药品数量显示、快捷补弹。本作的定价、物品归还、开包、外观和手感独立设计。装备模型与动作由程序生成，音效结合[实录与合成](NANHU_FOLEY.md)。
-- Windows 新存档在 `%LOCALAPPDATA%\Nanhu\extraction-v3.txt`。没有新档时按顺序读取 v2 仓库或 v1 余额。首次改动后写入 v3，保留原文件。旧版程序不会同步后续 v3 进度。遇到无法解析的存档时不自动覆盖，仓库会提示本次会话有效。网页端仓库只在当前页面会话内有效。检视和急救为键盘操作。
+- Windows 新存档在 `%LOCALAPPDATA%\Nanhu\extraction-v3.txt`。没有新档时按顺序读取 v2 仓库或 v1 余额。首次改动后写入 v3，保留原文件。旧版程序不会同步后续 v3 进度。遇到无法解析的存档时不自动覆盖，仓库会提示本次会话有效。网页端将完整的 v3 快照写入同源浏览器本地存储 `nanhu.extraction.v3`，不会上传。存储写入失败时页面会提示并自动重试。损坏的记录不会被覆盖。多个标签页发生写入冲突时以已经保存的一方为准，另一页需刷新。
 - 运行桌面版 `--menu-preview` 可导出菜单。搭配 `--survey target/preview --extraction` 使用 `--guns`、`--actions`、`--blades --rack`、`--kit-reel` 可分别导出枪械检视、换弹、刀具检视和装备回放。用 `--survey target/looks --extraction --style-reel` 可以按 30 帧每秒导出四套搭配的 540 张连续画面。不同机位请使用独立目录。
