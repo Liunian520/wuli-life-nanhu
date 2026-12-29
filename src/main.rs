@@ -2437,7 +2437,9 @@ fn lite_session() -> bool {
 async fn main() {
     let lite = lite_session();
     #[cfg(not(target_arch = "wasm32"))]
-    let mut perf = performance::Meter::new(lite);
+    let Some(mut perf) = performance::Meter::start(lite) else {
+        return;
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let mut sortie = performance::SortieBench::requested(&perf);
     #[cfg(not(target_arch = "wasm32"))]

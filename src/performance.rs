@@ -3,6 +3,9 @@
 use super::*;
 use std::{fmt::Write, path::PathBuf, time::Instant};
 
+#[cfg(target_os = "windows")]
+mod hybrid;
+
 // Per-process hints for hybrid laptops. OS and driver policies may override
 // them, so diagnostics always query the actual OpenGL context.
 #[cfg(all(target_os = "windows", target_env = "msvc"))]
@@ -16,7 +19,7 @@ static NVIDIA_HIGH_PERFORMANCE: u32 = 1;
 static AMD_HIGH_PERFORMANCE: u32 = 1;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-fn device() -> String {
+fn device() -> (String, i32) {
     use macroquad::miniquad::gl;
     const GL_RENDERER: u32 = 0x1f01;
     const GL_SAMPLES: u32 = 0x80a9;
@@ -28,16 +31,16 @@ fn device() -> String {
         gl::glGetIntegerv(GL_SAMPLES, &mut samples);
         let s = gl::glGetString(GL_RENDERER);
         if s.is_null() {
-            return "OpenGL".into();
+            return ("OpenGL".into(), 0);
         }
         std::ffi::CStr::from_ptr(s.cast()).to_string_lossy()
     };
-    format!("{renderer}  /  {}x", samples.max(1))
+    (renderer.into_owned(), samples.max(1))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-fn device() -> String {
-    String::from("renderer unavailable")
+fn device() -> (String, i32) {
+    (String::from("renderer unavailable"), 0)
 }
 
 // Only stabilize the displayed number. Keep frame times and benchmarks raw.
@@ -75,19 +78,26 @@ pub(super) struct Meter {
 }
 
 impl Meter {
-    pub(super) fn new(lite: bool) -> Self {
-        let mut renderer = device();
+    pub(super) fn start(lite: bool) -> Option<Self> {
+        let (mut renderer, samples) = device();
+        #[cfg(target_os = "windows")]
+        if hybrid::relaunch(&renderer) {
+            return None;
+        }
+        if samples > 0 {
+            write!(renderer, "  /  {samples}x").unwrap();
+        }
         if lite {
             renderer.push_str(" LITE");
         }
-        Self {
+        Some(Self {
             renderer,
             visible: false,
             start: Instant::now(),
             frames: 0,
             cap: 0,
             line: String::new(),
-        }
+        })
     }
 
     pub(super) fn toggle(&mut self) {
