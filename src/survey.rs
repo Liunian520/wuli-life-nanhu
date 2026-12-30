@@ -467,6 +467,101 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--architecture") {
+        return [
+            (
+                "tower-se",
+                vec3(392., 20., 823.),
+                vec3(291., 51., 704.),
+                0.96,
+            ),
+            (
+                "tower-gate",
+                vec3(297., 1.7, 781.),
+                vec3(282., 9., 748.),
+                1.05,
+            ),
+            (
+                "tower-north",
+                vec3(166., 57., 611.),
+                vec3(295., 44., 681.),
+                0.94,
+            ),
+            (
+                "southeast",
+                vec3(43., 156., 342.),
+                vec3(221., 13., 546.),
+                0.95,
+            ),
+            ("site", vec3(48., 44., 386.), vec3(146., 14., 493.), 0.81),
+            ("zhuo", vec3(384., 86., 554.), vec3(301., 11., 537.), 1.04),
+            (
+                "science-pair",
+                vec3(221., 65., 80.),
+                vec3(164., 5., 6.),
+                0.97,
+            ),
+            (
+                "science-court",
+                vec3(109., 1.7, 12.),
+                vec3(161., 5., 9.),
+                0.92,
+            ),
+            ("physics", vec3(145., 1.69, 11.), vec3(140., 3.5, 23.), 0.99),
+            (
+                "college-east",
+                vec3(241., 151., 42.),
+                vec3(321., 6., -71.),
+                0.89,
+            ),
+            (
+                "environment",
+                vec3(284., 1.74, -97.),
+                vec3(313., 8., -116.),
+                0.85,
+            ),
+            (
+                "chemistry",
+                vec3(293., 3., -44.),
+                vec3(347., 10., -44.),
+                0.97,
+            ),
+            ("east-lab", vec3(275., 3., 74.), vec3(310., 9., 41.), 0.85),
+            ("lixin", vec3(443., 38., -121.), vec3(442., 7., -200.), 0.86),
+            (
+                "arts-entry",
+                vec3(373., 1.68, -171.),
+                vec3(397., 5., -191.),
+                0.97,
+            ),
+            (
+                "management",
+                vec3(-192., 2.2, 90.),
+                vec3(-170., 11., 47.),
+                0.87,
+            ),
+            ("roof", vec3(-227., 63., 93.), vec3(-173., 12., 33.), 0.95),
+            ("li-gong", vec3(140., 55., 143.), vec3(157., 4., -6.), 0.90),
+            ("library", vec3(51., 36., 113.), vec3(-4., 20., 1.), 0.92),
+            ("market", vec3(-402., 6., 76.), vec3(-448., 4., 51.), 0.90),
+        ]
+        .into_iter()
+        .map(|(name, position, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    up: Vec3::Y,
+                    z_near: 0.07,
+                    z_far: 1600.,
+                    fovy,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
     if std::env::args().any(|a| a == "--campus-life") {
         let track = |q| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(q);
         return [
@@ -1924,8 +2019,8 @@ fn roads(folder: &str, scene: &Scene) -> Vec<(String, Camera3D)> {
         vec3(351., 3.6, 165.),
         0.86,
     );
-    shot("science", vec3(166., 2.1, 23.), vec3(139., 4.32, 23.), 0.83);
-    shot("math", vec3(202., 2.1, -41.), vec3(194., 3.3, -37.), 0.92);
+    shot("science", vec3(163., 2.1, 6.), vec3(140., 4.32, 6.), 0.83);
+    shot("math", vec3(202., 2.1, -41.), vec3(195., 3.3, -48.), 0.92);
     for i in [39, 40] {
         let e = residence::entry(i);
         let l = residence::lobby(i).unwrap();

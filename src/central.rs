@@ -1,6 +1,4 @@
-//! 1:1 architectural models for School of Management (管理学院) and the
-//! East-of-Library 4-bar academic complex (图书馆东侧教学楼群),
-//! calibrated against the 720yun aerial panoramas (56889_南湖 & 56888_鉴湖).
+//! Buildings on either side of the library. See docs/SURVEY.md for registration.
 use super::*;
 
 const WHITE_WALL: u32 = 0xedeae1;
@@ -309,16 +307,30 @@ pub fn management_school(s: &mut Scene) {
     s.cube(-172.0, 21.3, 47.6, 26., 3.4, 3.8, WHITE_WALL);
     s.cube(-172.0, 23.15, 47.6, 28.4, 0.55, 4.2, WHITE_WALL);
     s.floor(-172.0, 47.6, 27.2, 3.4, 23.43, ROOF);
-    for i in -2..=2 {
-        s.cube(
-            -172.0 + i as f32 * 4.1,
-            21.3,
-            49.54,
-            2.1,
-            1.8,
-            0.16,
-            GLASS_DARK,
-        );
+    // Red sign on the central crown, slatted screens over two opposite roof corners.
+    s.cube(-172., 21.5, 49.65, 17.8, 2.9, 0.34, 0x893b32);
+    s.board("管理学院", vec3(-172., 21.5, 49.84), 17.6, 2.76, 0x893b32);
+    for (x, z, w, d) in [
+        (-202., 16., 29., 11.),
+        (-200., 45., 28., 13.),
+        (-126., 45., 11.5, 13.),
+    ] {
+        s.floor(x, z, w, d, 20.33, GLASS_DARK);
+        let n = (w / 0.68) as i32;
+        for j in 0..=n {
+            s.cube(
+                x + w * (j as f32 / n as f32 - 0.5),
+                20.68,
+                z,
+                0.24,
+                0.68,
+                d,
+                WHITE_WALL,
+            );
+        }
+        for k in [-1., 1.] {
+            s.cube(x, 20.67, z + k * d * 0.5, w + 0.35, 0.75, 0.35, WHITE_WALL);
+        }
     }
     // Recessed cylindrical faceted glass atrium bay curving outward to Z = 49.5.
     s.cube(-172.0, 9.8, 45.8, 21.5, 19.6, 0.4, GLASS_DARK);
@@ -439,29 +451,36 @@ fn bar_bridge(s: &mut Scene, x: f32, z0: f32, z1: f32) {
 // Match each map hit area to a stepped wing or recessed connector.
 // These are footprints; the facing entrances share a separate paved court.
 const HALL: [usize; 4] = zhiyuan::SCIENCE;
-pub const TEACHING: [(usize, f32, f32, f32, f32); 13] = [
-    (HALL[0], 105., 169., 33., 52.),
-    (HALL[0], 169., 178., 35., 50.),
-    (HALL[0], 178., 210., 37., 56.),
-    (HALL[0], 199., 211., 29., 37.),
-    (HALL[1], 105., 161., -5., 13.),
-    (HALL[1], 161., 169., -3., 11.),
-    (HALL[1], 169., 198., -1.5, 16.),
-    (HALL[1], 188., 199., -9., -1.5),
-    (HALL[2], 148., 206.6, -37., -19.),
-    (HALL[2], 162., 222.1, -65., -45.),
-    // The office is across the access road, not in the maths courtyard.
+// The first two bars have aligned west gables. Their eastern sections
+// project south, with a narrow stair core beyond each end. There is open
+// ground between Mechanics and Maths, not a second wing of Maths.
+pub const TEACHING: [(usize, f32, f32, f32, f32); 12] = [
+    (HALL[0], 116., 165., 20., 39.),
+    (HALL[0], 165., 171., 20., 38.),
+    (HALL[0], 171., 202., 20., 45.),
+    (HALL[0], 202., 205., 30., 35.5),
+    (HALL[1], 117., 165., -28., -9.),
+    (HALL[1], 165., 171., -28., -10.),
+    (HALL[1], 171., 202., -28., -3.),
+    (HALL[1], 202., 205., -18., -12.5),
+    (HALL[2], 170., 221., -67., -48.),
     (HALL[3], 185., 192., -90.5, -80.),
     (HALL[3], 192., 199.5, -95., -80.),
     (HALL[3], 199.5, 243., -98.5, -80.),
 ];
+
+// Use the same edge for the canopy, spawn, map and collision.
+pub const fn science_arrival(i: usize) -> Vec2 {
+    let (_, x0, x1, z0, z1) = TEACHING[i * 4];
+    Vec2::new((x0 + x1) * 0.5, if i == 0 { z0 - 6. } else { z1 + 6. })
+}
 
 fn teaching_courts(s: &mut Scene) {
     // Four outdoor arrival points, not permissions to enter the labs.
     for (j, id) in HALL.into_iter().enumerate() {
         let p = zhiyuan::PLACES[id];
         let wide = j < 2;
-        let front = p.approach() + dir(p.angle) * if wide { 6. } else { 4. };
+        let front = p.approach() + dir(p.angle) * if j < 3 { 6. } else { 4. };
         s.origin = xyz(front, 0.);
         s.yaw = p.angle;
         let sign = if wide { 0x19555e } else { 0x304d70 };
@@ -487,7 +506,7 @@ fn teaching_courts(s: &mut Scene) {
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
     // Keep the centre of both courts open under the elevated bridges.
-    for (x0, x1, z, w) in [(103., 211., 23., 10.), (147., 235., -41., 6.)] {
+    for (x0, x1, z, w) in [(103., 212., 6., 8.), (147., 235., -42., 6.)] {
         campus::road(s, pt(x0, z), pt(x1, z), 4.6);
         s.floor((x0 + x1) * 0.5, z, x1 - x0, w, 0.027, STONE);
         for k in 0..=((x1 - x0) / 3.) as i32 {
@@ -504,9 +523,9 @@ fn teaching_courts(s: &mut Scene) {
             );
         }
     }
-    for x in [124., 156., 176.] {
+    for x in [123., 155.] {
         for side in [-1., 1.] {
-            let z = 23. + side * 7.2;
+            let z = 6. + side * 7.5;
             s.floor(x, z, 4.3, 2.55, 0.047, PLINTH);
             s.floor(x, z, 4., 2.3, 0.054, GRASS);
             s.tree(x, z, 4);
@@ -514,113 +533,156 @@ fn teaching_courts(s: &mut Scene) {
     }
 }
 
-/// 图书馆东侧四排教学楼群 (East-of-Library 4-bar academic complex):
-/// Bar 1 & Bar 2 long stepped bars with recessed vertical glass stair bays,
-/// recessed central entrance links, projecting far-east white portal frames,
-/// warm cream-ochre NE stair cores, East-shifted Bars 3 & 4, and hedged pergola island.
+// The two long teaching buildings share stairs and a roof well, but
+// their doorways are on opposite sides of the lane.
+fn science_bar(s: &mut Scene, i: usize) {
+    let h = 19.5;
+    let fh = 3.9;
+    let a = &TEACHING[i * 4..i * 4 + 4];
+    for (k, &(_, x0, x1, z0, z1)) in a.iter().enumerate() {
+        match k {
+            0 | 2 => {
+                teaching_section(
+                    s,
+                    pt(x0, x1),
+                    pt(z0, z1),
+                    h,
+                    if k == 0 { 8 } else { 5 },
+                    true,
+                );
+                let (x, side) = if k == 0 { (x0, -1.) } else { (x1, 1.) };
+                let depth = z1 - z0;
+                let cz = (z0 + z1) * 0.5;
+                s.cube(
+                    x + side * 0.06,
+                    h * 0.5,
+                    cz,
+                    0.17,
+                    h - 0.5,
+                    depth - 1.6,
+                    GLASS_DARK,
+                );
+                for f in 1..=5 {
+                    s.cube(
+                        x + side * 0.25,
+                        f as f32 * fh,
+                        cz,
+                        0.68,
+                        0.4,
+                        depth - 0.4,
+                        WHITE_WALL,
+                    );
+                }
+                for j in -3..=3 {
+                    s.cube(
+                        x + side * 0.17,
+                        h * 0.5,
+                        cz + j as f32 * (depth - 1.6) / 6.,
+                        0.29,
+                        h,
+                        0.21,
+                        WHITE_WALL,
+                    );
+                }
+                if k == 2 {
+                    end_portal_frame(s, x + 0.42, pt(z0, z1), h, 1.4, 5, fh);
+                } else {
+                    let x = x0 + 11.;
+                    s.cube(x, h * 0.5, z1 - 0.18, 6.8, h - 0.4, 0.31, GLASS_DARK);
+                    for f in 1..5 {
+                        s.cube(x, f as f32 * fh, z1, 7.1, 0.38, 0.65, WHITE_WALL);
+                    }
+                }
+            }
+            1 => {
+                let cx = (x0 + x1) * 0.5;
+                wing_shell_inset(
+                    s,
+                    pt(cx, (z0 + z1) * 0.5),
+                    pt(x1 - x0, z1 - z0),
+                    h,
+                    WHITE_WALL,
+                    [0., 0., 0.6, 0.6],
+                );
+                for (z, k) in [(z0, -1.), (z1, 1.)] {
+                    s.cube(cx, h * 0.5, z - 0.32 * k, 5.76, h - 0.5, 0.3, GLASS_DARK);
+                    for f in 1..5 {
+                        s.cube(cx, f as f32 * fh, z - 0.18 * k, 6., 0.42, 0.7, WHITE_WALL);
+                    }
+                }
+                s.cube(cx, 3.6, z1 + 1.6, 6.2, 0.36, 3.45, WHITE_WALL);
+            }
+            _ => {
+                let x = (x0 + x1) * 0.5;
+                let z = (z0 + z1) * 0.5;
+                s.wall(x, z, x1 - x0, z1 - z0);
+                s.cube(x, 10.6, z, x1 - x0, 21.2, z1 - z0, CREAM_OCHRE);
+                s.cube(x, 21.38, z, 3.4, 0.36, 5.89, WHITE_WALL);
+                s.cube(x1 + 0.04, 10.55, z, 0.13, 20.56, 3.74, GLASS_TEAL);
+                for j in -2..=2 {
+                    s.cube(
+                        x1 + 0.13,
+                        10.5,
+                        z + j as f32 * 0.92,
+                        0.21,
+                        21.,
+                        0.13,
+                        PLINTH,
+                    );
+                }
+                for f in 1..=5 {
+                    s.cube(x1 + 0.12, f as f32 * fh, z, 0.26, 0.34, 3.98, WHITE_WALL);
+                }
+            }
+        }
+    }
+    let z = a[2].3 + 6.8;
+    s.cube(185., h + 0.86, z, 22., 0.2, 7.2, GLASS_DARK);
+    for k in [-1., 1.] {
+        s.cube(185., h + 1.4, z + k * 3.55, 22.4, 1.34, 0.42, WHITE_WALL);
+        s.cube(185. + k * 11., h + 1.4, z, 0.4, 1.34, 6.96, WHITE_WALL);
+    }
+    for j in 0..6 {
+        let x = 176.5 + 3.4 * j as f32;
+        s.cube(x, h + 1.26, z, 2.3, 0.74, 3.48, PLINTH);
+        s.oval(x, h + 1.64, z, 0.85, 0.85, GLASS_DARK);
+    }
+    for j in 0..=8 {
+        s.cube(
+            198. + j as f32 * 0.43,
+            h + 1.,
+            a[2].4 - 3.5,
+            0.15,
+            0.41,
+            6.5,
+            WHITE_WALL,
+        );
+    }
+}
+
 pub fn east_library_complex(s: &mut Scene) {
     let h = 19.5;
     let fh = 3.9;
-
-    // 1. Bar 1 (Southernmost long stepped bar: X = 105..211, Z = 33..56).
-    teaching_section(s, pt(105., 169.), pt(33., 52.), h, 9, true);
-    // West end facade (X = 105) recessed balcony glazing + floor slabs.
-    s.cube(105.2, h * 0.5, 42.5, 0.3, h - 0.5, 16.5, GLASS_DARK);
-    for f in 1..5 {
-        s.cube(105.05, f as f32 * fh, 42.5, 0.65, 0.44, 18.6, WHITE_WALL);
+    science_bar(s, 0);
+    science_bar(s, 1);
+    let (_, x0, x1, z0, z1) = TEACHING[8];
+    teaching_section(s, pt(x0, x1), pt(z0, z1), h, 7, false);
+    end_portal_frame(s, x1 + 0.4, pt(z0, z1), h, 1.4, 5, fh);
+    for x in [x0 + 1.5, x1 - 1.5] {
+        for j in -2..=2 {
+            s.cube(
+                x + j as f32 * 0.62,
+                h + 1.,
+                -57.5,
+                0.18,
+                0.55,
+                18.6,
+                WHITE_WALL,
+            );
+        }
     }
-    // Vertical recessed full-height glass stair bay near west end of Bar 1.
-    s.cube(117., h * 0.5, 51.56, 7.6, h - 0.4, 0.34, GLASS_DARK);
-    for f in 1..5 {
-        s.cube(117., f as f32 * fh, 51.72, 7.8, 0.4, 0.65, WHITE_WALL);
-    }
-    // Central recessed open-corridor link (X = 169..178, Z = 35..50).
-    wing_shell_inset(
-        s,
-        pt(173.5, 42.5),
-        pt(9., 15.),
-        h,
-        WHITE_WALL,
-        [0., 0., 0.6, 0.6],
-    );
-    s.cube(173.5, h * 0.5, 49.65, 8.2, h - 0.5, 0.3, GLASS_DARK);
-    for f in 1..5 {
-        s.cube(173.5, f as f32 * fh, 49.85, 8.8, 0.42, 0.7, WHITE_WALL);
-    }
-    s.cube(173.5, 3.6, 51.6, 8.4, 0.36, 3.4, WHITE_WALL);
-    // Stepped-forward East 1/3 wing (X = 178..210, Z = 37..56).
-    teaching_section(s, pt(178., 210.), pt(37., 56.), h, 5, true);
-    end_portal_frame(s, 210.4, pt(37., 56.), h, 1.4, 5, fh);
-    // NE warm cream-ochre annex core (X = 199..211, Z = 29..37) + dark stairwell slits + penthouse.
-    s.wall(205., 33., 12., 8.);
-    s.cube(205., 10.6, 33., 12., 21.2, 8., CREAM_OCHRE);
-    s.cube(205., 21.45, 33., 12.2, 0.5, 8.2, WHITE_WALL);
-    s.floor(205., 33., 11.4, 7.4, 21.71, ROOF);
-    for f in 1..5 {
-        s.cube(211.02, f as f32 * fh + 1.5, 33., 0.16, 1.1, 4.6, GLASS_DARK);
-    }
-    s.cube(192., h + 1.4, 41., 6., 1.8, 5., CREAM_OCHRE);
-
-    // 2. Bar 2 (Middle-south long stepped bar: X = 105..199, Z = -5..16).
-    teaching_section(s, pt(105., 161.), pt(-5., 13.), h, 8, true);
-    s.cube(105.2, h * 0.5, 4., 0.3, h - 0.5, 15.5, GLASS_DARK);
-    for f in 1..5 {
-        s.cube(105.05, f as f32 * fh, 4., 0.65, 0.44, 17.6, WHITE_WALL);
-    }
-    s.cube(116., h * 0.5, 12.56, 7.2, h - 0.4, 0.34, GLASS_DARK);
-    for f in 1..5 {
-        s.cube(116., f as f32 * fh, 12.72, 7.4, 0.4, 0.65, WHITE_WALL);
-    }
-    // Central recessed corridor link (X = 161..169, Z = -3..11).
-    wing_shell_inset(
-        s,
-        pt(165., 4.),
-        pt(8., 14.),
-        h,
-        WHITE_WALL,
-        [0., 0., 0.6, 0.6],
-    );
-    s.cube(165., h * 0.5, 10.65, 7.4, h - 0.5, 0.3, GLASS_DARK);
-    for f in 1..5 {
-        s.cube(165., f as f32 * fh, 10.85, 7.8, 0.42, 0.7, WHITE_WALL);
-    }
-    // Stepped-forward East 1/3 wing (X = 169..198, Z = -1.5..16).
-    teaching_section(s, pt(169., 198.), pt(-1.5, 16.), h, 4, true);
-    end_portal_frame(s, 198.6, pt(-1.5, 16.), h, 1.4, 5, fh);
-    // NE warm cream-ochre annex core (X = 188..199, Z = -9..-1.5).
-    s.wall(193.5, -5.25, 11., 7.5);
-    s.cube(193.5, 10.5, -5.25, 11., 21.0, 7.5, CREAM_OCHRE);
-    s.cube(193.5, 21.25, -5.25, 11.2, 0.5, 7.7, WHITE_WALL);
-    s.floor(193.5, -5.25, 10.4, 6.9, 21.51, ROOF);
-    for f in 1..5 {
-        s.cube(
-            199.02,
-            f as f32 * fh + 1.5,
-            -5.25,
-            0.16,
-            1.1,
-            4.2,
-            GLASS_DARK,
-        );
-    }
-    s.cube(182., h + 1.4, 3., 5.6, 1.8, 4.6, CREAM_OCHRE);
-
-    // 3. Bar 3 (Middle-north east-shifted bar: X = 148..206, Z = -37..-19).
-    teaching_section(s, pt(148., 204.5), pt(-37., -19.), h, 7, false);
-    s.wall(205.5, -28., 2.2, 18.);
-    s.cube(205.5, h * 0.5, -28., 2.2, h, 18., CREAM_OCHRE);
-    s.cube(205.5, h + 0.38, -28., 2.4, 0.76, 18.2, WHITE_WALL);
-    end_portal_frame(s, 147.2, pt(-37., -19.), h, 1.3, 5, fh);
-
-    // 4. Bar 4 (Northernmost east-shifted bar: X = 162..222, Z = -65..-45).
-    teaching_section(s, pt(162., 220.), pt(-65., -45.), h, 7, false);
-    s.wall(221., -55., 2.2, 20.);
-    s.cube(221., h * 0.5, -55., 2.2, h, 20., CREAM_OCHRE);
-    s.cube(221., h + 0.38, -55., 2.4, 0.76, 20.2, WHITE_WALL);
-    end_portal_frame(s, 222.5, pt(-65., -45.), h, 1.4, 5, fh);
-
     // Stepped rear elevation of the former science offices, north of the service lane.
-    for &(_, x0, x1, z0, z1) in &TEACHING[10..] {
+    for &(_, x0, x1, z0, z1) in &TEACHING[9..] {
         teaching_section(
             s,
             pt(x0, x1),
@@ -641,32 +703,14 @@ pub fn east_library_complex(s: &mut Scene) {
     }
     s.cube(215., h + 1.28, -92., 9., 2.52, 6.2, CREAM_OCHRE);
     s.cube(215., h + 2.62, -92., 9.6, 0.22, 6.8, WHITE_WALL);
-    // The two glass stair bays face the east court. Keep the existing
-    // portal frames and the footprint of each raised end section.
-    for (x, z) in [(211.12, 46.5), (199.32, 7.25)] {
-        s.cube(x, 10.55, z, 0.18, 21.1, 7.15, GLASS_TEAL);
-        for mullion in -3..=3 {
-            s.cube(
-                x + 0.13,
-                10.55,
-                z + mullion as f32 * 1.17,
-                0.11,
-                21.12,
-                0.08,
-                PLINTH,
-            );
-        }
-        for f in 1..=5 {
-            s.cube(x + 0.101, f as f32 * fh, z, 0.08, 0.23, 7.1, GLASS_DARK);
-        }
-        s.cube(x, 21.19, z, 0.67, 0.22, 7.58, WHITE_WALL);
+    // One raised link near the change of width. Leave the court passable underneath.
+    bar_bridge(s, 167.8, TEACHING[5].4, TEACHING[1].3);
+    // Recessed walk along the former duplicate building's footprint.
+    s.floor(141., -38., 47., 12.2, 0.021, GRASS);
+    for x in [121., 129., 137., 145., 153., 161.] {
+        s.tree(x, -38., 2);
+        s.floor(x, -38., 3.45, 3.45, 0.046, HEDGE);
     }
-
-    // Elevated glass skybridges connecting Bars 1-2-3-4.
-    bar_bridge(s, 112., 13., 33.);
-    bar_bridge(s, 167., -19., -5.);
-    bar_bridge(s, 183., -45., -37.);
-
     // 5. East courtyard plaza, hedged rectangular pergola island & landscaped buffers.
     s.floor(222., 8., 34., 96., 0.014, STONE);
     for z in [-28., -12., 4., 20., 36., 52.] {

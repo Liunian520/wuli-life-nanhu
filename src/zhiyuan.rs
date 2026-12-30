@@ -132,9 +132,30 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     ),
     // Arrivals in the shared courts. Keep them separate from the wider
     // footprint of each building, which includes its offset wings.
-    place("物理楼", 140., 27., 0., 0., PI),
-    place("力学楼", 140., 19., 0., 0., 0.),
-    place("数学与统计楼", 195., -41., 0., 0., 0.),
+    place(
+        "物理楼",
+        central::science_arrival(0).x,
+        central::science_arrival(0).y,
+        0.,
+        0.,
+        PI,
+    ),
+    place(
+        "力学楼",
+        central::science_arrival(1).x,
+        central::science_arrival(1).y,
+        0.,
+        0.,
+        0.,
+    ),
+    place(
+        "数学与统计楼",
+        central::science_arrival(2).x,
+        central::science_arrival(2).y,
+        0.,
+        0.,
+        0.,
+    ),
     place("原理学院办公楼", 214., -76., 0., 0., 0.),
     // Secondary waypoints, not extra dorms or parcel delivery gates.
     place("越园1舍东侧", 0., 0., 0., 0., 0.),
@@ -205,8 +226,44 @@ impl Place {
         s.yaw = 0.;
     }
 }
+// A single retail floor below a deep fascia. Preserve the existing
+// door approach along the bend and the open passage by dormitory 7.
+fn market(s: &mut Scene) {
+    let p = PLACES[13];
+    s.origin = xyz(p.center, 0.);
+    s.yaw = p.angle;
+    let z = p.depth * 0.5;
+    let w = p.width;
+    s.oriented_wall(p.center, p.angle, w, p.depth);
+    s.cube(0., 2.55, -0.66, w, 5.1, p.depth - 1.32, 0xc6bfac);
+    s.cube(0., 1.84, z - 1.28, w - 0.35, 3.68, 0.15, 0x45748a);
+    for i in -9_i32..=9 {
+        let x = i as f32 * 3.08;
+        s.cube(x, 1.9, z - 1.13, 0.13, 3.8, 0.2, 0x37424a);
+        if i != 0 && i % 3 == 0 {
+            s.cube(x, 2.05, z + 0.13, 0.39, 4.1, 0.47, 0xe1d9cc);
+        }
+        if i.abs() > 1 {
+            s.cube(x, 0.42, z - 1.15, 3., 0.84, 0.29, 0x9c978e);
+        }
+    }
+    s.cube(0., 3.84, z + 0.15, w, 0.34, 3.1, 0x45748a);
+    s.cube(0., 4.21, z + 1.46, w, 0.76, 0.34, 0x23605d);
+    s.board(p.name, vec3(0., 4.29, z + 1.72), 10.8, 1.52, 0x23605d);
+    s.cube(0., 5.15, 0., w + 0.57, 0.28, p.depth + 0.48, 0xebe9df);
+    s.floor(0., 0., w - 0.65, p.depth - 0.62, 5.30, 0x798374);
+    for i in -3..=3 {
+        let x = i as f32 * 6.86;
+        s.cube(x, 5.6, -2., 4.2, 0.6, 2.5, 0xb9b3aa);
+        s.floor(x, -2., 3.75, 2.09, 5.91, 0x45748a);
+    }
+    s.floor(0., z + 1.4, w, 4.6, 0.035, 0xe9deca);
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
+}
+
 pub fn build(s: &mut Scene) {
-    PLACES[13].build(s, 2, 0xb9b3aa);
+    market(s);
     // B1 and B2 are survey references only. Both are intentionally unnamed
     // and have no entrance signs or entries in the destination directory.
     // Main bars and the two short returns at opposite ends of the row.

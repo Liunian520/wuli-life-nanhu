@@ -55,3 +55,29 @@ python tools/landscape.py target/landscape
 未取得南湖运营方的电子围栏或分时库存。41 处停放点按校内道路、楼门、过街线和送餐支路拟合。博学主楼一排 26 辆，图书馆南侧分三处，越园三、四舍附近留出送餐通道。全图 385 辆电动车、115 辆脚踏车为固定场景估算，不代表实际投放统计。
 
 车位表在 `src/life/parking.rs`。每行依次为中心 X、Z、朝向弧度、车位数、两端脚踏车总数和空位掩码。相邻车位相隔 0.8 米。最低位对应第一个车位，置位表示留空。地图、地面标线、车辆显示、选择和归还读取同一行记录。运行 `cargo run --release -- --survey target/campus-life --campus-life`，查看 `tower-side`、`tower-front`、`rear`、`fleet`、`library-bays`、`dorm-bays` 与 `gate-bays`。校正时先记录实拍方向、路口与楼门，避免仅凭校区名称推断点位。
+
+## v1.6.0 的教学区与东南角
+
+以[武汉理工大学校园地图](https://gis.whut.edu.cn/index.shtml)核对楼名、道路和院落方向，结合校教育发展基金会对[伯乐山与理科楼群](https://edf.whut.edu.cn/jjh/category_article/1318/51)、[立心楼](https://edf.whut.edu.cn/jjh/category_article/1318/46)的介绍。对照[图书馆设计资料](https://www.gooood.cn/library-of-south-lake-campus-of-wuhan-university-of-technology-china-by-architectural-design-and-research-institute-of-scut.htm?lang=en_US)保留图书馆主体与台基位置。校图、照片和图纸仅供核对，不随游戏分发。
+
+下表用前述 32 点配准，将同一组 © [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)的轮廓变换到游戏平面。轮廓数据遵循 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)。每组先合并楼翼，再计算与参考多边形交集面积占并集的比例。未计檐口、悬空连桥、碰撞余量和门前雨棚。参考轮廓也参与建模，数值只用于比较两版平面，不能说明现场定位精度、楼高或外观还原率。
+
+| 参考轮廓 | v1.5.9 | v1.6.0 | 处理 |
+| --- | ---: | ---: | --- |
+| [物理楼](https://www.openstreetmap.org/way/240451890) | 18.3% | 95.9% | 南排东端加深，入口朝北 |
+| [力学楼](https://www.openstreetmap.org/way/240451885) | 2.1% | 96.1% | 北排退台，院路中心移到 Z=6，桥下通行 |
+| [数学与统计楼](https://www.openstreetmap.org/way/240451884) | 31.1% | 77.9% | 去掉西侧重复楼体，保留步道与树带 |
+| [原理学院办公楼](https://www.openstreetmap.org/way/240451925) | 97.1% | 97.1% | 作为对照，维持三段北墙，补充立面 |
+| [资环](https://www.openstreetmap.org/way/1103980861) | 55.2% | 98.3% | 北翼折角、西院、连接段 |
+| [化学化工与生命科学](https://www.openstreetmap.org/way/850367634) | 62.1% | 97.8% | 双长翼与东端回折 |
+| [东侧 F3](https://www.openstreetmap.org/way/240451893) | 77.5% | 95.1% | 参考图标作化学楼，沿用玩家反馈的“物力学院”，楼名有歧义 |
+| [立心楼](https://www.openstreetmap.org/way/850367637) | 84.9% | 88.0% | 转折院落与突出的玻璃楼梯间 |
+| [洪山科创大厦](https://www.openstreetmap.org/way/1518721471) | 60.2% | 96.3% | 校园东南端独立楼群，地图以灰色标出 |
+
+[教育超市](https://www.openstreetmap.org/way/257049624)沿智园弯道布置，保留宿舍通道。管理学院入口、屋顶格栅和各类建筑的立面分格、材料、设备、绿化均为近似复原。
+
+[科技孵化楼三期项目资料，第 70 页](https://www.governbond.org.cn/uploadFiles/42/attachFiles/202112/00389de7-94fd-49d0-9985-b7f269bdc263.pdf#page=70)列有四层裙房、上部二十层塔楼与五栋六层宿舍。结合[洪山区竣工备案](https://www.hongshan.gov.cn/xxgk/jbxxgk/zdjsxm/xmjg/202305/P020231229543230338950.pdf#page=1)和校图的五栋排列，推定卓园 1 至 5 舍为这组宿舍，未得逐栋编号对照。塔楼主体高度暂取[楼盘照片及平面资料](https://www.wh.ztx0755.com/xiezilou/1-1472.html)的 96.6 米，层数采用项目资料。
+
+施工区参考[宿舍一期两栋](https://www.hbbidcloud.cn/shengbenji/jyxx/004002/004002001/20250908/fb8d5b06-2841-4eca-a15f-da247d11e7e6.html)、[二期四栋](https://www.hbtba.com/pro/pro.php?id=e46b422a-38ec-439c-a840-5ed036a09893)和[食堂封顶照片](https://www.zgjtb.com/zhitong/2026-11/09/content_544078.html)。食堂按四层、24 米表现。围网、宿舍层数、各栋进度及塔吊位置按照片推定，不作为实时施工或入住信息。
+
+运行 `cargo run --locked --release -- --survey target/architecture --architecture` 导出 20 个视角。先看 `science-pair`、`science-court` 和 `li-gong` 的楼间通行，再核对 `college-east`、`arts-entry`、`environment` 的转角与门牌，最后用 `site`、`southeast`、`tower-se` 和 `tower-gate` 检查天际线、施工区与裙房。场景坐标来自 `src/central.rs`、`src/buildings.rs` 和 `src/buildings/`，楼门与到达点见 `src/zhiyuan.rs`。

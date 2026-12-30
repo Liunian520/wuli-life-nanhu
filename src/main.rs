@@ -2202,6 +2202,11 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
     );
     draw_circle(forecourt.x, forecourt.y, 10.1 * k, c(0x79965a));
     guide::draw_academic(mid, k, g);
+    for b in buildings::hongshan::footprint() {
+        let corner = mid + (b.center - b.size * 0.5) * k;
+        let color = if b.floors == 4 { 0x929d9e } else { 0x607780 };
+        draw_rectangle(corner.x, corner.y, b.size.x * k, b.size.y * k, c(color));
+    }
     for b in buildings::SITE {
         let corner = mid + (b.center - b.size * 0.5) * k;
         draw_rectangle(corner.x, corner.y, b.size.x * k, b.size.y * k, c(0xb67945));
