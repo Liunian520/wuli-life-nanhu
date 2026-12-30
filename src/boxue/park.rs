@@ -5,6 +5,7 @@ use super::*;
 use campus::Road;
 use light::Seed;
 
+mod flight;
 mod meiling;
 mod sculpture;
 const STOPS: [Vec2; 2] = [Vec2::new(151., -166.), Vec2::new(182., -152.)];
@@ -33,6 +34,9 @@ fn relief(p: Vec2) -> f32 {
 }
 
 pub(super) fn height(p: Vec2) -> f32 {
+    flight::height(p, ground(p))
+}
+fn ground(p: Vec2) -> f32 {
     if (192. ..=319.).contains(&p.x) && (-380. ..=-229.).contains(&p.y) {
         return relief(p);
     }
@@ -56,7 +60,7 @@ fn land(s: &mut Scene, origin: Vec2, cols: i32, rows: i32) {
         for i in 0..cols {
             let p = origin + pt(i as f32, j as f32) * 1.25;
             let cell = [p, p + pt(0., 1.25), p + Vec2::splat(1.25), p + pt(1.25, 0.)];
-            let verts = cell.map(|q| xyz(q, height(q) - 0.009));
+            let verts = cell.map(|q| xyz(q, ground(q) - 0.009));
             if verts.iter().any(|v| v.y > -0.009) {
                 s.quad(verts, c(0x8cb451), 25.);
             }
@@ -163,8 +167,7 @@ fn walks(s: &mut Scene) {
             (163., -134.),
             (179., -146.),
             (196., -155.),
-            (219., -178.),
-            (237., -196.),
+            (212.80, -171.80),
         ],
     );
     walk(
@@ -226,11 +229,13 @@ fn bench(s: &mut Scene, p: Vec2, yaw: f32) {
 }
 
 fn margin(paths: &[Road], p: Vec2, r: f32) -> bool {
-    paths.iter().all(|walk| {
-        let ab = walk.b - walk.a;
-        let t = (p - walk.a).dot(ab) / ab.length_squared();
-        p.distance_squared(walk.a + ab * t.clamp(0., 1.)) > (walk.width * 0.5 + r).powi(2)
-    }) && STOPS.iter().all(|q| q.distance(p) > 3.7 + r)
+    !flight::reserved(p)
+        && paths.iter().all(|walk| {
+            let ab = walk.b - walk.a;
+            let t = (p - walk.a).dot(ab) / ab.length_squared();
+            p.distance_squared(walk.a + ab * t.clamp(0., 1.)) > (walk.width * 0.5 + r).powi(2)
+        })
+        && STOPS.iter().all(|q| q.distance(p) > 3.7 + r)
 }
 
 // Low shrubs and small flowering sprays keep sight lines across the grass.
@@ -348,6 +353,7 @@ pub(crate) fn east_garden(s: &mut Scene) {
     let start = s.roads.len();
     land(s, pt(98., -206.), 113, 94);
     walks(s);
+    flight::build(s);
     for p in [
         pt(122., -137.),
         pt(149., -117.),

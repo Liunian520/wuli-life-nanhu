@@ -102,10 +102,11 @@ impl Bar {
                 width - 0.05,
                 depth - 0.52,
                 h + 0.225,
-                if style == Style::Tower {
-                    0x798374
-                } else {
-                    0x969185
+                match i {
+                    1..=8 | 14 | 15 => 0x766e60,
+                    16..=19 | 22..=26 => 0xc7bda5,
+                    27..=31 => 0x798374,
+                    _ => 0x969185,
                 },
             );
             s.oriented_wall(
@@ -413,6 +414,10 @@ impl Bar {
                     continue;
                 }
                 let y = row as f32 * 3.6;
+                if !south && matches!(self.id, 17..=19) {
+                    hui_rear(s, x, y, j, row);
+                    continue;
+                }
                 if style == Style::West {
                     pane(s, x - 0.62, y + 1.91, 0.052, 1.19, 1.74, GLASS);
                     pane(s, x + 0.76, y + 1.91, 0.052, 0.67, 1.39, GLASS);
@@ -569,6 +574,25 @@ fn yue_roof(s: &mut Scene, w: f32, d: f32, h: f32) {
     }
 }
 
+// North service bays visible on the walk past the three southern Hui bars.
+// Do not mirror them on the balcony side or assume all six bars match.
+fn hui_rear(s: &mut Scene, x: f32, y: f32, j: i32, row: i32) {
+    if row > 0 && (j + row) % 3 != 1 {
+        pane(s, x + 0.56, y + 1.88, 0.046, 1.34, 2.12, 0xdfb678);
+    }
+    for (dx, w, h) in [(-0.67, 1.24, 1.64), (0.7, 0.62, 1.12)] {
+        pane(s, x + dx, y + 1.92, 0.06, w + 0.14, h + 0.13, 0xf7f2e6);
+        pane(s, x + dx, y + 1.92, 0.078, w, h, GLASS);
+        pane(s, x + dx, y + 2.32, 0.096, w, 0.063, SILL);
+    }
+    if row > 0 {
+        let px = x + if j % 2 == 0 { -0.81 } else { 0.63 };
+        let py = y + if (j + row) % 4 == 0 { 0.49 } else { 0.7 };
+        s.cube(px, py, 0.27, 0.88, 0.51, 0.48, LIGHT);
+        pane(s, px - 0.06, py, 0.519, 0.59, 0.34, 0x68747a);
+        s.cube(px, py - 0.27, 0.28, 0.96, 0.055, 0.55, 0x888780);
+    }
+}
 fn roof(s: &mut Scene, i: usize, w: f32, d: f32, h: f32, style: Style) {
     if matches!(i, 20 | 21) {
         yue_roof(s, w, d, h);
@@ -669,8 +693,23 @@ fn roof(s: &mut Scene, i: usize, w: f32, d: f32, h: f32, style: Style) {
         } else {
             w - 25.
         };
-        for sign in [-1., 1.] {
+        let rows: &[f32] = if i == 42 { &[0.] } else { &[-1., 1.] };
+        for &sign in rows {
             let z = sign * d * 0.19;
+            for offset in [-1.69, 0., 1.69] {
+                s.cube(-1., h + 0.76, z + offset, solar, 0.058, 0.066, 0xa3aaa5);
+            }
+            for j in 0..4 {
+                s.cube(
+                    -1. + solar * (j as f32 / 3. - 0.5),
+                    h + 0.37,
+                    z,
+                    0.18,
+                    0.29,
+                    3.2,
+                    0x696862,
+                );
+            }
             s.cube(-1., h + 0.62, z, solar, 0.24, 3.37, 0x344e5d);
             for j in 0..=(solar / 2.15) as i32 {
                 s.cube(

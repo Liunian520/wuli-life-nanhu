@@ -490,6 +490,83 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
             })
             .collect();
     }
+    if std::env::args().any(|a| a == "--courts") {
+        let mut views = Vec::new();
+        let mut add = |name: String, position, target| {
+            views.push((
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    up: Vec3::Y,
+                    z_near: 0.068,
+                    z_far: 1600.,
+                    fovy: 1.05,
+                    ..Default::default()
+                },
+            ));
+        };
+        for i in buildings::dorm_ids() {
+            let b = zhiyuan::PLACES[i];
+            let u = b.along();
+            let outer = if matches!(i, 39 | 40) {
+                2. * residence::court_center(i) - b.center
+            } else {
+                b.center
+            };
+            let side = if i < 20 { 1. } else { -1. };
+            let eye = outer + u * side * b.width * 0.32 - u.perp() * (b.depth * 0.5 + 22.);
+            add(format!("d{i:02}"), xyz(eye, 34.), xyz(outer, 6.));
+        }
+        for (name, eye, target) in [
+            ("west", vec3(-126., 40., -292.), vec3(-161., 6., -249.)),
+            ("main", vec3(63., 40., -322.), vec3(8., 6., -292.)),
+            ("north", vec3(33., 40., -375.), vec3(0., 6., -338.)),
+            ("east", vec3(182., 40., -301.), vec3(150., 6., -259.)),
+            ("library", vec3(-72., 40., -89.), vec3(-7., 6., -51.)),
+            ("management", vec3(-128., 40., -66.), vec3(-174., 6., -15.)),
+            ("physics", vec3(174., 40., 73.), vec3(162., 6., 32.)),
+            ("mechanics", vec3(128., 40., -55.), vec3(159., 6., -17.)),
+            ("math", vec3(159., 40., -86.), vec3(192., 6., -60.)),
+            ("office", vec3(239., 40., -122.), vec3(211., 6., -91.)),
+            ("resources", vec3(260., 40., -195.), vec3(312., 6., -146.)),
+            ("chem", vec3(267., 40., -103.), vec3(320., 6., -46.)),
+            ("physical", vec3(379., 40., 58.), vec3(322., 6., 33.)),
+            ("lixin", vec3(430., 40., -255.), vec3(440., 6., -197.)),
+            ("lide", vec3(430., 40., -99.), vec3(434., 6., -68.)),
+            ("ligong", vec3(518., 40., -77.), vec3(467., 6., -88.)),
+            ("liyan", vec3(511., 40., -110.), vec3(456., 6., -121.)),
+            ("lixing", vec3(514., 40., -175.), vec3(462., 6., -149.)),
+            ("civil", vec3(155., 40., 260.), vec3(147., 6., 212.)),
+            ("longlab", vec3(264., 40., 131.), vec3(216., 6., 177.)),
+            ("shortlab", vec3(261., 40., 296.), vec3(216., 6., 261.)),
+            ("zhi-hall", vec3(-317., 40., -131.), vec3(-359., 6., -85.)),
+            ("hui-hall", vec3(-490., 40., 96.), vec3(-460., 6., 131.)),
+            ("yue-hall", vec3(386., 40., -29.), vec3(429., 6., 10.)),
+            ("a1", vec3(-314., 40., -53.), vec3(-354., 6., -28.)),
+            ("canteen-west", vec3(399., 2., 37.), vec3(411., 6., 13.)),
+            ("canteen-north", vec3(414., 12., -56.), vec3(432., 7., -29.)),
+            ("hall-z", vec3(-393., 13., -46.), vec3(-356., 4., -72.)),
+            ("hall-h", vec3(-441., 12., 174.), vec3(-459., 4., 146.)),
+            ("lane", vec3(-437., 2., 368.), vec3(-455., 4., 307.)),
+            ("air", vec3(-462., 5., 379.), vec3(-491., 7., 386.)),
+            ("trees", vec3(318., 19., 359.), vec3(366., 2., 313.)),
+            ("roof", vec3(348., 53., 518.), vec3(297., 16., 502.)),
+            ("z-court", vec3(-462., 21., -80.), vec3(-493., 3., -69.)),
+            ("red", vec3(-409., 2.4, -210.), vec3(-436., 5., -190.)),
+            ("south", vec3(-221., 2.5, 405.), vec3(-212., 5., 442.)),
+            ("slope", vec3(226., 4.6, -184.), vec3(235., 0., -194.)),
+            ("stairs", vec3(240., 1.8, -198.), vec3(229., 2., -188.)),
+            ("beds", vec3(195., 5., 60.), vec3(129., 3., 50.)),
+            ("patio", vec3(211., 14., 7.), vec3(161., 3., 9.)),
+            ("east-bank", vec3(233., 2., -37.), vec3(220., 6., -49.)),
+            ("back", vec3(-450., 3., 338.), vec3(-482., 6., 347.)),
+            ("side", vec3(393., 4., -12.), vec3(411., 8., 14.)),
+        ] {
+            add(name.into(), eye, target);
+        }
+        return views;
+    }
     if std::env::args().any(|a| a == "--terraces") {
         return [
             (

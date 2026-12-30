@@ -769,4 +769,7 @@ pub fn east_library_complex(s: &mut Scene) {
         s.tree(101.2, z as f32, i as i32 + 3);
     }
     teaching_courts(s);
+    campus::courts::corner(s);
+    campus::courts::plant(s);
+    campus::courts::dining(s);
 }

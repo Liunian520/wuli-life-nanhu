@@ -3,6 +3,7 @@
 use super::*;
 use light::Seed;
 mod beds;
+pub(crate) mod courts;
 pub(crate) use beds::Bed;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use beds::export_beds;
@@ -24,6 +25,7 @@ pub fn grade(p: Vec2) -> f32 {
         .max(landscape::height(p))
         .max(terraces::height(p))
         .max(beds::height(p))
+        .max(courts::height(p))
 }
 
 const STONE: u32 = 0xe9deca;

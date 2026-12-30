@@ -53,11 +53,21 @@ fn plan() -> &'static [Bed] {
         let mut beds = Vec::new();
         boxue::beds(&mut beds);
         library::beds(&mut beds);
+        super::courts::beds(&mut beds);
+        // The Hui forecourt island is offset to keep the direct entrance clear.
+        beds.push(Bed::new(-469.5, 154., 7.5, 9.));
+        for z in super::courts::YUE_VERGE {
+            beds.push(Bed::new(407.8, z, 1.9, 10.));
+        }
         beds
     })
 }
 pub(super) fn height(p: Vec2) -> f32 {
-    if p.x.abs() > 77. || !(-211. ..110.).contains(&p.y) {
+    if !((-77. ..=77.).contains(&p.x) && (-211. ..110.).contains(&p.y)
+        || (118. ..=241.).contains(&p.x) && (-80. ..=50.).contains(&p.y)
+        || (-474. ..=-465.).contains(&p.x) && (149. ..=159.).contains(&p.y)
+        || (406. ..=409.).contains(&p.x) && (-25. ..=38.).contains(&p.y))
+    {
         return 0.;
     }
     plan()

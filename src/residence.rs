@@ -668,6 +668,16 @@ fn walks(s: &mut Scene) {
     }
 }
 fn gardens(s: &mut Scene) {
+    // Narrow, shaded rear gaps. Align the row with the wings rather than
+    // the street. Wider paired gate courts retain their paved central paths.
+    for id in [1, 3, 5, 15, 17, 21, 24] {
+        let a = PLACES[id];
+        let b = PLACES[id + 1];
+        let u = a.along();
+        let mid = (a.center + b.center) * 0.5;
+        let len = a.width.min(b.width) - 10.;
+        garden_row(s, mid - u * len * 0.5, mid + u * len * 0.5);
+    }
     // Rows on the court side of the Hui road bend with the frontage.
     // Leave breaks across every gate and branch path.
     for (from, to) in [
@@ -686,32 +696,53 @@ fn gardens(s: &mut Scene) {
         (pt(-312., -37.2), pt(-259., -37.2)),
         (pt(-310., -24.8), pt(-259., -24.8)),
         (pt(-382., 7.), pt(-348., 7.)),
-        (pt(284., 183.), pt(346., 183.)),
+        (pt(297., 368.), pt(330., 368.)),
+        (pt(-504., -228.), pt(-417., -245.)),
+        (pt(-474., -193.), pt(-409., -206.)),
+        (pt(-478., -153.), pt(-421., -164.)),
+        (pt(-481., -113.), pt(-425., -124.)),
+        (pt(-578., -202.), pt(-544., -209.)),
+        (pt(-535., -181.), pt(-458., -196.)),
+        (pt(280., 236.), pt(353., 236.)),
+        (pt(-313., -93.), pt(-314., -60.)),
+        (pt(-501., 172.), pt(-454., 164.)),
+        (pt(-458., 222.), pt(-474., 290.)),
+        (pt(-470., 304.), pt(-454., 400.)),
         (pt(281., 318.), pt(338., 318.)),
         (pt(275., 543.), pt(324., 543.)),
         (pt(337., 430.), pt(334., 626.)),
     ] {
-        let count = (from.distance(to) / 8.).round() as i32;
-        for j in 0..count {
-            let p = from.lerp(to, (j as f32 + 0.5) / count as f32);
-            if !clear(&s.walls, p, 3.6)
-                || reserved(p)
-                || s.roads.iter().any(|r| {
-                    let d = r.b - r.a;
-                    p.distance(r.a + d * ((p - r.a).dot(d) / d.length_squared()).clamp(0., 1.))
-                        < r.width * 0.5 + 1.3
-                })
-            {
-                continue;
-            }
-            if campus::grade(p) > 0. {
-                continue;
-            }
-            if p.x < -410. && p.y < 20. {
-                s.scaled_tree(p.x, p.y, [1, 4, 7, 6][j as usize % 4], 1.08);
-            } else {
-                s.scaled_tree(p.x, p.y, j + 2, 0.94);
-            }
+        garden_row(s, from, to);
+    }
+}
+fn garden_row(s: &mut Scene, from: Vec2, to: Vec2) {
+    let count = (from.distance(to) / 8.).round() as i32;
+    for j in 0..count {
+        let p = from.lerp(to, (j as f32 + 0.5) / count as f32);
+        if buildings::dorm_ids().any(|id| {
+            let (a, b) = walk(id);
+            let u = b - a;
+            p.distance(a + u * ((p - a).dot(u) / u.length_squared()).clamp(0., 1.)) < 1.65
+        }) || !clear(&s.walls, p, 3.6)
+            || reserved(p)
+            || s.roads.iter().any(|r| {
+                let d = r.b - r.a;
+                p.distance(r.a + d * ((p - r.a).dot(d) / d.length_squared()).clamp(0., 1.))
+                    < r.width * 0.5 + 1.3
+            })
+        {
+            continue;
+        }
+        if campus::grade(p) > 0. {
+            continue;
+        }
+        if (p.x < -410. && p.y > 160.) || (p.x > 265. && p.y < 400.) {
+            s.ball(xyz(p, 0.52), vec3(1.09, 0.88, 1.12), 0x49642c);
+        }
+        if p.x < -410. && p.y < 20. {
+            s.scaled_tree(p.x, p.y, [1, 4, 7, 6][j as usize % 4], 1.08);
+        } else {
+            s.scaled_tree(p.x, p.y, j + 2, 0.94);
         }
     }
 }

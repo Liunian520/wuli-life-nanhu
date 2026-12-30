@@ -427,6 +427,7 @@ fn exercise(s: &mut Scene) {
 
 // Street-facing opening. Local +Z points towards the pavement, and the
 // counter is set back far enough for the follow camera to come inside.
+mod frontage;
 fn room(s: &mut Scene, i: usize, tint: u32) {
     let p = PLACES[i];
     let is_hall = DINING_HALLS.contains(&i);
@@ -453,15 +454,21 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
         }
         s.cube(0., 4.99, 0., w + 0.4, 0.28, d + 0.52, 0xd8d1bd);
         let upper = if is_hall { top } else { 1.08 };
+        // The west terrace of Yue is open in front of the upper gallery.
+        let lower = if i == 33 { upper - 3.6 } else { upper };
         s.cube(
             0.,
-            5.12 + upper * 0.5,
+            5.12 + (lower) * 0.5,
             0.,
             w,
-            upper,
+            lower,
             d,
             if is_hall { 0xc6bfac } else { IRON },
         );
+        if i == 33 {
+            let setback = 2.3;
+            s.cube(setback * 0.5, 10.52, 0., w - setback, 3.6, d, 0xc6bfac);
+        }
         s.cube(0., 5.15 + upper, 0., w + 0.9, 0.38, d + 1., 0xe1d9cc);
     }
     s.origin = xyz(p.center, 0.);
@@ -502,7 +509,7 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
     }
     let sign_w = (w * 0.52).clamp(12., 17.);
     if is_hall {
-        // Continuous ribbons on the side and rear elevations, vents on the roof.
+        frontage::roof(s, i, w, d, 5.15 + top);
         for side in [-1., 1.] {
             let wall = side * (w * 0.5 + 0.052);
             for floor in 0..=upper_floors {
@@ -511,6 +518,10 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
                 } else {
                     6.72 + (floor - 1) as f32 * 3.6
                 };
+                s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
+                if i == 33 && side < 0. {
+                    continue;
+                }
                 s.cube(wall, y, 0., 0.16, 1.92, d - 2.4, GLASS);
                 s.cube(wall, y - 1.06, 0., 0.51, 0.19, d - 1.8, CREAM);
                 for j in 0..((d - 2.) / 2.5) as i32 {
@@ -524,7 +535,6 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
                         IRON,
                     );
                 }
-                s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
             }
             for j in 0..3 {
                 let x = side * (w * 0.31 - j as f32 * 2.8);
