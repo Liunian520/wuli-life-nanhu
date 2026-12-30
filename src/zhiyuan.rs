@@ -79,7 +79,7 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     place("智园9舍", -419., -221., 64.0, 19.0, -0.19),
     place("智园10舍", -442., -176., 51.0, 18.0, -0.19),
     place("智园11舍", -460., -135., 49.0, 17.0, -0.19),
-    place("智苑食堂", -353.0, -81.0, 75.0, 45.0, 0.0),
+    place("智苑食堂", -357., -81., 70., 46., 0.0),
     place("教育超市", -450.0, 50.0, 57.0, 17.0, -0.19),
     place("慧园1舍", -476., 189.9, 63.7, 17., -0.19),
     place("慧园2舍", -484., 229.7, 64.6, 17.7, -0.19),
@@ -100,8 +100,8 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     place("卓园3舍", 302., 525., 65.0, 20.0, 0.0),
     place("卓园4舍", 299., 572., 60.0, 20.0, 0.0),
     place("卓园5舍", 297., 621., 58.0, 20.0, 0.0),
-    place("慧苑食堂", -462., 141., 57., 44., 0.0),
-    place("越苑食堂", 428.0, 10.0, 49.0, 76.0, 0.0),
+    place("慧苑食堂", -462., 129., 52., 31., 0.0),
+    place("越苑食堂", 432., 9., 42., 78., 0.0),
     a1_half("菜鸟驿站", 1.),
     // D4 is tentative. Use only the narrow blue roof on the north of the lot.
     place("多多驿站", 158., 308., 52., 16., 0.),
@@ -134,8 +134,8 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     // footprint of each building, which includes its offset wings.
     place("物理楼", 140., 27., 0., 0., PI),
     place("力学楼", 140., 19., 0., 0., 0.),
-    place("数学与统计楼", 195., -41., 0., 0., PI),
-    place("原理学院办公楼", 213., -41., 0., 0., 0.),
+    place("数学与统计楼", 195., -41., 0., 0., 0.),
+    place("原理学院办公楼", 214., -76., 0., 0., 0.),
     // Secondary waypoints, not extra dorms or parcel delivery gates.
     place("越园1舍东侧", 0., 0., 0., 0., 0.),
     place("越园2舍东侧", 0., 0., 0., 0., 0.),
@@ -209,8 +209,47 @@ pub fn build(s: &mut Scene) {
     PLACES[13].build(s, 2, 0xb9b3aa);
     // B1 and B2 are survey references only. Both are intentionally unnamed
     // and have no entrance signs or entries in the destination directory.
-    place("", -566., -224., 51., 15., -0.19).build(s, 5, 0xb9b3aa);
-    place("", -495., -241., 52., 14., -0.19).build(s, 2, 0xc6bfac);
+    // Main bars and the two short returns at opposite ends of the row.
+    for (b, levels, finish, side) in [
+        (place("", -578., -221., 60., 12.6, -0.198), 5, 0xb9b3aa, -1.),
+        (place("", -497., -233., 55., 9.6, -0.19), 2, 0xc6bfac, 1.),
+    ] {
+        b.build(s, levels, finish);
+        let edge = b.depth * 0.5;
+        let x = side * (b.width * 0.5 - 4.3);
+        let h = levels as f32 * 3.6;
+        let d = if side < 0. { 7. } else { 4.4 };
+        s.origin = xyz(b.center, 0.);
+        s.yaw = b.angle;
+        s.oriented_wall(
+            b.center + b.along() * x + b.along().perp() * (edge + d * 0.5),
+            b.angle,
+            8.6,
+            d,
+        );
+        s.cube(x, h * 0.5, edge + d * 0.5, 8.6, h, d, finish);
+        s.cube(x, h, edge + d * 0.5, 9., 0.52, d + 0.5, 0xe8ddc9);
+        for floor in 0..levels {
+            let y = floor as f32 * 3.6 + 1.95;
+            for offset in [-2.5, 0., 2.5] {
+                s.cube(x + offset, y, edge + d, 1.78, 1.94, 0.12, 0x385760);
+                s.cube(x + offset, y, edge + d + 0.081, 0.064, 1.94, 0.06, 0xcbd7d5);
+                s.cube(
+                    x + offset,
+                    y - 1.,
+                    edge + d + 0.14,
+                    2.04,
+                    0.116,
+                    0.44,
+                    0xe1d9cc,
+                );
+            }
+        }
+        s.cube(-side * 11., h + 1.14, -1., 6., 2.28, 4., 0xc3bdaf);
+        s.cube(-side * 11., h + 2.34, -1., 6.4, 0.2, 4.4, 0xe1d9cc);
+        s.origin = Vec3::ZERO;
+        s.yaw = 0.;
+    }
     for (a, b) in [
         ((-534., -249.), (-528., -200.)),
         ((-528., -200.), (-516., -165.)),
@@ -484,13 +523,7 @@ pub fn draw_map(g: &Game, s: &Scene, font: &Font, mid: Vec2, k: f32) {
         }
     }
     let court = o + pt(-324., -170.) * t;
-    draw_rectangle(
-        court.x - 36. * t,
-        court.y - 48. * t,
-        72. * t,
-        96. * t,
-        c(0x52837c),
-    );
+    sports::enclosures::zhi_map(o, t);
     label(font, "球场", court.x, court.y + 5., 14, WHITE, true);
     // East-facing markers distinguish the gate from the number over the court.
     for i in [39, 40] {

@@ -1,5 +1,6 @@
 //! South campus residences, open dining halls, parcel services and street.
 use super::*;
+pub(crate) mod cycles;
 use zhiyuan::{A1, CAINIAO, PLACES, Place, RESTAURANT};
 pub const DINING_HALLS: [usize; 3] = [12, 32, 33];
 pub const HALLS: [usize; 4] = [
@@ -104,6 +105,7 @@ pub fn signs(font: &Font, boards: &[Board]) -> (Mesh, RenderTarget) {
         let sample_width = match b.text.as_str() {
             name if name.ends_with('舍') => 284.,
             "将军桥" => 192.,
+            "取餐" => 152.,
             "博学北楼" | "博学主楼" => 264.,
             "南湖图书馆" | "南湖体育场" if b.h < 0.7 => 310.,
             "P   地下停车场" => 348.,
@@ -135,9 +137,9 @@ pub const SHARED_BIKES: [Vec2; 12] = [
     Vec2::new(-500., -180.),
     Vec2::new(-458., -105.),
     Vec2::new(-444., 74.),
-    Vec2::new(-455., 168.),
+    Vec2::new(-448., 152.),
     Vec2::new(-431., 351.),
-    Vec2::new(-347., -54.),
+    Vec2::new(-345., -54.),
     Vec2::new(-344., -6.),
     Vec2::new(-387., 113.),
     Vec2::new(-390., 328.),
@@ -146,109 +148,53 @@ pub const SHARED_BIKES: [Vec2; 12] = [
     Vec2::new(263., 150.),
 ];
 
-fn bicycle(s: &mut Scene, p: Vec2, yaw: f32, color: u32, parked: bool) {
-    s.origin = xyz(p, street::ground(p) + 0.03);
-    s.yaw = yaw;
-    // A compact step-through silhouette is enough for parked racks and keeps
-    // the moving rider's frame legible at the normal campus camera distance.
-    for z in [-0.59, 0.59] {
-        s.ball(vec3(0., 0.22, z), vec3(0.055, 0.22, 0.22), 0x20262b);
-        s.rod(
-            vec3(0., 0.22, z),
-            vec3(0., 0.22, z) + Vec3::X * 0.04,
-            0.028,
-            0.028,
-            0xb9c5c8,
-            6,
-        );
-    }
-    s.rod(
-        vec3(0., 0.32, -0.59),
-        vec3(0., 0.62, 0.1),
-        0.035,
-        0.035,
-        color,
-        7,
-    );
-    s.rod(
-        vec3(0., 0.62, 0.1),
-        vec3(0., 0.34, 0.59),
-        0.035,
-        0.035,
-        color,
-        7,
-    );
-    s.rod(
-        vec3(0., 0.34, 0.59),
-        vec3(0., 0.22, -0.59),
-        0.035,
-        0.035,
-        color,
-        7,
-    );
-    s.rod(
-        vec3(0., 0.62, 0.1),
-        vec3(0., 0.93, -0.49),
-        0.032,
-        0.032,
-        0x343d42,
-        7,
-    );
-    s.rod(
-        vec3(-0.25, 0.94, -0.49),
-        vec3(0.25, 0.94, -0.49),
-        0.022,
-        0.022,
-        0x20262b,
-        6,
-    );
-    s.floor(0., 0.33, 0.28, 0.42, 0.52, color);
-    if parked {
-        s.rod(
-            vec3(0., 0.22, 0.08),
-            vec3(0., 0.04, 0.08),
-            0.018,
-            0.018,
-            0x4a5559,
-            5,
-        );
-    }
-    s.origin = Vec3::ZERO;
-    s.yaw = 0.;
-}
-
 fn bicycle_racks(s: &mut Scene) {
     for (i, &p) in SHARED_BIKES.iter().enumerate() {
         let yaw = if i % 2 == 0 { 0. } else { PI };
         s.origin = xyz(p, street::ground(p) + 0.02);
         s.yaw = yaw;
-        s.floor(0., 0., 3.1, 0.18, 0.045, 0x5a6468);
+        s.floor(0., 0., 3.05, 2.16, 0.026, 0x6e9695);
+        for side in [-1., 1.] {
+            s.floor(0., side * 1.048, 3.05, 0.058, 0.029, CREAM);
+            s.floor(side * 1.49, 0., 0.059, 2.16, 0.029, CREAM);
+            s.floor(side * 0.44, 0., 0.045, 2.05, 0.029, CREAM);
+        }
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
-        for j in 0..3 {
-            bicycle(
-                s,
-                p + dir(yaw).perp() * (j as f32 - 1.) * 0.82,
-                yaw,
-                [0x4a9ca1, 0xd7863e, 0x436eaf][(i + j) % 3],
-                true,
-            );
-        }
     }
 }
 
-const RACK_DOORS: [usize; 8] = [1, 8, 14, 16, 18, 20, 24, 29];
+// One shelf per physical gate. Shared wings have two address labels.
+const RACK_DOORS: [usize; 21] = [
+    1, 2, 4, 6, 8, 9, 10, 11, 14, 16, 18, 20, 22, 24, 25, 27, 29, 30, 39, 40, 42,
+];
+fn rack(i: usize) -> Vec2 {
+    let x = match i {
+        1 | 8 | 14 | 16 | 18 | 20 | 29 | 39 | 40 => -4.3,
+        22 | 24 | 25 => 8.,
+        _ => 4.3,
+    };
+    residence::entry(i).point(x, 5.)
+}
 fn food_racks(s: &mut Scene) {
     for (j, &i) in RACK_DOORS.iter().enumerate() {
-        let e = residence::entry(i).point(3.8, 5.);
+        let e = rack(i);
         s.origin = xyz(e, street::ground(e) + 0.03);
         s.yaw = residence::entry(i).yaw;
+        s.cube(0., 0.26, 0., 1.78, 0.52, 0.64, 0x384850);
+        for x in [-0.87, 0.87] {
+            s.cube(x, 0.82, 0.34, 0.05, 1.64, 0.05, 0x3a525c);
+            s.cube(x, 0.82, -0.34, 0.05, 1.64, 0.05, 0x3a525c);
+        }
+        s.cube(0., 1.62, 0., 2.06, 0.085, 0.94, 0x296675);
+        s.cube(0., 1.51, 0.39, 1.84, 0.22, 0.055, 0x296675);
+        s.board("取餐", vec3(0., 1.51, 0.422), 0.49, 0.19, 0x194858);
         s.floor(0., 0., 1.82, 0.72, 0.48, 0x4d565c);
         s.floor(0., 0., 1.82, 0.72, 1.02, 0x4d565c);
         for (x, y, color) in [
-            (-0.48, 0.64, 0xe2bc80),
+            (-0.48, 0.66, 0xe2bc80),
             (0.12, 0.61, 0xf4e5ca),
-            (0.51, 1.12, 0xde934f),
+            (0.51, 1.134, 0xde934f),
         ] {
             s.cube(
                 x,
@@ -259,6 +205,19 @@ fn food_racks(s: &mut Scene) {
                 0.28,
                 color,
             );
+            let top = 2. * y - if y > 1. { 1.02 } else { 0.48 };
+            s.cube(x, y + 0.03, 0.142, 0.102, 0.132, 0.006, 0xfff4d9);
+            s.cube(x, y + 0.071, 0.146, 0.078, 0.015, 0.004, 0x446063);
+            for k in [-1., 1.] {
+                s.rod(
+                    vec3(x + 0.082 * k, top, 0.),
+                    vec3(x, top + 0.089, 0.),
+                    0.011,
+                    0.011,
+                    0xf2dfb8,
+                    5,
+                );
+            }
         }
         for x in [-0.84, 0.84] {
             s.rod(
@@ -275,103 +234,11 @@ fn food_racks(s: &mut Scene) {
             0.,
             1.94,
             0.81,
-            1.25,
+            1.401,
             [0xe28b43, 0x3f8d9c, 0xc45a43][j % 3],
         );
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
-    }
-}
-
-fn fenced_court(s: &mut Scene, center: Vec2, width: f32, depth: f32, tint: u32) {
-    s.origin = xyz(center, 0.02);
-    s.yaw = 0.;
-    s.floor(0., 0., width, depth, 0.028, tint);
-    s.floor(0., 0., width - 0.5, depth - 0.5, 0.034, 0x355f6a);
-    s.floor(0., 0., width - 1.2, 0.08, 0.041, 0xe7e4d8);
-    s.floor(0., 0., 0.08, depth - 1.2, 0.041, 0xe7e4d8);
-    for x in [-width * 0.5, width * 0.5] {
-        for j in -4..=4 {
-            let z = j as f32 * depth * 0.5 / 4.;
-            s.rod(vec3(x, 0., z), vec3(x, 4., z), 0.04, 0.04, 0x707f83, 5);
-        }
-        s.rod(
-            vec3(x, 2.35, -depth * 0.5),
-            vec3(x, 2.35, depth * 0.5),
-            0.025,
-            0.025,
-            0x8da2a4,
-            5,
-        );
-        s.rod(
-            vec3(x, 1.18, -depth * 0.5),
-            vec3(x, 1.18, depth * 0.5),
-            0.018,
-            0.018,
-            0x65777a,
-            5,
-        );
-    }
-    for z in [-depth * 0.5, depth * 0.5] {
-        for j in -5..=5 {
-            let x = j as f32 * width * 0.5 / 5.;
-            s.rod(vec3(x, 0., z), vec3(x, 4., z), 0.04, 0.04, 0x707f83, 5);
-        }
-        s.rod(
-            vec3(-width * 0.5, 2.35, z),
-            vec3(width * 0.5, 2.35, z),
-            0.025,
-            0.025,
-            0x8da2a4,
-            5,
-        );
-        s.rod(
-            vec3(-width * 0.5, 1.18, z),
-            vec3(width * 0.5, 1.18, z),
-            0.018,
-            0.018,
-            0x65777a,
-            5,
-        );
-    }
-    for side in [-1., 1.] {
-        s.rod(
-            vec3(-0.9, 2.2, side * (depth * 0.5 + 0.7)),
-            vec3(0.9, 2.2, side * (depth * 0.5 + 0.7)),
-            0.04,
-            0.04,
-            0xf0ece1,
-            6,
-        );
-        s.rod(
-            vec3(-0.95, 4.5, side * (depth * 0.5 + 0.72)),
-            vec3(0.95, 4.5, side * (depth * 0.5 + 0.72)),
-            0.06,
-            0.06,
-            0x59636a,
-            6,
-        );
-    }
-    s.origin = Vec3::ZERO;
-    s.yaw = 0.;
-}
-
-const COURTS: [(Vec2, f32, f32); 2] = [
-    (Vec2::new(-424., -121.), 26., 16.),
-    (Vec2::new(-422., 262.), 34., 19.),
-];
-
-fn smaller_sports_grounds(s: &mut Scene) {
-    for (p, w, d) in COURTS {
-        fenced_court(s, p, w, d, 0xb65d4b);
-    }
-}
-
-pub(crate) fn sports_map(mid: Vec2, k: f32) {
-    for (p, w, d) in COURTS {
-        let q = mid + (p - pt(w, d) * 0.5) * k;
-        draw_rectangle(q.x, q.y, w * k, d * k, c(0xb65d4b));
-        draw_rectangle_lines(q.x, q.y, w * k, d * k, (1.1 * k).max(0.7), c(0x53686b));
     }
 }
 
@@ -397,55 +264,104 @@ fn along_lane(a: Vec2, b: Vec2, distance: f32) -> (Vec2, f32) {
     let d = if reverse { a - b } else { b - a };
     (a.lerp(b, u), d.x.atan2(-d.y))
 }
-pub(crate) const BIKE_RIDERS: usize = RIDES.len();
-pub(crate) fn bike_rider(i: usize, time: f32) -> (Vec2, f32) {
+const DELIVERY_STOPS: [usize; 3] = [20, 22, 25];
+// The courier leaves the lane along the approach, waits at the food shelf,
+// and returns to the lane before moving on to the next residence.
+fn courier(time: f32) -> (Vec2, f32, bool) {
+    let mut stops = [(Vec2::ZERO, 0.); 11];
+    stops[0] = (pt(257., 91.), 0.);
+    for (j, i) in DELIVERY_STOPS.into_iter().enumerate() {
+        let p = rack(i);
+        let curb = pt(257., p.y);
+        stops[3 * j + 1] = (curb, 0.);
+        stops[3 * j + 2] = (p - Vec2::X * 1.9, 6.);
+        stops[3 * j + 3] = (curb, 0.);
+    }
+    stops[10] = (pt(255., 377.), 0.);
+    let duration =
+        |i: usize| stops[i].1 + stops[i].0.distance(stops[(i + 1) % stops.len()].0) / 4.2;
+    let mut t = time.rem_euclid((0..stops.len()).map(duration).sum());
+    for (i, &(a, wait)) in stops.iter().enumerate() {
+        let d = duration(i);
+        if t < d {
+            if t < wait {
+                return (a, PI * 0.5, true);
+            }
+            let b = stops[(i + 1) % stops.len()].0;
+            let delta = b - a;
+            return (
+                a.lerp(b, (t - wait) / (d - wait)),
+                delta.x.atan2(-delta.y),
+                false,
+            );
+        }
+        t -= d;
+    }
+    (stops[0].0, 0., false)
+}
+fn bike_rider(i: usize, time: f32) -> (Vec2, f32) {
     let (a, b) = RIDES[i];
     along_lane(a, b, time * (3.5 + (i % 3) as f32 * 0.45) + i as f32 * 31.7)
 }
 
-pub(crate) fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize) {
-    let look = models::Walker::Student(200 + i);
+fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waiting: bool) {
+    let delivery = i == RIDES.len();
+    let look = models::Walker::Student(if delivery { 214 } else { 200 + i });
     let ride = Ride::EBike(None, ebike::Rider::default());
     look.draw(
         s,
-        xyz(p, street::ground(p)),
+        xyz(
+            if waiting {
+                p + dir(yaw).perp() * 0.64
+            } else {
+                p
+            },
+            street::ground(p),
+        ),
         yaw,
-        (time * 8. + i as f32, 0.72),
-        ride,
+        (time * 8. + i as f32, 0.),
+        if waiting { Ride::Walk } else { ride },
         false,
     );
-    bicycle(
-        s,
-        p,
-        yaw,
-        [0x4a9ca1, 0xd7863e, 0x436eaf, 0x9b4a61][i % 4],
-        false,
-    );
-    if i == 5 {
+    cycles::traffic(s, p, yaw, i, time, waiting);
+    if delivery {
         s.origin = xyz(p, street::ground(p) + 0.03);
         s.yaw = yaw;
-        s.cube(0., 1.26, 0.34, 0.52, 0.47, 0.46, 0xe07c34);
-        s.cube(0., 1.26, 0.58, 0.44, 0.38, 0.04, 0xffce68);
+        s.cube(0., 0.894, 0.54, 0.52, 0.53, 0.46, 0xe07c34);
+        s.cube(0., 0.86, 0.78, 0.44, 0.13, 0.04, 0xffce68);
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
     }
 }
 
-pub(crate) fn draw_traffic(s: &mut Scene, time: f32, eye: Vec2) {
+pub(crate) fn draw_traffic(s: &mut Scene, g: &Game, focus: Vec2, eye: Vec2, clearance: f32) {
+    let time = g.time;
+    cycles::parking(s, g, focus);
+    for i in 0..=RIDES.len() {
+        let (p, yaw, waiting) = if i == RIDES.len() {
+            courier(time)
+        } else {
+            let (p, yaw) = bike_rider(i, time);
+            (p, yaw, false)
+        };
+        if p.distance_squared(focus) < 63. * 63. && p.distance_squared(eye) > clearance {
+            draw_bike_rider(s, p, yaw, time, i, waiting);
+        }
+    }
     for (i, (a, b, color)) in CARS.into_iter().enumerate() {
         let (p, yaw) = along_lane(a, b, time * (5.5 + i as f32 * 0.6) + i as f32 * 70.);
-        if p.distance_squared(eye) > 58. * 58. {
+        if p.distance_squared(focus) > 85. * 85. {
             continue;
         }
-        s.origin = xyz(p, street::ground(p) + 0.03);
-        s.yaw = yaw;
-        s.cube(0., 0.42, 0., 1.42, 0.56, 2.54, color);
-        s.cube(0., 0.76, -0.18, 1.12, 0.28, 1.05, 0x8fb2b7);
-        for x in [-0.55, 0.55] {
-            for z in [-0.77, 0.77] {
-                s.ball(vec3(x, 0.18, z), Vec3::splat(0.18), 0x20252a);
-            }
-        }
+        let start = street::mark(s);
+        car(s, p, yaw, color, false, time * (18. + i as f32));
+        street::pose(
+            s,
+            start,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            Vec3::Y * street::ground(p),
+        );
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
     }
@@ -491,8 +407,8 @@ fn exercise(s: &mut Scene) {
     }
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
-    for x in [-360., -331., -302., -273.] {
-        let z = 364.;
+    for x in sports::enclosures::HUI {
+        let z = sports::enclosures::HUI_Z;
         s.floor(x, z, 24., 42., 0.013, 0xb36146);
         s.floor(x, z, 15., 28., 0.017, CREAM);
         s.floor(x, z, 14.7, 27.7, 0.021, 0x548296);
@@ -500,7 +416,7 @@ fn exercise(s: &mut Scene) {
         for side in [-1., 1.] {
             s.floor(x, z + side * 11., 5., 5.8, 0.025, 0xc36d4e);
             s.cube(x, 1.6, z + side * 13., 0.13, 3.2, 0.13, CREAM);
-            s.cube(x, 3.35, z + side * 12.8, 1.85, 1.2, 0.13, CREAM);
+            sports::enclosures::hoop(s, x, z, side);
         }
     }
     for (x, z, q, w) in [
@@ -517,6 +433,8 @@ fn exercise(s: &mut Scene) {
 fn room(s: &mut Scene, i: usize, tint: u32) {
     let p = PLACES[i];
     let is_hall = DINING_HALLS.contains(&i);
+    let upper_floors = if i == 12 || i == 32 { 1 } else { 2 };
+    let top = upper_floors as f32 * 3.6;
     let (w, d) = (p.width, p.depth);
     let f = d * 0.5;
     let door = if HALLS.contains(&i) { 5.4 } else { 3.5 };
@@ -537,7 +455,7 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
             s.cube(0., 2.44, f + 0.27, 0.85, 4.88, 0.88, CREAM);
         }
         s.cube(0., 4.99, 0., w + 0.4, 0.28, d + 0.52, 0xd8d1bd);
-        let upper = if is_hall { 7.2 } else { 1.08 };
+        let upper = if is_hall { top } else { 1.08 };
         s.cube(
             0.,
             5.12 + upper * 0.5,
@@ -587,7 +505,39 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
     }
     let sign_w = (w * 0.52).clamp(12., 17.);
     if is_hall {
-        for j in 0..2 {
+        // Continuous ribbons on the side and rear elevations, vents on the roof.
+        for side in [-1., 1.] {
+            let wall = side * (w * 0.5 + 0.052);
+            for floor in 0..=upper_floors {
+                let y = if floor == 0 {
+                    2.63
+                } else {
+                    6.72 + (floor - 1) as f32 * 3.6
+                };
+                s.cube(wall, y, 0., 0.16, 1.92, d - 2.4, GLASS);
+                s.cube(wall, y - 1.06, 0., 0.51, 0.19, d - 1.8, CREAM);
+                for j in 0..((d - 2.) / 2.5) as i32 {
+                    s.cube(
+                        wall + side * 0.09,
+                        y,
+                        -f + 2.1 + j as f32 * 2.5,
+                        0.14,
+                        2.05,
+                        0.125,
+                        IRON,
+                    );
+                }
+                s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
+            }
+            for j in 0..3 {
+                let x = side * (w * 0.31 - j as f32 * 2.8);
+                s.cube(x, 5.99 + top, -f + 5., 2.27, 1.43, 1.95, 0xacbcb9);
+                for y in [5.77, 6., 6.23, 6.46] {
+                    s.cube(x, y + top, -f + 6., 2.03, 0.08, 0.074, IRON);
+                }
+            }
+        }
+        for j in 0..upper_floors {
             let y = 6.65 + j as f32 * 3.55;
             s.cube(0., y, f + 0.09, w - 0.52, 2.38, 0.36, GLASS);
             s.cube(0., y - 1.31, f + 0.38, w + 0.34, 0.24, 1.36, CREAM);
@@ -595,12 +545,20 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
         let n = (w / 2.4) as i32;
         for j in 0..=n {
             let x = w * (j as f32 / n as f32 - 0.5);
-            s.cube(x, 8.64, f + 0.37, 0.24, 7.23, 0.75, 0xd3ccbc);
+            s.cube(
+                x,
+                5.04 + top * 0.5,
+                f + 0.37,
+                0.24,
+                top + 0.03,
+                0.75,
+                0xd3ccbc,
+            );
         }
         for side in [-1., 1.] {
             for j in 0..4 {
                 let x = side * (sign_w * 0.5 + 1.37 + j as f32 * 1.66);
-                s.cube(x, 6.2, f + 0.92, 0.63, 12.27, 1.42, tint);
+                s.cube(x, 2.6 + top * 0.5, f + 0.92, 0.63, top + 5.07, 1.42, tint);
             }
         }
     }
@@ -769,7 +727,7 @@ fn hall(s: &mut Scene, i: usize) {
     if i == 33 {
         campus::road(s, pt(382., 69.), pt(427., 69.), 5.);
         s.floor(415., 78., 35., 18., 0.004, PAVING);
-        for x in [404., 433.] {
+        for x in [404., 439.] {
             for z in [65., 76.] {
                 if clear(&s.walls, pt(x, z), 1.6) {
                     s.tree(x, z, 7);
@@ -1067,7 +1025,7 @@ pub fn build(s: &mut Scene) {
         parcel(s, i);
     }
     avenue(s);
-    smaller_sports_grounds(s);
+    sports::enclosures::build(s);
     bicycle_racks(s);
     food_racks(s);
 }
@@ -1083,6 +1041,29 @@ pub enum Service {
     SharedBike(usize),
 }
 impl Game {
+    pub(crate) fn shared_pickup_available(&self) -> bool {
+        !self.raid.dropping()
+            && !self.raid.finished()
+            && !self.vehicle_action_active()
+            && matches!(self.nearby(), Some(Service::SharedBike(_)))
+    }
+    pub(crate) fn campus_action(&mut self, scene: &Scene) {
+        if self.mode == PlayMode::Invasion && (self.raid.dropping() || self.raid.finished()) {
+            return;
+        }
+        if self.shared_pickup_available() {
+            if !self.vehicle_room(scene, false) {
+                self.say("请移到空旷处再召唤载具".into());
+                return;
+            }
+        } else if self.raid.extracting() {
+            return;
+        }
+        self.request_interaction();
+        if self.mode == PlayMode::Invasion && self.vehicle_action_active() {
+            self.raid.clear_ads();
+        }
+    }
     pub fn nearby(&self) -> Option<Service> {
         if self.bird
             || self.event_active()
@@ -1238,9 +1219,18 @@ impl Game {
                     )
                 });
             }
-            Service::SharedBike(_) => {
+            Service::SharedBike(i) => {
                 self.begin_vehicle_action(VehicleKind::Bike, true);
-                self.say("共享电动车已解锁   /   F 下车".into());
+                self.borrowed_from = Some(i);
+                self.borrowed_side = cycles::slot(self.p, i);
+                self.say(
+                    if self.borrowed_side == 0 {
+                        "共享电动车已解锁   /   F 下车"
+                    } else {
+                        "共享自行车已解锁   /   F 下车"
+                    }
+                    .into(),
+                );
             }
         }
     }
@@ -1328,9 +1318,20 @@ impl Game {
                 }
                 Service::Food(n) => format!("取餐    /    {n}"),
                 Service::Shop(i) => format!("集章    /    {}", SHOPS[i].0),
-                Service::SharedBike(_) => "骑共享电动车".into(),
+                Service::SharedBike(i) => if cycles::slot(self.p, i) == 0 {
+                    "骑共享电动车"
+                } else {
+                    "骑共享自行车"
+                }
+                .into(),
             };
-            let key = if self.current_vehicle().is_some() {
+            let key = if controls::touch_screen() && matches!(svc, Service::SharedBike(_)) {
+                if self.mode == PlayMode::Invasion {
+                    "骑车   "
+                } else {
+                    "互动   "
+                }
+            } else if self.current_vehicle().is_some() {
                 "G   下车并"
             } else {
                 "G   "
@@ -1539,6 +1540,88 @@ pub fn staff(s: &mut Scene, cam: &Camera3D) {
 mod tests {
     use super::*;
     #[test]
+    fn campus_bikes_work_after_spawn_in_each_mode() {
+        let scene = world();
+        for case in 0..5 {
+            let mut g = Game::default();
+            match case {
+                0 => g.mode = PlayMode::Sightseeing,
+                1 => g.mode = PlayMode::Daily,
+                2 => g.start_invasion(0),
+                3 => g.start_extraction(),
+                _ => {
+                    g.deploy_defense(0);
+                    g.step_insertion(0.1, &scene, true);
+                }
+            }
+            g.p = SHARED_BIKES[9];
+            g.h = traversal::surface_height(g.p, 99.);
+            assert!(g.shared_pickup_available(), "mode {case} {:?}", g.nearby());
+            g.campus_action(&scene);
+            g.step_vehicle_action(2.);
+            assert!(g.bike, "mount in mode {case}");
+            assert_eq!(g.borrowed_from, Some(9));
+            g.request_vehicle(VehicleKind::Bike, &scene);
+            g.step_vehicle_action(2.);
+            assert!(!g.bike && g.borrowed_from.is_none());
+        }
+    }
+    #[test]
+    fn delivery_reaches_real_residence_doors() {
+        let scene = world();
+        for i in buildings::dorm_ids() {
+            let p = residence::entry(i).center;
+            assert!(
+                RACK_DOORS
+                    .iter()
+                    .any(|&j| residence::entry(j).center.distance(p) < 0.1),
+                "gate {i}"
+            );
+        }
+        let mut visited = [false; DELIVERY_STOPS.len()];
+        for step in 0..2000 {
+            let (p, _, waiting) = courier(step as f32 * 0.1);
+            assert!(clear(&scene.walls, p, 0.48), "blocked at {p:?}");
+            if waiting {
+                let j = DELIVERY_STOPS
+                    .iter()
+                    .position(|&i| p.distance(rack(i)) < 2.)
+                    .unwrap();
+                visited[j] = true;
+            }
+        }
+        assert!(visited.into_iter().all(|v| v));
+    }
+    #[test]
+    fn both_outer_bays_lend_pedal_bikes_and_return_them() {
+        let scene = world();
+        for (i, p) in SHARED_BIKES.into_iter().enumerate() {
+            for side in [-1, 1] {
+                let p = p + Vec2::X * side as f32 * 0.88;
+                let mut g = Game {
+                    p,
+                    h: traversal::surface_height(p, 99.),
+                    ..Default::default()
+                };
+                g.campus_action(&scene);
+                g.step_vehicle_action(2.);
+                assert_eq!((g.borrowed_from, g.borrowed_side), (Some(i), side));
+                let mut s = Scene::default();
+                ebike::draw(&mut s, &g, false);
+                assert!(
+                    !s.parts.is_empty()
+                        && s.parts
+                            .iter()
+                            .flat_map(|m| &m.vertices)
+                            .all(|v| v.position.is_finite())
+                );
+                g.request_vehicle(VehicleKind::Bike, &scene);
+                g.step_vehicle_action(2.);
+                assert_eq!((g.borrowed_from, g.borrowed_side), (None, 0));
+            }
+        }
+    }
+    #[test]
     fn campus_traffic_and_parking_are_accessible() {
         let scene = world();
         let mut failures = Vec::new();
@@ -1554,7 +1637,7 @@ mod tests {
             {
                 failures.push(format!("rack {i} {p:?} {:?}", g.nearby()));
             }
-            g.request_interaction();
+            g.campus_action(&scene);
             if !g.vehicle_action_active() {
                 failures.push(format!("mount {i}"));
             }
@@ -1578,22 +1661,9 @@ mod tests {
             }
         }
         for i in RACK_DOORS {
-            let pos = residence::entry(i).point(3.8, 5.);
+            let pos = rack(i);
             if !clear(&scene.walls, pos, 1.2) {
                 failures.push(format!("door {i}"));
-            }
-        }
-        for (p, w, d) in COURTS {
-            if (0..=w as i32).any(|x| {
-                (0..=d as i32).any(|z| {
-                    !clear(
-                        &scene.walls,
-                        p + pt(x as f32 - w * 0.5, z as f32 - d * 0.5),
-                        0.75,
-                    )
-                })
-            }) {
-                failures.push(format!("court {p:?}"));
             }
         }
         assert!(failures.is_empty(), "{failures:?}");

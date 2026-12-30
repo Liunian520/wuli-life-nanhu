@@ -196,70 +196,7 @@ fn pitch(s: &mut Scene) {
 // line up with the principal paths at the cardinal ends of the oval.
 fn perimeter_fence(s: &mut Scene) {
     const R: f32 = RAIL;
-    const GATE: f32 = 3.5;
-    fn segment(s: &mut Scene, a: Vec2, b: Vec2) {
-        let d = b - a;
-        let len = d.length();
-        if len < 0.03 {
-            return;
-        }
-        // A narrow concrete toe follows the fence line. It makes the rail sit
-        // into the apron instead of floating above the painted surface.
-        ribbon(s, a, b, 0.34, 0.045, 0xaaa9a3);
-        let mid = (a + b) * 0.5;
-        let yaw = d.y.atan2(d.x);
-        // Include the rail in the navigation mesh as well as vehicle colliders.
-        s.oriented_wall(mid, yaw, len, 0.16);
-        s.origin = xyz(mid, 0.);
-        s.yaw = yaw;
-        s.cube(0., 0.09, 0., len, 0.18, 0.16, 0x87969a);
-        s.cube(0., 0.64, 0., len, 0.085, 0.085, 0xb6c3c2);
-        s.cube(0., 1.28, 0., len, 0.085, 0.085, 0x73858a);
-        s.origin = Vec3::ZERO;
-        s.yaw = 0.;
-    }
-    fn post(s: &mut Scene, p: Vec2) {
-        s.origin = xyz(p, 0.);
-        s.cube(0., 0.78, 0., 0.16, 1.56, 0.16, 0x718187);
-        s.cube(0., 0.08, 0., 0.32, 0.16, 0.32, 0xd5d5ce);
-        s.origin = Vec3::ZERO;
-    }
-    fn line(s: &mut Scene, points: Vec<Vec2>, r: f32, gate: f32) {
-        for pair in points.windows(2) {
-            let a = pair[0];
-            let b = pair[1];
-            let mid = a.lerp(b, 0.5);
-            if mid.distance_squared(pt(0., -END - r)) < gate * gate
-                || mid.distance_squared(pt(0., END + r)) < gate * gate
-                || mid.distance_squared(pt(-r, 0.)) < gate * gate
-                || mid.distance_squared(pt(r, 0.)) < gate * gate
-            {
-                continue;
-            }
-            segment(s, a, b);
-            post(s, a);
-            post(s, b);
-        }
-    }
-    let mut west = Vec::new();
-    let mut east = Vec::new();
-    for i in 0..=30 {
-        let z = -END + (2. * END) * i as f32 / 30.;
-        west.push(pt(-R, z));
-        east.push(pt(R, z));
-    }
-    line(s, west, R, GATE);
-    line(s, east, R, GATE);
-    let mut north = Vec::new();
-    let mut south = Vec::new();
-    for i in 0..=36 {
-        let a = PI * i as f32 / 36.;
-        north.push(pt(R * a.cos(), -END - R * a.sin()));
-        south.push(pt(-R * a.cos(), END + R * a.sin()));
-    }
-    line(s, north, R, GATE);
-    line(s, south, R, GATE);
-
+    enclosures::stadium_rail(s);
     // Four principal paths cross the oval at the same openings as the
     // panorama. These slabs and dark drain strips are visual ground detail,
     // so they do not create an invisible step for a vehicle.
@@ -351,46 +288,4 @@ pub(super) fn map(mid: Vec2, k: f32) {
     let p = screen(-34., 0.);
     let q = screen(34., 0.);
     draw_line(p.x, p.y, q.x, q.y, (k * 0.3).max(0.45), c(PAINT));
-
-    // The real Nanhu track is enclosed by a low metal guardrail. Keep the
-    // four access bays open so the map agrees with the walkable 3-D scene.
-    const GATE: f32 = 3.5;
-    let draw_fence = |points: Vec<Vec2>| {
-        for (i, pair) in points.windows(2).enumerate() {
-            let a = pair[0];
-            let b = pair[1];
-            let mid = a.lerp(b, 0.5);
-            if mid.distance_squared(pt(0., -END - RAIL)) < GATE * GATE
-                || mid.distance_squared(pt(0., END + RAIL)) < GATE * GATE
-                || mid.distance_squared(pt(-RAIL, 0.)) < GATE * GATE
-                || mid.distance_squared(pt(RAIL, 0.)) < GATE * GATE
-            {
-                continue;
-            }
-            let p = screen(a.x, a.y);
-            let q = screen(b.x, b.y);
-            draw_line(p.x, p.y, q.x, q.y, (1.35 * k).max(0.8), c(0x53686b));
-            if k > 0.22 && i % 3 == 0 {
-                draw_circle(p.x, p.y, (1.15 * k).max(0.9), c(0x718286));
-            }
-        }
-    };
-    let mut west = Vec::new();
-    let mut east = Vec::new();
-    for i in 0..=30 {
-        let z = -END + 2. * END * i as f32 / 30.;
-        west.push(pt(-RAIL, z));
-        east.push(pt(RAIL, z));
-    }
-    draw_fence(west);
-    draw_fence(east);
-    let mut north = Vec::new();
-    let mut south = Vec::new();
-    for i in 0..=36 {
-        let a = PI * i as f32 / 36.;
-        north.push(pt(RAIL * a.cos(), -END - RAIL * a.sin()));
-        south.push(pt(-RAIL * a.cos(), END + RAIL * a.sin()));
-    }
-    draw_fence(north);
-    draw_fence(south);
 }

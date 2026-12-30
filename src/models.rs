@@ -51,7 +51,7 @@ impl Scene {
             left = right;
         }
     }
-    fn loft(&mut self, x: f32, rings: &[(f32, f32, f32, f32)], n: u32, sides: i32) {
+    pub(crate) fn loft(&mut self, x: f32, rings: &[(f32, f32, f32, f32)], n: u32, sides: i32) {
         if rings.len() < 2 || sides <= 0 {
             return;
         }
@@ -197,6 +197,9 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let track = matches!(walker, Some(Walker::Student(64..=68)));
     let trendy = walker.is_some_and(Walker::trendy);
     let feminine = matches!(walker, Some(Walker::Student(i)) if matches!(i % 8, 3 | 5 | 7));
+    let summer =
+        matches!(walker, Some(Walker::Student(i)) if i<200 && (track || matches!(i%7,1|2|4)));
+    let shorts = summer && matches!(walker,Some(Walker::Student(i)) if track || i%3!=0);
     let sleeve = if varsity && !track {
         apparel::IVORY
     } else {
@@ -215,6 +218,10 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             Walker::Student(i) => i % 4,
             Walker::Teacher(i) => i % 4,
         })]
+    } else if let Some(Walker::Student(i)) = walker {
+        [
+            0x34445a, 0x867764, 0x516778, 0x444847, 0x313948, 0x42716c, 0x7b695e,
+        ][(i / 2) % 7]
     } else if shirt == 0x3c3d49 {
         0x948065
     } else {
@@ -271,7 +278,13 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         } else {
             (tilt, lift)
         };
-        let ankle = vec3(x, 0.122 + lift, tilt);
+        let ankle = if let Ride::EBike(None, rider) = ride
+            && let Some(phase) = rider.pedals
+        {
+            life::cycles::pedal(phase, side) + vec3(0., 0.121, 0.056)
+        } else {
+            vec3(x, 0.122 + lift, tilt)
+        };
         let knee = vec3(
             x,
             0.49 + bob + lift * 0.64,
@@ -349,6 +362,14 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 if student { 0x708195 } else { 0x605e5a },
                 5,
             );
+        } else if shorts {
+            let edge = hip.lerp(knee, 0.65);
+            s.rod(hip, edge, 0.112, 0.101, pants, detail);
+            s.rod(edge, knee, 0.084, 0.071, skin, detail);
+            let sock = ankle.lerp(knee, 0.32);
+            s.rod(knee, sock, 0.074, 0.05, skin, detail);
+            s.rod(sock, ankle, 0.058, 0.053, apparel::IVORY, detail);
+            s.rod(sock, sock.lerp(ankle, 0.14), 0.059, 0.059, shirt, detail);
         } else if near {
             s.sleeve(
                 hip,
@@ -375,7 +396,11 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             s.rod(hip, knee, 0.108, 0.078, pants, detail);
             s.rod(knee, ankle, 0.079, 0.055, pants, detail);
         }
-        s.ball(knee, vec3(0.078, 0.086, 0.083), pants);
+        s.ball(
+            knee,
+            vec3(0.078, 0.086, 0.083),
+            if shorts { skin } else { pants },
+        );
 
         let hem = ankle.lerp(knee, 0.08);
         if lecturer {
@@ -547,6 +572,13 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         let wrist = hand.lerp(elbow, 0.20);
         if student {
             student::arm(s, side, shoulder, elbow, wrist, hand);
+        } else if summer {
+            let edge = shoulder.lerp(elbow, 0.62);
+            s.rod(shoulder, edge, 0.102, 0.092, sleeve, detail);
+            s.rod(edge, edge.lerp(elbow, 0.14), 0.092, 0.092, pants, detail);
+            s.rod(edge, elbow, 0.067, 0.056, skin, detail);
+            s.ball(elbow, Vec3::splat(0.056), skin);
+            s.rod(elbow, hand, 0.057, 0.039, skin, detail);
         } else {
             if near {
                 s.sleeve_panels(
@@ -1176,7 +1208,7 @@ pub fn handlebars(s: &mut Scene, g: &Game, scooter: bool) {
     let ride = if scooter {
         Ride::Scooter
     } else {
-        Ride::EBike(None, ebike::Rider::new(wheel))
+        Ride::EBike(None, ebike::Rider::for_game(g))
     };
     body(
         s,

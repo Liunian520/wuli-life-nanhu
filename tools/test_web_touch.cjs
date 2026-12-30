@@ -140,6 +140,30 @@ async function run(browser,origin,host){
       await menu(330);await mode('playing');await wait(300);
     };
     await mode('menu');await wait(280);
+    // Probe the actual touch bridge and hit areas in one frame so the game
+    // cannot advance between pickup, mount and dismount messages.
+    const bays=await game.evaluate(()=>{
+      const touch=window.nanhuTouch, action=document.querySelector('#action'), ride=document.querySelector('#ride');
+      const hit=el=>{
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      };
+      const checks=[];
+      touch.mode(1);
+      for(const flags of [64,96,112]){
+        touch.state(-11);touch.state(flags);
+        checks.push(!action.getClientRects().length);
+        touch.state(-10);touch.state(flags);
+        checks.push(action.dataset.code==='KeyG' && action.textContent==='骑车' && hit(action));
+        touch.state(-11);touch.state(flags|1);
+        checks.push(ride.dataset.code==='KeyF' && ride.textContent==='下车' && hit(ride));
+      }
+      touch.state(0);
+      checks.push(action.textContent==='互动');
+      touch.mode(5);touch.state(-1);
+      return checks;
+    });
+    assert(bays.every(Boolean),JSON.stringify(bays));
     // The touch help overlay belongs to Settings > Guide, including when paused.
     const tips=game.locator('#tips');
     const backMenu=()=>tap('#menu-tools [data-code="Escape"]');

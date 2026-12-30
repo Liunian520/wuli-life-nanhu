@@ -1,5 +1,6 @@
 //! Southwest campus, fitted to the west face of panorama 56889 and the site plan.
 use super::*;
+pub(crate) mod enclosures;
 pub(crate) mod field;
 mod gym;
 mod stands;
@@ -81,33 +82,76 @@ pub fn runner(phase: f32) -> (Vec2, f32) {
 pub fn map(mid: Vec2, k: f32) {
     field::map(mid, k);
     gym::map(mid, k);
+    for x in gym::BRIDGES {
+        let a = mid + pt(x, 553.) * k;
+        draw_line(
+            a.x,
+            a.y,
+            a.x,
+            a.y + (POOL_Z - 37. - 553.) * k,
+            (4.6 * k).max(1.2),
+            c(0xe5d8be),
+        );
+    }
 }
 
-/// 游泳馆 (`(-168., 628.)`) + 跨路双人行天桥 + 东侧钢架塔亭
+pub(crate) const POOL_Z: f32 = 640.;
+/// South pool hall with two covered bridges to the gym.
 pub fn natatorium(s: &mut Scene) {
-    let (cx, cz) = (-168., 628.);
+    let (cx, cz) = (-167., POOL_Z);
+    let deck = cz - 39.;
 
     // 1. Main Natatorium glazed hall + perimeter columns + intermediate concourse deck.
     s.wall(cx, cz, 96., 74.);
     s.cube(cx, 6.25, cz - 0.5, 94., 12.5, 73., GLASS_DARK);
-    for x in (-214..=-122).step_by(8) {
-        for z in [590.5, 665.5] {
+    for x in (-211..=-123).step_by(8) {
+        for z in [cz - 37.5, cz + 37.5] {
             s.cube(x as f32, 6.4, z, 0.72, 12.8, 0.72, WHITE_WALL);
         }
     }
-    for z in (598..=658).step_by(10) {
-        for x in [-216.5, -119.5] {
+    for z in (610..=670).step_by(10) {
+        for x in [cx - 48.5, cx + 48.5] {
             s.cube(x, 6.4, z as f32, 0.72, 12.8, 0.72, WHITE_WALL);
         }
     }
-    // Intermediate exterior concourse deck along north (Z = 589) & east (X = -118).
-    s.cube(cx, 6.85, 589.2, 98., 0.52, 4.4, WHITE_WALL);
+    // Curtain wall transoms, recessed entrances and upper screens.
+    for side in [-1., 1.] {
+        let z = cz + side * 37.52;
+        for y in [1.06, 4.6, 7.13, 10.33, 12.21] {
+            s.cube(cx, y, z, 94.8, 0.14, 0.35, SILVER_LOUVER);
+            s.cube(cx + 47. * side, y, cz, 0.24, 0.14, 73., SILVER_LOUVER);
+        }
+        for j in -23..=23 {
+            s.cube(cx + j as f32 * 2., 6.22, z, 0.091, 12.32, 0.16, 0x628088);
+        }
+        for j in -17..=17 {
+            s.cube(
+                cx + 47. * side,
+                6.22,
+                cz + j as f32 * 2.,
+                0.16,
+                12.32,
+                0.091,
+                0x628088,
+            );
+        }
+        s.cube(cx, 3.83, z + side * 1.97, 24., 0.38, 4.8, WHITE_WALL);
+        for j in -3..=3 {
+            let x = cx + j as f32 * 2.4;
+            s.cube(x, 1.74, z + side * 0.22, 2.33, 3.48, 0.35, GLASS_TEAL);
+            s.cube(x, 1.74, z + side * 0.427, 0.09, 3.48, 0.11, WHITE_WALL);
+            s.cube(x, 2.87, z + side * 0.425, 2.4, 0.11, 0.11, WHITE_WALL);
+        }
+    }
+    // Extend the concourse past the west bridge centreline.
+
+    s.cube(-170., 6.79, deck, 105., 0.52, 4.4, WHITE_WALL);
     s.cube(-118.0, 6.85, cz, 4.2, 0.52, 76., WHITE_WALL);
 
     // 2. Sweeping tapered champagne-tan cantilevered roof (rising north -> south).
     let slices = 14;
-    let z_start = 586.;
-    let z_end = 670.;
+    let z_start = cz - 42.;
+    let z_end = cz + 42.;
     let dz = (z_end - z_start) / slices as f32;
     for i in 0..slices {
         let t = (i as f32 + 0.5) / slices as f32;
@@ -138,21 +182,61 @@ pub fn natatorium(s: &mut Scene) {
                 WHITE_WALL,
             );
         }
-        s.cube(bx, 6.77, 576.48, 4.6, 0.56, 25.04, WHITE_WALL);
-        s.cube(bx, 10.1, 575.5, 4.8, 0.32, 27., WHITE_WALL);
+        s.cube(
+            bx,
+            6.77,
+            (564. + deck) * 0.5,
+            4.6,
+            0.56,
+            deck - 564.,
+            WHITE_WALL,
+        );
+        s.cube(
+            bx,
+            10.1,
+            (562. + deck) * 0.5,
+            4.8,
+            0.32,
+            deck - 562.,
+            WHITE_WALL,
+        );
         for side in [-1., 1.] {
             let x = bx + side * 2.18;
             if side > 0. {
-                for (z, d) in [(567.5, 9.), (581.5, 15.)] {
+                for (z, d) in [(567.5, 9.), ((574. + deck) * 0.5, deck - 574.)] {
                     s.cube(x, 7.6, z, 0.12, 1.12, d, GLASS_TEAL);
                     s.cube(x, 8.21, z, 0.16, 0.12, d, SILVER_LOUVER);
                 }
             } else {
-                s.cube(x, 7.6, 576., 0.12, 1.12, 26., GLASS_TEAL);
-                s.cube(x, 8.21, 576., 0.16, 0.12, 26., SILVER_LOUVER);
+                s.cube(
+                    x,
+                    7.6,
+                    (563. + deck) * 0.5,
+                    0.12,
+                    1.12,
+                    deck - 563.,
+                    GLASS_TEAL,
+                );
+                s.cube(
+                    x,
+                    8.21,
+                    (563. + deck) * 0.5,
+                    0.16,
+                    0.12,
+                    deck - 563.,
+                    SILVER_LOUVER,
+                );
             }
-            for i in 0..=5 {
-                s.cube(x, 8.52, 563. + i as f32 * 5., 0.16, 3., 0.18, WHITE_WALL);
+            for i in 0..=8 {
+                s.cube(
+                    x,
+                    8.52,
+                    563. + i as f32 * (deck - 563.) / 8.,
+                    0.16,
+                    3.,
+                    0.18,
+                    WHITE_WALL,
+                );
             }
             for bz in [558., 574.5] {
                 s.wall(bx + side * 2.1, bz, 0.65, 0.65);

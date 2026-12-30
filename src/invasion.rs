@@ -1672,7 +1672,8 @@ impl Game {
             },
             dash: false,
             reload,
-            inspect: self.raid.blade_active()
+            inspect: !self.bike
+                && self.raid.blade_active()
                 && (is_key_pressed(F) || (is_key_down(F) && self.raid.looping_inspect())),
             cast: [Key1, Key2, Key3, Key4, Key5, Key6]
                 .into_iter()

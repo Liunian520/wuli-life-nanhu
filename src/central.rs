@@ -439,7 +439,7 @@ fn bar_bridge(s: &mut Scene, x: f32, z0: f32, z1: f32) {
 // Match each map hit area to a stepped wing or recessed connector.
 // These are footprints; the facing entrances share a separate paved court.
 const HALL: [usize; 4] = zhiyuan::SCIENCE;
-pub const TEACHING: [(usize, f32, f32, f32, f32); 10] = [
+pub const TEACHING: [(usize, f32, f32, f32, f32); 13] = [
     (HALL[0], 105., 169., 33., 52.),
     (HALL[0], 169., 178., 35., 50.),
     (HALL[0], 178., 210., 37., 56.),
@@ -449,7 +449,11 @@ pub const TEACHING: [(usize, f32, f32, f32, f32); 10] = [
     (HALL[1], 169., 198., -1.5, 16.),
     (HALL[1], 188., 199., -9., -1.5),
     (HALL[2], 148., 206.6, -37., -19.),
-    (HALL[3], 162., 222.1, -62., -45.),
+    (HALL[2], 162., 222.1, -65., -45.),
+    // The office is across the access road, not in the maths courtyard.
+    (HALL[3], 185., 192., -90.5, -80.),
+    (HALL[3], 192., 199.5, -95., -80.),
+    (HALL[3], 199.5, 243., -98.5, -80.),
 ];
 
 fn teaching_courts(s: &mut Scene) {
@@ -608,13 +612,35 @@ pub fn east_library_complex(s: &mut Scene) {
     s.cube(205.5, h + 0.38, -28., 2.4, 0.76, 18.2, WHITE_WALL);
     end_portal_frame(s, 147.2, pt(-37., -19.), h, 1.3, 5, fh);
 
-    // 4. Bar 4 (Northernmost east-shifted bar: X = 162..222, Z = -62..-45).
-    teaching_section(s, pt(162., 220.), pt(-62., -45.), h, 7, false);
-    s.wall(221., -53.5, 2.2, 17.);
-    s.cube(221., h * 0.5, -53.5, 2.2, h, 17., CREAM_OCHRE);
-    s.cube(221., h + 0.38, -53.5, 2.4, 0.76, 17.2, WHITE_WALL);
-    end_portal_frame(s, 222.5, pt(-62., -45.), h, 1.4, 5, fh);
+    // 4. Bar 4 (Northernmost east-shifted bar: X = 162..222, Z = -65..-45).
+    teaching_section(s, pt(162., 220.), pt(-65., -45.), h, 7, false);
+    s.wall(221., -55., 2.2, 20.);
+    s.cube(221., h * 0.5, -55., 2.2, h, 20., CREAM_OCHRE);
+    s.cube(221., h + 0.38, -55., 2.4, 0.76, 20.2, WHITE_WALL);
+    end_portal_frame(s, 222.5, pt(-65., -45.), h, 1.4, 5, fh);
 
+    // Stepped rear elevation of the former science offices, north of the service lane.
+    for &(_, x0, x1, z0, z1) in &TEACHING[10..] {
+        teaching_section(
+            s,
+            pt(x0, x1),
+            pt(z0, z1),
+            h,
+            ((x1 - x0) / 5.).round() as i32,
+            false,
+        );
+    }
+    for x in [190., 234.] {
+        s.cube(x, h * 0.5, -79.91, 3.8, h, 0.3, GLASS_DARK);
+        for k in [-1., 0., 1.] {
+            s.cube(x + 1.7 * k, h * 0.5, -79.7, 0.18, h, 0.24, WHITE_WALL);
+        }
+        for f in 1..=5 {
+            s.cube(x, fh * f as f32, -79.7, 3.7, 0.22, 0.29, SANDSTONE);
+        }
+    }
+    s.cube(215., h + 1.28, -92., 9., 2.52, 6.2, CREAM_OCHRE);
+    s.cube(215., h + 2.62, -92., 9.6, 0.22, 6.8, WHITE_WALL);
     // The two glass stair bays face the east court. Keep the existing
     // portal frames and the footprint of each raised end section.
     for (x, z) in [(211.12, 46.5), (199.32, 7.25)] {

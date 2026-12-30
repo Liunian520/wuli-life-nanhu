@@ -241,7 +241,7 @@ fn districts(s: &mut Scene) {
     life::build(s);
     // The former court at (328,-340) overlapped the entrance roundabout.
     // The later overhead view shows three rows by Zhiyuan, the north one shorter.
-    for (x, z, count) in [(-315., -202., 3), (-315., -170., 3), (-324., -138., 4)] {
+    for (x, z, count) in sports::enclosures::ZHI {
         s.floor(x, z, 18. * count as f32, 32., 0.015, 0x587472);
         for j in 0..count {
             let x = x + (j as f32 - (count - 1) as f32 * 0.5) * 18.;
@@ -251,7 +251,7 @@ fn districts(s: &mut Scene) {
             for j in [-1., 1.] {
                 s.floor(x, z + 11. * j, 5., 5.7, 0.023, 0xa76452);
                 s.cube(x, 1.65, z + 13. * j, 0.14, 3.3, 0.14, 0xd8dedc);
-                s.cube(x, 3.35, z + 12.8 * j, 1.85, 1.2, 0.13, 0xb1bdbe);
+                sports::enclosures::hoop(s, x, z, j);
             }
         }
     }
@@ -529,7 +529,7 @@ fn precincts(s: &mut Scene) {
     for (x, z, w, d) in [
         (-165., 248., 148., 264.),
         (-178., 490., 120., 133.),
-        (-168., 630., 119., 92.),
+        (-167., sports::POOL_Z, 119., 94.),
         (-166., 31., 138., 86.),
         (160., 214., 147., 221.),
         (157., 534., 153., 222.),
@@ -590,7 +590,7 @@ fn precincts(s: &mut Scene) {
         ((-236., 120.), (-236., 380.), 10.),
         ((-99., 121.), (-99., 376.), 10.),
         ((-492., 431.), (-476., 629.), 11.),
-        ((-396., 677.), (-126., 677.), 10.),
+        ((-396., 681.), (-126., 684.), 10.),
         ((-236., 438.), (-237., 648.), 11.),
         ((-102., 440.), (-98., 649.), 12.),
         ((-78., 501.), (-84., 661.), 10.),

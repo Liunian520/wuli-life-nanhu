@@ -32,3 +32,18 @@ python tools/landscape.py target/landscape
 ## 南湖体育场与生活区
 
 [学校的运动场照片](https://www.whut.edu.cn/xiaoyuanwenhua/lgfw/202204/t20220408_1381138.shtml)和[健康跑报道](https://news.cnhubei.com/content/2023-05/14/content_15834876.html)用于参考跑道、球场及看台布局。围栏尺寸、生活区球场、车辆停放点及外卖架位置按游戏内道路和出入口估算，未逐处实测。
+
+智园篮球场的深色网栏参考[场馆资料](https://huodong.com/venue/detail/ztpdgg)。模型使用约 4 米高的球场围网和 1.5 米高的跑道栏杆。围网沿既有场地外缘布置，开口和具体尺寸为游戏近似。可运行 `cargo run --release -- --survey target/campus-life --campus-life` 对照智园、慧园、体育场、图书馆及宿舍门前的视角。
+
+## 南院建筑复核与共享单车
+
+以[学校校园地图](https://gis.whut.edu.cn/index.shtml)和[校区命名资料](https://www.sohu.com/a/423952279_816053)核对片区及主轴关系。建筑轮廓来自 [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)，采用 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)。以现有四园 32 个宿舍参考点拟合平移、旋转和统一比例，参与拟合的点位平均偏差约 2.9 米。这个数字只描述对齐结果，不能当作独立测量的精度。保留道路净空和相邻入口，立面材质、局部尺寸与门位仍含推定。
+
+| 对照对象 | 游戏坐标附近（X，Z） | 复核与调整 |
+| --- | --- | --- |
+| [智苑](https://www.openstreetmap.org/way/240371250)、[慧苑](https://www.openstreetmap.org/way/1518721472)、[越苑](https://www.openstreetmap.org/way/850367639) | （−357，−81）、（−462，129）、（432，9） | 调整食堂宽深、侧窗和设备层。越苑采用内收的主矩形以保留门前通道。 |
+| [学生公寓附楼](https://www.openstreetmap.org/way/240747675)、[服务楼](https://www.openstreetmap.org/way/240747676) | （−578，−221）、（−497，−233） | 按外缘折角补两端短翼，名称与楼层缺少相同年份的校方确证，保持无名。 |
+| [数学与统计楼](https://www.openstreetmap.org/way/240451884)、[原理学院办公楼](https://www.openstreetmap.org/way/240451925) | （195，−55）、（215，−89） | 区分支路南北的楼体与门牌。办公楼北侧按三段退台拟合，目的地 ID 保持不变。 |
+| [南湖游泳馆](https://www.openstreetmap.org/way/1028365832) | （−167，640） | 与原航拍的（−164，641）接近，南移并延长两座连桥。场馆关系可对照[武汉市体育局介绍](https://tyj.wuhan.gov.cn/zwgk_47/fdzdgknr/tjxx/cgtj/202004/t20200429_1187583.html)。 |
+
+共享车辆参考[国内黄色共享单车](https://www.citynewsservice.cn/articles/shanghaidaily/news/shared-bicycles-without-physical-locks-hit-city-streets-pm95e7qk)、[蓝白单车](https://www.cbinsights.com/research/report/micromobility-revolution/)和[校园电动车出行介绍](https://www.sohu.com/a/804375060_121123529)。车架、锁、前篮和轮组均以程序建模，车牌图形不含扫码链接。每处三车的数量和配色是玩法设置，未经运营商站点数据核实。

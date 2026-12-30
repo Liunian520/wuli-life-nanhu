@@ -451,7 +451,7 @@ impl Controls {
                                 *hide = !*hide;
                             }
                         }
-                        if g.raid.extracting() && is_key_pressed(KeyCode::F) {
+                        if g.raid.extracting() && !g.bike && is_key_pressed(KeyCode::F) {
                             g.raid.inspect_gun();
                         }
                         let size = pt(screen_width(), screen_height());

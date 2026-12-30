@@ -391,23 +391,6 @@ fn tags(mid: Vec2, k: f32) -> impl Iterator<Item = (usize, &'static str, Rect)> 
     })
 }
 pub fn markers(mid: Vec2, k: f32, g: &Game, font: &Font) {
-    let p = mid + life::FIELD * k;
-    draw_ellipse(
-        p.x,
-        p.y,
-        46. * k,
-        86. * k,
-        life::FIELD_ANGLE.to_degrees(),
-        c(0xb86854),
-    );
-    draw_ellipse(
-        p.x,
-        p.y,
-        39. * k,
-        78. * k,
-        life::FIELD_ANGLE.to_degrees(),
-        c(0x5b8a67),
-    );
     if !g.map {
         return;
     }
@@ -651,6 +634,24 @@ mod tests {
         for i in [civil, south, long, short] {
             let p = PLACES[i];
             assert_eq!(academic_at(p.approach()), None);
+        }
+    }
+    #[test]
+    fn science_office_and_math_use_opposite_sides_of_the_road() {
+        let s = world();
+        let [_, _, math, office] = zhiyuan::SCIENCE;
+        assert_eq!(academic_at(pt(195., -60.)), Some(math));
+        assert_eq!(academic_at(pt(215., -89.)), Some(office));
+        assert!(clear_segment(&s.walls, pt(170., -74.), pt(236., -74.), 1.4));
+        for i in [math, office] {
+            let p = PLACES[i];
+            assert!(clear(&s.walls, p.approach(), 1.25));
+            assert!(clear_segment(
+                &s.walls,
+                p.approach(),
+                p.approach() + dir(p.angle) * 2.9,
+                0.36
+            ));
         }
     }
     #[test]

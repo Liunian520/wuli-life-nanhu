@@ -2812,6 +2812,30 @@ mod tests {
     }
 
     #[test]
+    fn extended_pool_bridges_reach_the_north_deck() {
+        let s = world();
+        for x in [-219., -131.] {
+            for z in 563..=601 {
+                let p = pt(x, z as f32);
+                assert!(
+                    s.solids
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .any(|b| b.gap(p) < 0.025 && (6.7..7.16).contains(&b.top)),
+                    "deck {p:?}"
+                );
+            }
+        }
+        assert!(!clear(&s.walls, pt(-167., 672.), 0.25));
+        assert!(clear_segment(
+            &s.walls,
+            pt(-249., 692.),
+            pt(-110., 692.),
+            1.4
+        ));
+    }
+    #[test]
     fn stadium_lanes_and_access_bays_stay_open() {
         let scene = world();
         let solids = scene.solids.as_ref().unwrap();

@@ -152,8 +152,8 @@ impl Game {
     pub(crate) fn start_extraction(&mut self) {
         let previous_view = self.roam_view();
         self.setup_raid(0);
-        // Both sliding doors share the same track. G remains reserved for
-        // campus interactions outside this mode.
+        // Both sliding doors share the same track. Only shared bikes use G
+        // during a sortie. Door and pickup rules stay automatic.
         self.library.open = true;
         self.library.step(1.);
         self.first_person = true;

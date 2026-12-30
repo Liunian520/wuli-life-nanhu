@@ -8,6 +8,7 @@ pub const GRIP_HEIGHT: f32 = 1.104;
 #[derive(Clone, Copy, Default)]
 pub struct Rider {
     pub bars: f32,
+    pub pedals: Option<f32>,
     lift: f32,
     tilt: f32,
 }
@@ -16,12 +17,20 @@ impl Rider {
     pub fn new(s: &street::Suspension) -> Self {
         Self {
             bars: s.bars(),
+            pedals: None,
             lift: (s.rider_lift - s.lift + s.seat_lift).clamp(-0.026, 0.045),
             tilt: s.rider_pitch - s.pitch - 0.08 * s.brake + s.head_pitch
                 - s.road_pitch.unwrap_or_default(),
         }
     }
 
+    pub fn for_game(g: &Game) -> Self {
+        Self {
+            pedals: (g.borrowed_from.is_some() && g.borrowed_side != 0)
+                .then_some(g.suspension.spin * 0.28),
+            ..Self::new(&g.suspension)
+        }
+    }
     pub fn body_point(self, point: Vec3) -> Vec3 {
         let pivot = Vec3::Y * 0.878;
         pivot + Quat::from_rotation_x(self.tilt) * (point - pivot) + Vec3::Y * self.lift
@@ -551,6 +560,10 @@ pub fn draw(s: &mut Scene, g: &Game, close: bool) {
     } else {
         0.
     };
+    if let Some(i) = g.borrowed_from {
+        life::cycles::borrowed(s, g, i, y);
+        return;
+    }
     s.origin = xyz(g.p, y);
     s.yaw = g.face;
     body(s, g);

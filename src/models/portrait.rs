@@ -13,6 +13,7 @@ impl Walker {
     }
     pub(super) fn shirt(self) -> u32 {
         match self {
+            Self::Student(214) => 0xf38a1b,
             Self::Student(i) => [
                 0xac503d, 0x2f7ca6, 0xf08ba8, 0x4a9f8b, 0xe8eadb, 0x6a4c93, 0xe09f45, 0x263b65,
                 0xd65376, 0x4f8fba, 0x35a17a, 0xffbf69, 0x8357a8, 0x334e68, 0xc75c4d, 0x6b7d8f,
@@ -38,6 +39,10 @@ impl Walker {
     pub(super) fn hair_color(self) -> u32 {
         match self {
             Self::Teacher(_) => 0x261f20,
+            Self::Student(17) => 0x211b1b,
+            Self::Student(86) => 0xcda465,
+            Self::Student(i) if i % 23 == 7 => 0x87556a,
+            Self::Student(i) if i % 19 == 5 => 0x596473,
             Self::Student(i) => [
                 0x261f20, 0x3b2922, 0x6b3d2b, 0x8f5a38, 0x1e2734, 0xc17d4c, 0x4b3031, 0x273a30,
                 0x704a2a, 0x29252b, 0xa56a3f, 0x3b2026,
@@ -1050,6 +1055,33 @@ pub(super) fn head(
             s.tailored(q.map(|p| p.0), q.map(|p| p.1), color);
         }
         left = right;
+    }
+    if !hat
+        && !long
+        && !bun
+        && let Some(Walker::Student(i)) = walker
+    {
+        if i == 17 || i % 5 == 0 {
+            for j in -2..=2 {
+                let x = j as f32 * 0.04;
+                s.ball(
+                    vec3(x, 1.79 - x.abs() * 0.44, -0.082),
+                    vec3(0.042, 0.054, 0.064),
+                    hair,
+                );
+            }
+        } else if i % 3 == 1 || i == 86 {
+            for side in [-1., 1.] {
+                s.rod(
+                    vec3(0.01, 1.794, -0.103),
+                    vec3(side * 0.096, 1.715, -0.094),
+                    0.046,
+                    0.019,
+                    hair,
+                    8,
+                );
+            }
+        }
     }
     if near && !hat && (long || bun) {
         for side in [-1., 1.] {

@@ -467,6 +467,86 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--campus-life") {
+        let track = |q| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(q);
+        return [
+            (
+                "zhiyuan",
+                vec3(-330., 1.7, -116.),
+                vec3(-323., 1.6, -125.),
+                0.94,
+            ),
+            (
+                "huiyuan",
+                vec3(-308., 1.7, 336.),
+                vec3(-316., 2., 346.),
+                0.94,
+            ),
+            (
+                "hui-track",
+                xyz(track(pt(54., 10.)), 1.72),
+                xyz(track(pt(46., 0.)), 1.2),
+                0.89,
+            ),
+            (
+                "stadium",
+                xyz(landmarks::track(pt(42., 12.)), 1.73),
+                xyz(landmarks::track(pt(49., 2.)), 1.15),
+                0.89,
+            ),
+            ("bike", vec3(10., 1.32, 81.6), vec3(13., 0.77, 79.), 0.76),
+            ("cycle", vec3(10., 0.93, 79.6), vec3(12.12, 0.61, 79.), 0.72),
+            ("pool", vec3(-155., 2., 574.), vec3(-169., 5., 605.), 0.89),
+            (
+                "canteen",
+                vec3(-367., 1.66, -49.),
+                vec3(-358., 3.7, -64.),
+                0.85,
+            ),
+            (
+                "service",
+                vec3(-522., 1.73, -212.),
+                vec3(-498., 3., -230.),
+                0.91,
+            ),
+            (
+                "science",
+                vec3(201., 1.65, -70.),
+                vec3(216., 4., -81.),
+                0.97,
+            ),
+            (
+                "court",
+                vec3(-313., 1.67, -195.),
+                vec3(-315., 2.8, -189.),
+                0.89,
+            ),
+            ("traffic", vec3(135., 1.51, 86.), vec3(138., 1., 83.), 0.87),
+            (
+                "food",
+                vec3(267., 1.65, 141.2),
+                vec3(270.7, 1., 137.8),
+                0.89,
+            ),
+            ("library", vec3(22., 1.52, 76.), vec3(15., 1.15, 70.), 0.87),
+        ]
+        .into_iter()
+        .map(|(name, position, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    up: Vec3::Y,
+                    z_near: 0.07,
+                    z_far: 1600.,
+                    fovy,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
     if std::env::args().any(|a| a == "--people") {
         return [
             (

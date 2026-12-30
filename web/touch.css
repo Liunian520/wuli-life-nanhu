@@ -112,7 +112,8 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad:not(.ended) #raid-result,
 #pad:not([data-mode="1"]) #raid-result,
 #pad.ended #play,
-#pad.raid :is(#action, #play > .top button[data-code^="Key"]:not(.solo-only), #play > .top button[data-code="F2"]),
+#pad.raid:not(.pickup) #action,
+#pad.raid :is(#play > .top button[data-code^="Key"]:not(.solo-only), #play > .top button[data-code="F2"]),
 #pad.raid:not(.mounted) #play > .bottom,
 #pad.mounted #raid-controls,
 #pad.raid #extras button:not(.raid-only):is([data-code="KeyL"],[data-code="KeyK"],[data-code="KeyT"],[data-code="KeyR"],[data-code="Enter"],[data-code="KeyI"],[data-code="F3"],[data-code="F4"]) {display:none}
@@ -214,3 +215,8 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
   #nickname {padding:6px; margin-top:4px}
   #name-hint {margin:4px 0 6px}
 }
+
+/* Keep the trigger, sight and equipment controls reachable near a rack. */
+#pad.raid.pickup #action {right:auto; left:50%; transform:translateX(-50%); bottom:23%; background:#126555; color:white}
+#pad.solo.mounted #play > .bottom button:not(#ride), #pad.solo.mounted #crouch {display:none}
+#pad.solo.mounted #spells [data-code="KeyF"] {display:none}

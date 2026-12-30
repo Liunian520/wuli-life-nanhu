@@ -72,7 +72,7 @@
     const scope = byId('scope'), reload = byId('reload'), weapon = byId('weapon');
     scope.setAttribute('aria-pressed', String(next.ads));
     const blade = next.kind === 9;
-    if (flags & 32) byId('jump').textContent = next.intro ? '跳过' : '跳跃';
+    if (flags & 32) byId('jump').textContent = next.intro ? '跳过' : flags & 7 ? '刹车' : '跳跃';
     scope.textContent = blade ? '重击' : next.ads ? '关镜' : '开镜';
     reload.textContent = next.loading ? '装填中' : '换弹';
     reload.disabled = next.loading || !next.kind || !next.reserve;
@@ -371,6 +371,17 @@
     },
     soloItem(item) { soloItem = item; itemChanged = true; },
     state(flags) {
+      if (flags === -10 || flags === -11) {
+        const available = flags === -10;
+        pad.classList.toggle('pickup', available);
+        const label = available ? '骑车' : '互动';
+        if (byId('action').textContent !== label) byId('action').textContent = label;
+        return 1;
+      }
+      if (!(flags & 64) && flags >= 0 && pad.classList.contains('pickup')) {
+        pad.classList.remove('pickup');
+        byId('action').textContent = '互动';
+      }
       if (!enabled) return 0;
       if (flags === -4) {
         const result = queued | Number(firing);

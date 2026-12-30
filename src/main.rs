@@ -316,6 +316,8 @@ struct Game {
     attack_inset: f32,
     vehicle_action: Option<VehicleAction>,
     vehicle_pending: Option<VehicleKind>,
+    borrowed_from: Option<usize>,
+    borrowed_side: i8,
     health: f32,
     damage_flash: f32,
     downed: f32,
@@ -400,6 +402,8 @@ impl Default for Game {
             attack_inset: 0.,
             vehicle_action: None,
             vehicle_pending: None,
+            borrowed_from: None,
+            borrowed_side: 0,
             health: 100.,
             damage_flash: 0.,
             downed: 0.,
@@ -632,6 +636,10 @@ impl Game {
             // Use the heading checked for clearance throughout the mount.
             self.face = self.yaw;
         }
+        if entering {
+            self.borrowed_from = None;
+            self.borrowed_side = 0;
+        }
         self.vehicle_action = Some(VehicleAction {
             kind,
             entering,
@@ -673,6 +681,8 @@ impl Game {
             self.driving = false;
             self.bike = false;
             self.scooter = false;
+            self.borrowed_from = None;
+            self.borrowed_side = 0;
             self.h = traversal::vehicle_ground(self.p);
             self.suspension = Default::default();
         }
@@ -786,7 +796,7 @@ impl Game {
         let sensed_at = self.p;
         self.nearby_solids(scene);
         // Ordinary pedestrian routes and animal poses follow self.time.
-        if !self.raid.extracting() && (invasion || !self.sightseeing()) {
+        if invasion || !self.sightseeing() {
             self.step_people(dt, scene);
         }
         if self.downed > 0. {
@@ -839,7 +849,7 @@ impl Game {
             return;
         }
         let key = |k| input.down(k) as u8 as f32;
-        if !self.raid.extracting()
+        if (!self.raid.extracting() || self.bike)
             && (!invasion || !self.raid.finished())
             && let Some((_, kind)) = [
                 (KeyCode::C, VehicleKind::Car),
@@ -847,7 +857,7 @@ impl Game {
                 (KeyCode::X, VehicleKind::Scooter),
             ]
             .into_iter()
-            .find(|(k, _)| is_key_pressed(*k))
+            .find(|(k, _)| is_key_pressed(*k) && (!self.raid.extracting() || *k == KeyCode::F))
         {
             self.request_vehicle(kind, scene);
             if invasion && (self.vehicle_action_active() || self.bike || self.driving) {
@@ -889,14 +899,8 @@ impl Game {
         if !invasion && is_key_pressed(KeyCode::Enter) {
             self.toggle_delivery();
         }
-        if !self.raid.extracting() && is_key_pressed(KeyCode::G) {
-            if matches!(self.nearby(), Some(life::Service::SharedBike(_)))
-                && !self.vehicle_room(scene, false)
-            {
-                self.say("请移到空旷处再召唤载具".into());
-            } else {
-                self.request_interaction();
-            }
+        if is_key_pressed(KeyCode::G) {
+            self.campus_action(scene);
             if self.vehicle_action_active() {
                 return;
             }
@@ -1085,7 +1089,7 @@ impl Game {
         {
             self.nearby_solids(scene);
         }
-        if self.raid.extracting() {
+        if self.raid.extracting() && !self.bike {
             let crouch = input.down(KeyCode::LeftControl) || input.down(KeyCode::RightControl);
             if crouch != (self.motion.stance == traversal::Stance::Squat) {
                 self.change_stance(traversal::Stance::Squat);
@@ -1915,29 +1919,22 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     if g.mode == PlayMode::Invasion {
         g.raid.draw(s, g.lite, g.eye_view());
     }
+    let in_sight = |p: Vec2| {
+        let diff = p - cam.target.xz();
+        diff.length_squared() < 53. * 53.
+            && diff.dot((cam.target - cam.position).xz().normalize_or_zero()) > -17.
+    };
+    let clearance = if g.eye_view() { 0.16 } else { 1.96 };
+    g.draw_people(s, cam.position.xz(), |p| {
+        in_sight(p) && p.distance_squared(cam.position.xz()) > clearance
+    });
+    life::draw_traffic(s, g, cam.target.xz(), cam.position.xz(), clearance);
     if g.bird {
         return;
     }
-    let in_sight = |p: Vec2| {
-        let diff = p - cam.target.xz();
-        diff.length() < 53. && diff.dot((cam.target - cam.position).xz().normalize_or_zero()) > -17.
-    };
     g.props.draw(s, cam.target.xz());
-    // At eye level, keep nearby people visible when approaching to interact.
-    let clearance = if g.eye_view() { 0.16 } else { 1.96 };
+    life::staff(s, cam);
     if !g.raid.extracting() {
-        g.draw_people(s, cam.position.xz(), |p| {
-            in_sight(p) && p.distance_squared(cam.position.xz()) > clearance
-        });
-        life::draw_traffic(s, g.time, cam.target.xz());
-        for i in 0..life::BIKE_RIDERS {
-            let (p, yaw) = life::bike_rider(i, g.time);
-            if p.distance_squared(cam.position.xz()) < 53. * 53.
-                && p.distance_squared(cam.position.xz()) > clearance
-            {
-                life::draw_bike_rider(s, p, yaw, g.time, i);
-            }
-        }
         #[cfg(local_guest)]
         if let Some(visitor) = &g.guest {
             visitor.draw(s, cam, g.time);
@@ -1946,7 +1943,6 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
         if let Some(mj) = &g.mj {
             mj.draw(s, cam);
         }
-        life::staff(s, cam);
         wildlife::draw(s, g, cam);
     }
     g.combat_fx.draw_world(s);
@@ -2063,7 +2059,7 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
             if g.scooter {
                 Ride::Scooter
             } else {
-                Ride::EBike(None, ebike::Rider::new(&g.suspension))
+                Ride::EBike(None, ebike::Rider::for_game(g))
             }
         } else {
             g.body_pose()
@@ -2217,8 +2213,8 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
     // The pathfinder blocks the raised base. Show the smaller building,
     // planted podium, central roof void and entrance stairs separately.
     library::map_footprint(mid, k);
-    life::sports_map(mid, k);
     sports::map(mid, k);
+    sports::enclosures::map(mid, k);
     if g.map {
         let a = mid + pt(-532., 726.) * k;
         draw_line(a.x, a.y, a.x + 100. * k, a.y, 3., c(INK));
@@ -2632,6 +2628,9 @@ async fn main() {
     } else if std::env::args().any(|a| a == "--invasion") {
         survey::invasion_shots(&mut g, &scene)
     } else {
+        if std::env::args().any(|a| a == "--campus-life") {
+            g.time = 16.;
+        }
         survey::shots(&scene)
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -2880,6 +2879,12 @@ async fn main() {
             && !controls.journal()
             && controls.lesson().is_none()
         {
+            // The raid flag word already carries all weapon/ammunition bits.
+            controls::nanhu_touch(if g.shared_pickup_available() {
+                -10
+            } else {
+                -11
+            });
             controls::nanhu_touch(
                 g.raid.touch_flags()
                     | i32::from(g.bike)
@@ -3034,6 +3039,9 @@ async fn main() {
                     Some(&vfx.terrain_icons),
                     Some(cam),
                 );
+                if g.shared_pickup_available() {
+                    g.prompt(&font);
+                }
             }
         } else {
             if controls.journal() || preview && (223..227).contains(&frame) {

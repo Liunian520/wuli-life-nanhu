@@ -1082,8 +1082,11 @@ impl Game {
         } else {
             1.
         };
+        let pedalling = self.borrowed_from.is_some() && self.borrowed_side != 0;
         let top = if slow {
             8. / 3.6
+        } else if pedalling {
+            (if road { 5.1 } else { 3.8 }) * if boost { 1.34 } else { 1. }
         } else {
             (match (road, self.scooter) {
                 (true, false) => 9.5,
