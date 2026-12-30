@@ -879,6 +879,44 @@ pub(crate) fn raid_student(i: usize, time: f32) -> Vec2 {
 }
 pub(crate) const STUDENT_COUNT: usize = FACULTY_START;
 
+fn library_front_walker(i: usize, time: f32) -> (Vec2, f32, f32) {
+    // Split the forecourt into two loops, leaving the central approach open.
+    let side = if i.is_multiple_of(2) { 1. } else { -1. };
+    let lane = (i / 10) as f32;
+    let points = [
+        pt(side * (3.5 + lane), 64. + lane),
+        pt(side * (13. + lane * 0.4), 66.),
+        pt(side * (16. - lane * 0.6), 76. - lane * 0.6),
+        pt(side * (4. + lane * 0.5), 77. - lane * 0.4),
+    ];
+    let speed = 1.02 + (i % 3) as f32 * 0.11;
+    let mut lengths = [0.; 4];
+    for j in 0..4 {
+        lengths[j] = points[j].distance(points[(j + 1) % 4]);
+    }
+    let lap = lengths.iter().sum::<f32>();
+    let pause = 2.4;
+    let period = lap + 4. * pause;
+    let mut t = (time * speed + i as f32 * 7.3).rem_euclid(period);
+    for j in 0..4 {
+        if t < pause {
+            let p = points[j];
+            let d = points[(j + 1) % 4] - p;
+            return (p, d.x.atan2(-d.y), 0.);
+        }
+        t -= pause;
+        if t <= lengths[j] {
+            let a = points[j];
+            let b = points[(j + 1) % 4];
+            let d = b - a;
+            return (a + d * (t / lengths[j]), d.x.atan2(-d.y), speed);
+        }
+        t -= lengths[j];
+    }
+    let d = points[1] - points[0];
+    (points[0], d.x.atan2(-d.y), 0.)
+}
+
 fn student(i: usize, time: f32) -> Student {
     if i >= FACULTY_START {
         return faculty::sample(i - FACULTY_START, time);
@@ -887,10 +925,11 @@ fn student(i: usize, time: f32) -> Student {
     let start = i as f32 * 19.3;
     let (p, face, speed) = if i >= 93 {
         life::walker(i - 93, time)
+    } else if i < 64 && matches!(i % 10, 2 | 3) {
+        library_front_walker(i, time)
     } else if i < 64 {
         let (x, z, span) = match i % 10 {
             0 | 1 => (19., -138., 42.),
-            2 | 3 => (3.7 + (i / 10) as f32 * 1.87, 72., 9.),
             4 | 5 => (63.7, 241., 125.),
             6 | 7 => (23., -136., 49.),
             _ => (74.6, 0., 125.),
@@ -940,6 +979,8 @@ fn student(i: usize, time: f32) -> Student {
     let look = models::Walker::Student(i);
     let (phase, stride) = if (64..69).contains(&i) {
         (time * 8., 0.72)
+    } else if speed == 0. {
+        (0., 0.)
     } else {
         look.steps(time * speed, speed)
     };

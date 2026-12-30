@@ -351,4 +351,46 @@ pub(super) fn map(mid: Vec2, k: f32) {
     let p = screen(-34., 0.);
     let q = screen(34., 0.);
     draw_line(p.x, p.y, q.x, q.y, (k * 0.3).max(0.45), c(PAINT));
+
+    // The real Nanhu track is enclosed by a low metal guardrail. Keep the
+    // four access bays open so the map agrees with the walkable 3-D scene.
+    const GATE: f32 = 3.5;
+    let draw_fence = |points: Vec<Vec2>| {
+        for (i, pair) in points.windows(2).enumerate() {
+            let a = pair[0];
+            let b = pair[1];
+            let mid = a.lerp(b, 0.5);
+            if mid.distance_squared(pt(0., -END - RAIL)) < GATE * GATE
+                || mid.distance_squared(pt(0., END + RAIL)) < GATE * GATE
+                || mid.distance_squared(pt(-RAIL, 0.)) < GATE * GATE
+                || mid.distance_squared(pt(RAIL, 0.)) < GATE * GATE
+            {
+                continue;
+            }
+            let p = screen(a.x, a.y);
+            let q = screen(b.x, b.y);
+            draw_line(p.x, p.y, q.x, q.y, (1.35 * k).max(0.8), c(0x53686b));
+            if k > 0.22 && i % 3 == 0 {
+                draw_circle(p.x, p.y, (1.15 * k).max(0.9), c(0x718286));
+            }
+        }
+    };
+    let mut west = Vec::new();
+    let mut east = Vec::new();
+    for i in 0..=30 {
+        let z = -END + 2. * END * i as f32 / 30.;
+        west.push(pt(-RAIL, z));
+        east.push(pt(RAIL, z));
+    }
+    draw_fence(west);
+    draw_fence(east);
+    let mut north = Vec::new();
+    let mut south = Vec::new();
+    for i in 0..=36 {
+        let a = PI * i as f32 / 36.;
+        north.push(pt(RAIL * a.cos(), -END - RAIL * a.sin()));
+        south.push(pt(-RAIL * a.cos(), END + RAIL * a.sin()));
+    }
+    draw_fence(north);
+    draw_fence(south);
 }

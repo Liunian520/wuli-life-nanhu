@@ -28,3 +28,7 @@ python tools/landscape.py target/landscape
 初版按各侧路缘统计有 165 段路侧步道，累计约 7.60 公里，单独建模的主轴直道另计。普通路缘高约 15.2 厘米，主轴路缘约 14.5 厘米。这些都是模型参数。对地面高差的修正要同时检查侧视画面、步行越过路缘、快速骑行受阻和从平坡顺利通过。
 
 需要核对特定建筑时，可将第一条命令的最后两项换为 `target/north --north`、`target/doors --doors`、`target/library --library` 或 `target/sports --sports`。
+
+## 南湖体育场与生活区
+
+[学校的运动场照片](https://www.whut.edu.cn/xiaoyuanwenhua/lgfw/202204/t20220408_1381138.shtml)和[健康跑报道](https://news.cnhubei.com/content/2023-05/14/content_15834876.html)用于参考跑道、球场及看台布局。围栏尺寸、生活区球场、车辆停放点及外卖架位置按游戏内道路和出入口估算，未逐处实测。

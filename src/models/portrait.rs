@@ -14,14 +14,35 @@ impl Walker {
     pub(super) fn shirt(self) -> u32 {
         match self {
             Self::Student(i) => [
-                0xac503d, 0xd8bb8c, 0x36576a, 0xe8eadb, 0x3c3d49, 0x763636, 0x558073, 0x728bb4,
-            ][i % 8],
+                0xac503d, 0x2f7ca6, 0xf08ba8, 0x4a9f8b, 0xe8eadb, 0x6a4c93, 0xe09f45, 0x263b65,
+                0xd65376, 0x4f8fba, 0x35a17a, 0xffbf69, 0x8357a8, 0x334e68, 0xc75c4d, 0x6b7d8f,
+            ][i % 16],
             Self::Teacher(i) => [0x6f6845, 0x8b5050, 0x4e535b, 0xb99c76, 0x49716e, 0x374759][i % 6],
         }
     }
     pub(super) fn skin(self) -> u32 {
         let (Self::Student(i) | Self::Teacher(i)) = self;
-        [0xe3af8c, 0xf0c0a0, 0xdca27c, 0xeab591, 0xda9c79][i % 5]
+        if matches!(self, Self::Student(_)) {
+            match i {
+                17 => 0x6f4633,
+                86 => 0xf1c5a3,
+                _ => [0xe3af8c, 0xf0c0a0, 0xdca27c, 0xeab591, 0xda9c79][i % 5],
+            }
+        } else {
+            [0xe3af8c, 0xf0c0a0, 0xdca27c, 0xeab591, 0xda9c79][i % 5]
+        }
+    }
+    pub(super) fn trendy(self) -> bool {
+        matches!(self, Self::Student(i) if matches!(i % 8, 2 | 3 | 5 | 7))
+    }
+    pub(super) fn hair_color(self) -> u32 {
+        match self {
+            Self::Teacher(_) => 0x261f20,
+            Self::Student(i) => [
+                0x261f20, 0x3b2922, 0x6b3d2b, 0x8f5a38, 0x1e2734, 0xc17d4c, 0x4b3031, 0x273a30,
+                0x704a2a, 0x29252b, 0xa56a3f, 0x3b2026,
+            ][i % 12],
+        }
     }
     pub(crate) fn height(self) -> f32 {
         match self {
@@ -397,6 +418,45 @@ pub(super) fn hood(s: &mut Scene, shirt: u32, detail: i32, hero: bool) {
     }
 }
 
+pub(super) fn streetwear(s: &mut Scene, shirt: u32, feminine: bool, detail: i32) {
+    let shade = dim_hex(shirt, 0.82);
+    let hem = if feminine { 1.22 } else { 1.18 };
+    s.loft(
+        0.,
+        &[
+            (hem, 0., 0.205, 0.143),
+            (1.31, -0.004, 0.225, 0.154),
+            (1.405, -0.021, 0.235, 0.139),
+            (1.454, -0.026, 0.17, 0.116),
+        ],
+        shade,
+        detail,
+    );
+    // Short-sleeve edge, simple chain and a small cross-body strap keep the
+    // student silhouettes varied without turning them into costume pieces.
+    for side in [-1., 1.] {
+        s.rod(
+            vec3(side * 0.17, 1.39, -0.04),
+            vec3(side * 0.235, 1.27, -0.02),
+            0.034,
+            0.025,
+            shade,
+            6,
+        );
+    }
+    s.rod(
+        vec3(-0.19, 1.39, -0.17),
+        vec3(0.16, 1.10, -0.17),
+        0.009,
+        0.009,
+        if feminine { 0xc9a261 } else { 0x30373f },
+        6,
+    );
+    if feminine {
+        s.cube(0., 1.22, -0.185, 0.10, 0.11, 0.025, 0xc9a261);
+    }
+}
+
 pub(super) fn bag_details(s: &mut Scene) {
     // Carry handle, insulated flask, pocket binding and a two-tone mountain patch.
     for a in [-1., 1.] {
@@ -757,10 +817,12 @@ pub(super) fn head(
     let lecturer = matches!(walker, Some(Walker::Teacher(0)));
     let (id, bun, long) = match walker {
         Some(Walker::Teacher(i)) => (i, matches!(i, 1 | 3 | 4), false),
-        Some(Walker::Student(i)) => (i, false, matches!(i % 8, 3 | 5 | 7)),
+        Some(Walker::Student(i)) => (i, matches!(i % 14, 7 | 11), matches!(i % 10, 3 | 5 | 7 | 9)),
         None => (0, false, false),
     };
-    let hair = if lecturer {
+    let hair = if let Some(walker @ Walker::Student(_)) = walker {
+        walker.hair_color()
+    } else if lecturer {
         0x1d1817
     } else if faculty && id == 2 {
         0x66615b
@@ -942,10 +1004,19 @@ pub(super) fn head(
         return false;
     }
     // The swept fringe ends higher over the forehead than over the nape.
+    let (lift, part, taper) = match walker {
+        Some(Walker::Student(i)) if !long && !bun => [
+            (0., 0.016, 0.),
+            (0.025, -0.022, 0.012),
+            (0.012, 0.032, 0.025),
+            (0.036, 0., 0.006),
+        ][(i / 2) % 4],
+        _ => (0., 0.016, 0.),
+    };
     let strand = |(sin, cos): (f32, f32)| {
         let fringe = (-cos).max(0.).powi(2);
         let start = 1.566
-            + 0.052 * sin.abs()
+            + (0.052 + taper) * sin.abs()
             + fringe * (if faculty { 0.141 } else { 0.12 })
             + sin * 0.012
             + 0.006 * (5. * sin + id as f32).cos();
@@ -953,9 +1024,9 @@ pub(super) fn head(
             (start - 0.013, 0.72 + 0.13 * fringe, 0.),
             (start, 0.89 + 0.08 * fringe, 0.),
             (1.723, 1., 0.),
-            (1.767, 0.89, 0.006),
-            (1.798, 0.55, 0.013),
-            (1.808, 0., 0.016),
+            (1.767 + lift * 0.3, 0.89, part * 0.375),
+            (1.798 + lift * 0.8, 0.55, part * 0.8125),
+            (1.808 + lift, 0., part),
         ];
         std::array::from_fn::<_, 6, _>(|j| {
             let (y, r, shift) = profile[j];

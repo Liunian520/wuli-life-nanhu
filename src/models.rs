@@ -195,6 +195,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let scarf = matches!(walker, Some(Walker::Teacher(1 | 3 | 4)));
     let varsity = hero || matches!(walker,Some(Walker::Student(i)) if matches!(i%8,0|2|6));
     let track = matches!(walker, Some(Walker::Student(64..=68)));
+    let trendy = walker.is_some_and(Walker::trendy);
+    let feminine = matches!(walker, Some(Walker::Student(i)) if matches!(i % 8, 3 | 5 | 7));
     let sleeve = if varsity && !track {
         apparel::IVORY
     } else {
@@ -208,6 +210,11 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         0x5c5639
     } else if teacher {
         0x252e3b
+    } else if trendy && feminine {
+        [0x364b63, 0x6b5267, 0x7b5d46, 0x333943][walker.map_or(0, |w| match w {
+            Walker::Student(i) => i % 4,
+            Walker::Teacher(i) => i % 4,
+        })]
     } else if shirt == 0x3c3d49 {
         0x948065
     } else {
@@ -858,6 +865,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 apparel::IVORY,
                 10,
             );
+        } else if trendy {
+            portrait::streetwear(s, shirt, feminine, detail);
         } else {
             portrait::hood(s, shirt, detail, hero);
         }

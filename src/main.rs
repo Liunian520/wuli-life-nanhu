@@ -890,7 +890,13 @@ impl Game {
             self.toggle_delivery();
         }
         if !self.raid.extracting() && is_key_pressed(KeyCode::G) {
-            self.request_interaction();
+            if matches!(self.nearby(), Some(life::Service::SharedBike(_)))
+                && !self.vehicle_room(scene, false)
+            {
+                self.say("请移到空旷处再召唤载具".into());
+            } else {
+                self.request_interaction();
+            }
             if self.vehicle_action_active() {
                 return;
             }
@@ -1923,6 +1929,15 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
         g.draw_people(s, cam.position.xz(), |p| {
             in_sight(p) && p.distance_squared(cam.position.xz()) > clearance
         });
+        life::draw_traffic(s, g.time, cam.target.xz());
+        for i in 0..life::BIKE_RIDERS {
+            let (p, yaw) = life::bike_rider(i, g.time);
+            if p.distance_squared(cam.position.xz()) < 53. * 53.
+                && p.distance_squared(cam.position.xz()) > clearance
+            {
+                life::draw_bike_rider(s, p, yaw, g.time, i);
+            }
+        }
         #[cfg(local_guest)]
         if let Some(visitor) = &g.guest {
             visitor.draw(s, cam, g.time);
@@ -2150,6 +2165,7 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
         );
     }
     draw_rectangle(left, top, 1220. * k, 1560. * k, c(0x99b189));
+    lake::map(mid, k);
     draw_rectangle(
         mid.x - 73. * k,
         mid.y - 210. * k,
@@ -2193,14 +2209,6 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
         c(0xe2dacf),
     );
     draw_circle(forecourt.x, forecourt.y, 10.1 * k, c(0x79965a));
-    let center = mid + lake::CENTER * k;
-    draw_rectangle(
-        center.x - lake::WIDTH * k,
-        center.y - lake::HALF_RUN * k,
-        2. * lake::WIDTH * k,
-        2. * lake::HALF_RUN * k,
-        c(0xf1e2bd),
-    );
     guide::draw_academic(mid, k, g);
     for b in buildings::SITE {
         let corner = mid + (b.center - b.size * 0.5) * k;
@@ -2209,6 +2217,7 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
     // The pathfinder blocks the raised base. Show the smaller building,
     // planted podium, central roof void and entrance stairs separately.
     library::map_footprint(mid, k);
+    life::sports_map(mid, k);
     sports::map(mid, k);
     if g.map {
         let a = mid + pt(-532., 726.) * k;

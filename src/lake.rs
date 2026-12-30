@@ -106,6 +106,71 @@ pub fn camera_hit(p: Vec2, y: f32) -> bool {
     top > 0. && y < top && y > underside(p.y - CENTER.y) - 0.10
 }
 
+/// Draw the same rectified shoreline used by the 3-D lake on the flat map.
+/// Keeping this outline data-driven prevents the map from falling back to a
+/// rectangle when the shoreline bends around the two planted lake arms.
+pub fn map(mid: Vec2, k: f32) {
+    let mut north = Vec::with_capacity(BANKS.len());
+    let mut south = Vec::with_capacity(BANKS.len());
+    for &(x, top, bottom) in BANKS {
+        north.push(mid + pt(x, top) * k);
+        south.push(mid + pt(x, bottom) * k);
+    }
+
+    let water = c(0x78b8bd);
+    let mut previous = north[0];
+    for (i, (&top, &bottom)) in north.iter().zip(&south).enumerate().skip(1) {
+        draw_triangle(previous, top, bottom, water);
+        draw_triangle(previous, bottom, south[i - 1], water);
+        previous = top;
+    }
+    for pair in north.windows(2) {
+        draw_line(
+            pair[0].x,
+            pair[0].y,
+            pair[1].x,
+            pair[1].y,
+            (1.6 * k).max(0.7),
+            c(0x477f86),
+        );
+    }
+    for pair in south.windows(2) {
+        draw_line(
+            pair[0].x,
+            pair[0].y,
+            pair[1].x,
+            pair[1].y,
+            (1.6 * k).max(0.7),
+            c(0x477f86),
+        );
+    }
+    // A pale inner band makes the shallow bank visible at map scale without
+    // changing the walkable shoreline or the water collision in the world.
+    for pair in north.windows(2).zip(south.windows(2)) {
+        let a = pair.0[0];
+        let b = pair.0[1];
+        let c0 = pair.1[0];
+        let d = pair.1[1];
+        let edge = 0.9 * k;
+        draw_line(
+            a.x,
+            a.y + edge,
+            b.x,
+            b.y + edge,
+            (0.75 * k).max(0.5),
+            c(0xa8d5cf),
+        );
+        draw_line(
+            c0.x,
+            c0.y - edge,
+            d.x,
+            d.y - edge,
+            (0.75 * k).max(0.5),
+            c(0xa8d5cf),
+        );
+    }
+}
+
 fn water(s: &mut Scene) {
     // Signed shore distance packed into the red vertex channel. Interpolate
     // across a single continuous mesh instead of overlapping water planes.

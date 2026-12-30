@@ -9,7 +9,9 @@
 
 **[在线游玩](https://app.liunianai.cn/nanhu/play.html) · [下载最新版本](https://app.liunianai.cn/apps/wuli-life-nanhu) · [反馈故障或校正地图](https://github.com/Liunian520/wuli-life-nanhu/issues/new/choose) · [参与开发](CONTRIBUTING.md) · [复制 Agent 投稿契约](docs/AGENT_CONTRACT.md)**
 
-**标准版 v1.5.6**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.6/nanhu-v1.5.6-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.6/nanhu-v1.5.6-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.6/nanhu-v1.5.6-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.5.6) · [更新记录](CHANGELOG.md)
+步行靠近共享电动车停放点后按 G 骑行，按 F 下车。
+
+**标准版 v1.5.7**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.7/nanhu-v1.5.7-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.7/nanhu-v1.5.7-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.5.7/nanhu-v1.5.7-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.5.7) · [更新记录](CHANGELOG.md)
 
 主菜单的「关于项目」可打开项目主页、查看参与人员与联系方式。网页版右上角的 FPS 数字在实测值与上限相差不超过 2 帧时显示所选档位，曲线保留实测变化。
 
@@ -46,7 +48,7 @@
 
 **奶蛙入侵触屏操作**　按住「攻击」连续攻击，按住滑动可同时转向。点「开镜」或「关镜」切换视野。下方的「切换武器」会循环选择当前可用武器。弹量按“弹匣 / 备用”显示，点「换弹」从备用弹药装填，空匣后自动换弹。换弹不会增加弹药总数。点「技能」使用专业技、合击与支援技能，点「更多」可打开地图、切换视角或骑车。
 
-在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.5.6-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
+在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.5.7-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
 
 公开网页版进入主菜单后，在后台预加载奶蛙模型与贴图，网络中断时可点「重新加载」。主程序和资源包由浏览器在本地解压、校验、缓存。内容没变且缓存还在时，重新进入无需再下载这两个大文件。游戏在玩家设备上运行，网页进入后台时暂停绘制，持续隐藏 20 秒后尝试释放在线名额。服务器繁忙时会自动重试。手机默认保留精细画质。持续掉帧时，游戏会降低额外的渲染分辨率，帧时间恢复后逐步调回。菜单和触控按钮不随之缩小。
 - **第一次游玩**　按 M 查看地图，点选地标后沿路线前进。按 T 开始七处地标计时挑战。日常和观赏模式都能攀爬、游泳、与角色互动。日常模式还包含虚构冲突、追捕和受伤效果。
