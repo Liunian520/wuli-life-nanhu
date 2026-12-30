@@ -3,7 +3,12 @@
 use super::*;
 
 pub(super) const LEVEL: f32 = 5.13;
-const RISE: f32 = LEVEL / 30.;
+// The street video shows two low risers in front of three glazed bays.
+// Their dimensions are fitted to the existing street and dining floor.
+const STEP: f32 = 0.14;
+const PORCH: f32 = STEP * 2.;
+const DOORS: [f32; 3] = [5.85, 10.15, 14.45];
+const JAMB: f32 = 1.65;
 const RUN: f32 = 0.38;
 const WIDTH: f32 = 2.72;
 const FOOT: f32 = -8.5;
@@ -43,12 +48,13 @@ fn stair(s: &mut Scene, west: f32) {
     let middle = west - WIDTH;
     let bottom_lane = middle - WIDTH * 0.5;
     let top_lane = middle + WIDTH * 0.5;
-    for (x, from, sign, bottom) in [
-        (bottom_lane, FOOT, -1., 0.),
-        (top_lane, TURN, 1., LEVEL * 0.5),
+    for (x, from, sign, bottom, top) in [
+        (bottom_lane, FOOT, -1., PORCH, LEVEL * 0.5),
+        (top_lane, TURN, 1., LEVEL * 0.5, LEVEL),
     ] {
+        let rise = (top - bottom) / 15.;
         for j in 0..15 {
-            let y = bottom + (j + 1) as f32 * RISE;
+            let y = bottom + (j + 1) as f32 * rise;
             let edge = from + sign * j as f32 * RUN;
             let z = edge + sign * RUN * 0.5;
             s.cube(x, y * 0.5, z, WIDTH, y, RUN + 0.001, 0x986054);
@@ -59,8 +65,8 @@ fn stair(s: &mut Scene, west: f32) {
             let u = x + side * (WIDTH * 0.5 - 0.08);
             guard(
                 s,
-                vec3(u, bottom + RISE, from),
-                vec3(u, bottom + LEVEL * 0.5, from + sign * 15. * RUN),
+                vec3(u, bottom + rise, from),
+                vec3(u, top, from + sign * 15. * RUN),
             );
         }
     }
@@ -185,26 +191,41 @@ fn portico(s: &mut Scene, west: f32) {
         METAL,
     );
     let z = (FOOT + end) * 0.5;
-    s.cube(mid, 0.075, z, 2. * WIDTH + 0.54, 0.15, end - FOOT, TILE);
-    s.cube(outer - 0.45, 0.035, z, 0.36, 0.07, end - FOOT, NOSING);
-    for dz in [-3.35, 2.85, 9.05, 15.25] {
+    let lip = outer - 0.27;
+    s.cube(mid, STEP, z, WIDTH * 2. + 0.54, PORCH, end - FOOT, TILE);
+    s.cube(lip - 0.26, STEP * 0.5, z, 0.52, STEP, end - FOOT, 0xb9b4ac);
+    for (x, h) in [(lip, PORCH), (lip - 0.52, STEP)] {
+        s.floor(x + 0.035, z, 0.065, end - FOOT, h + 0.005, 0x8e8982);
+    }
+    for j in 1..22 {
+        s.floor(
+            mid,
+            FOOT + j as f32 * 1.2,
+            WIDTH * 2. + 0.54,
+            0.015,
+            PORCH + 0.003,
+            0xafa99e,
+        );
+    }
+    for dz in [-3.35, 3.7, 8., 12.3, 16.6] {
         let x = outer + 0.44;
         let at = |h| vec3(x, h, dz);
-        s.rod(at(0.15), at(8.66), 0.39, 0.39, METAL, 14);
-        for y in [0.24, 0.39, 1.63, 3.52, 6.92, 8.54] {
-            let r = if y < 0.4 { 0.54 } else { 0.408 };
+        s.rod(at(PORCH), at(8.66), 0.39, 0.39, METAL, 14);
+        for y in [0.35, 0.48, 1.63, 3.52, 6.92, 8.54] {
+            let r = if y < 0.5 { 0.54 } else { 0.408 };
             s.rod(at(y - 0.06), at(y + 0.06), r, r, 0x8a8581, 14);
         }
-        for y in [0.51, 1.09, 2.81, 4.46, 5.63, 7.92] {
+        for y in [0.62, 1.09, 2.81, 4.46, 5.63, 7.92] {
             s.rod(at(y), at(y + 0.018), 0.396, 0.396, 0x7e8585, 14);
         }
-        s.floor(mid, dz, WIDTH * 2., 0.16, 0.155, 0xb7998b);
+        s.floor(mid, dz, WIDTH * 2., 0.16, PORCH + 0.006, 0xb7998b);
         s.collider(at(4.32), vec3(0.8, 8.64, 0.8));
         s.wall(s.origin.x + x, s.origin.z + dz, 0.83, 0.83);
         s.cube(mid, 8.5, dz, WIDTH * 2., 0.22, 0.32, METAL);
     }
     // Separate street doors to the ground floor, clear of the service wall.
-    for (a, b) in [(-23., 4.2), (7.5, 8.5), (11.8, 23.)] {
+    let mut a = -23.;
+    for b in DOORS.into_iter().map(|z| z - JAMB).chain([23.]) {
         let z = (a + b) * 0.5;
         s.solid(west + 0.15, z, 0.3, b - a, 4.9, GLASS);
         let n = ((b - a) / 1.85).ceil() as usize;
@@ -219,18 +240,29 @@ fn portico(s: &mut Scene, west: f32) {
                 METAL,
             );
         }
+        a = b + 2. * JAMB;
     }
-    for dz in [5.85, 10.15] {
-        s.cube(west, 3.83, dz, 0.43, 1.96, 3.32, GLASS);
+    for dz in DOORS {
+        // Half-height transition back down to the existing interior floor.
+        s.cube(west + 0.53, STEP * 0.5, dz, 0.54, STEP, JAMB * 2., TILE);
+        s.cube(west, 3.83, dz, 0.43, 1.96, JAMB * 2., GLASS);
         s.cube(west - 0.17, 2.92, dz, 0.28, 0.19, 3.46, METAL);
         for k in [-1., 1.] {
-            s.cube(west - 0.13, 1.51, dz + k * 1.58, 0.23, 2.78, 0.15, METAL);
+            s.cube(
+                west - 0.13,
+                1.51,
+                dz + k * (JAMB - 0.07),
+                0.23,
+                2.78,
+                0.15,
+                METAL,
+            );
         }
     }
     // The units behind the columns have paired, vertically stacked fans.
     for dz in [-3.58, -2.19, -0.8] {
         s.solid(west - 0.43, dz, 0.78, 1.28, 1.93, 0xd4d1bf);
-        for y in [0.61, 1.45] {
+        for y in [0.69, 1.49] {
             let center = vec3(west - 0.83, y, dz);
             s.rod(center, center - Vec3::X * 0.045, 0.356, 0.356, 0x595f61, 16);
             for j in -4..=4 {
@@ -250,18 +282,18 @@ fn portico(s: &mut Scene, west: f32) {
                 0xb8b2a0,
             );
         }
-        for y in [0.19, 1.03, 1.9] {
+        for y in [0.31, 1.06, 1.9] {
             s.cube(west - 0.92, y, dz, 0.032, 0.041, 1.29, 0xb8b2a0);
         }
     }
     for h in [1.97, 3.32] {
         s.cube(west - 0.13, h, -1.99, 0.105, 0.069, 11.94, METAL);
     }
-    s.cube(west - 0.24, 4.29, 7.6, 0.32, 1.28, 10.9, CREAM);
+    s.cube(west - 0.24, 4.29, DOORS[1], 0.32, 1.28, 12.2, CREAM);
     s.yaw = std::f32::consts::FRAC_PI_2;
     s.lettering(
         "智苑食堂",
-        vec3(7.6, 4.29, -west + 0.415),
+        vec3(DOORS[1], 4.29, -west + 0.415),
         7.35,
         1.09,
         0x343a40,
@@ -354,6 +386,10 @@ pub(crate) fn stair_map(mid: Vec2, k: f32) {
     let p = PLACES[12];
     let x = p.center.x - p.width * 0.5 - WIDTH;
     let at = |u, z| mid + pt(x + u, p.center.y + z) * k;
+    for dz in DOORS {
+        let (a, b) = (at(-WIDTH, dz), at(WIDTH, dz));
+        draw_line(a.x, a.y, b.x, b.y, (k * JAMB * 2.).max(0.85), c(TILE));
+    }
     let start = at(-WIDTH, BACK);
     draw_rectangle(start.x, start.y, 2. * WIDTH * k, (FOOT - BACK) * k, c(TILE));
     for j in 0..6 {
@@ -361,6 +397,16 @@ pub(crate) fn stair_map(mid: Vec2, k: f32) {
         let a = at(-WIDTH, z);
         draw_line(a.x, a.y, a.x + 2. * WIDTH * k, a.y, 0.72, c(NOSING));
     }
-    let a = at(0., FOOT);
-    draw_line(a.x, a.y, a.x, a.y - 15. * RUN * k, 0.91, c(IRON));
+    // U-shaped trace follows the two flights, ending at the upper hall.
+    let path = [
+        at(-WIDTH * 0.5, FOOT),
+        at(-WIDTH * 0.5, TURN - 1.4),
+        at(WIDTH * 0.5, TURN - 1.4),
+        at(WIDTH * 0.5, FOOT + 1.95),
+        at(WIDTH, FOOT + 1.95),
+    ];
+    for line in path.windows(2) {
+        let [a, b] = [line[0], line[1]];
+        draw_line(a.x, a.y, b.x, b.y, 0.91, c(IRON));
+    }
 }

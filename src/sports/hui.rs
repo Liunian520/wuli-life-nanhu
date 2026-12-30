@@ -136,12 +136,66 @@ fn gate(s: &mut Scene, x: f32, z: f32) {
         s.cube(x, 3.41, at, 0.055, 1.78, 0.062, BEAM);
     }
 }
+// Two joined wings beside the first tennis row. Dimensions and height are
+// approximate. The long leg faces the track. Keep the NW recess open.
+const WINGS: [(f32, f32, f32, f32); 2] = [(-54.5, -58.5, 11., 21.), (-66., -52.5, 12., 9.)];
+pub(super) const APRON: f32 = -67.;
+pub(super) const ROOF_EDGE: f32 = -48.;
+pub(super) const ROOF_TOP: f32 = -69.;
+const NORTH_START: f32 = -100.;
+fn approach_length(n: i32) -> f32 {
+    match n {
+        2 => 34.5,
+        3 => 19.5,
+        _ => 13.,
+    }
+}
+const NORTH_WALK: f32 = TOP - 4.;
+fn forecourt(s: &mut Scene) {
+    for (x, z, w, d) in WINGS {
+        s.oriented_wall(field(pt(x, z)), life::FIELD_ANGLE, w, d);
+        s.cube(x, 3.8, z, w, 7.6, d, 0x244860);
+        for y in [0.4, 3.9, 7.6] {
+            s.cube(x, y, z, w, 0.56, d + 0.45, 0xece5d6);
+        }
+        s.floor(x, z, w - 0.4, d - 0.32, 7.89, 0xddd8c9);
+        for side in [-1., 1.] {
+            s.cube(
+                x - w * 0.5,
+                3.8,
+                z + side * (d * 0.5 - 0.35),
+                0.55,
+                7.6,
+                0.65,
+                0xece5d6,
+            );
+        }
+    }
+    s.floor(
+        (APRON - 45.) * 0.5,
+        (ROOF_EDGE + TOP) * 0.5,
+        -45. - APRON,
+        TOP - ROOF_EDGE,
+        0.018,
+        0x709393,
+    );
+    let start = NORTH_START;
+    s.floor(
+        (start + APRON) * 0.5,
+        NORTH_WALK,
+        APRON - start,
+        4.24,
+        0.035,
+        WALK,
+    );
+}
 fn tennis(s: &mut Scene) {
     s.origin = xyz(life::FIELD, 0.);
     s.yaw = life::FIELD_ANGLE;
+    forecourt(s);
     rows(|west, z, n| {
         let mid = z + ROW * 0.5;
-        let path = if n == 4 { 13. } else { 16. };
+        let path = approach_length(n);
         let approach = west_entry(z, n);
         gate(s, west, approach);
         s.floor(west - path * 0.5, approach, path, 4.24, 0.035, WALK);
@@ -272,6 +326,23 @@ pub(super) fn build(s: &mut Scene) {
     }
 }
 pub(super) fn map(mid: Vec2, k: f32) {
+    let stripe = |x, z, u, w, color| {
+        let a = mid + field(pt(x, z)) * k;
+        let b = mid + field(pt(u, z)) * k;
+        draw_line(a.x, a.y, b.x, b.y, w * k, c(color));
+    };
+    for (x, z, w, d) in WINGS {
+        stripe(x - w * 0.5, z, x + w * 0.5, d, 0xddd8c9);
+    }
+    stripe(
+        APRON,
+        (ROOF_EDGE + TOP) * 0.5,
+        -45.,
+        TOP - ROOF_EDGE,
+        0x709393,
+    );
+    stripe(NORTH_START, NORTH_WALK, APRON, 4.24, WALK);
+    rows(|x, z, n| stripe(x - approach_length(n), west_entry(z, n), x, 4.24, WALK));
     let p = mid + pt(-424., 331.) * k;
     draw_rectangle(p.x, p.y, 163. * k, 60. * k, c(0x397866));
     for (start, n, w, d) in [(-418., 3, 6.1, 13.4), (-396., 2, 9., 18.)] {
@@ -355,13 +426,33 @@ pub(crate) fn pitch(s: &mut Scene) {
 mod tests {
     use super::*;
     #[test]
+    fn north_walk_and_l_shaped_roof_are_separate() {
+        let s = world();
+        for j in 0..=64 {
+            let p = field(pt(NORTH_START + j as f32 * 0.5, NORTH_WALK));
+            assert!(clear(&s.walls, p, 0.5), "north walk at {p:?}");
+        }
+        assert!(clear(&s.walls, field(pt(-66., -63.)), 0.5));
+        for (x, z, _, _) in WINGS {
+            assert!(!clear(&s.walls, field(pt(x, z)), 0.5));
+        }
+    }
+    #[test]
     fn west_entrances_reach_all_three_tennis_aprons() {
         let s = world();
         let mut count = 0;
         rows(|x, z, n| {
+            for j in 0..=(approach_length(n) * 2.) as i32 {
+                let p = field(pt(x - j as f32 * 0.5, west_entry(z, n)));
+                assert!(clear(&s.walls, p, 0.46), "link to street at {p:?}");
+            }
             for i in 0..=26 {
                 let p = field(pt(x - 10. + i as f32 * 0.5, west_entry(z, n)));
                 assert!(clear(&s.walls, p, 0.46), "west approach at {p:?}");
+            }
+            for j in -6..=6 {
+                let p = field(pt(EAST + j as f32 * 0.25, inner_entry(z)));
+                assert!(clear(&s.walls, p, 0.46), "track passage at {p:?}");
             }
             if n < 4 {
                 assert!(west_entry(z, n) > z + ROW - 5.);

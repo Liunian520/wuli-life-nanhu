@@ -386,18 +386,6 @@ fn exercise(s: &mut Scene) {
         }
     }
     sports::hui_pitch(s);
-    // The light roof is beside the northernmost tennis courts, west of the oval.
-    let pav = pt(-62., -46.);
-    let pav_world = FIELD + Vec2::from_angle(FIELD_ANGLE).rotate(pav);
-    s.oriented_wall(pav_world, FIELD_ANGLE, 11.5, 24.);
-    s.cube(pav.x, 3.8, pav.y, 11.5, 7.6, 24., 0x244860);
-    for y in [0.4, 3.9, 7.6] {
-        s.cube(pav.x, y, pav.y, 12.2, 0.56, 24.8, CREAM);
-    }
-    s.floor(pav.x, pav.y, 11.4, 23.8, 7.89, 0x7b756c);
-    for bz in [-11.5, -4., 4., 11.5] {
-        s.cube(pav.x - 5.75, 3.8, pav.y + bz, 0.55, 7.6, 0.65, CREAM);
-    }
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
     for (x, z, q, w) in [

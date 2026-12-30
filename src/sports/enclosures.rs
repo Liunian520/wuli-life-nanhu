@@ -55,7 +55,13 @@ fn oval(end: f32, r: f32, gap: f32, mut span: impl FnMut(Vec2, Vec2)) {
 fn hui_track(mut span: impl FnMut(Vec2, Vec2)) {
     let point = |x, z| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(pt(x, z));
     let north = point(0., -89.);
-    let west = point(hui::EAST, hui::TOP);
+    // The building itself closes this part of the perimeter. The path
+    // outside ends at the fence. No new gate is assumed under the trees.
+    span(
+        point(hui::APRON, hui::TOP),
+        point(hui::APRON, hui::ROOF_EDGE),
+    );
+    let west = point(hui::EAST, hui::ROOF_TOP);
     let corner = point(hui::EAST, -74.);
     let straight = pt(corner.x, north.y);
     let lines = [
@@ -354,6 +360,40 @@ mod tests {
                 expected
             );
             assert!(clear(&s.walls, point(-47.5, z), 0.45));
+        }
+    }
+    #[test]
+    fn court_openings_are_clear_on_both_sides() {
+        let s = world();
+        let check = |p: Vec2, d: Vec2| {
+            for i in -6..=6 {
+                let q = p + d * (i as f32 * 0.25);
+                assert!(clear(&s.walls, q, 0.46), "blocked near {p:?} at {q:?}");
+            }
+        };
+        for p in [
+            pt(-342., -170.),
+            pt(-288., -170.),
+            pt(-424., 362.5),
+            pt(-372., 362.5),
+            pt(-261., 362.5),
+        ] {
+            check(p, Vec2::X);
+        }
+        for p in [
+            pt(-315., -218.),
+            pt(-324., -122.),
+            pt(-398.5, 331.),
+            pt(-398.5, 391.),
+            pt(-316.5, 331.),
+            pt(-316.5, 391.),
+        ] {
+            check(p, Vec2::Y);
+        }
+        let d = Vec2::from_angle(life::FIELD_ANGLE);
+        for dir in [d, d.perp(), -d.perp()] {
+            let radius = if dir == d { OUTER } else { BEND + OUTER };
+            check(life::FIELD + dir * radius, dir);
         }
     }
     #[test]

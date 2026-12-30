@@ -36,6 +36,7 @@ const LINKS: &[&[(f32, f32)]] = &[
     &[(-364., -165.), (-354., -165.)],
     &[(-386., -154.), (-372., -155.), (-361., -155.)],
     &[(-388., -129.), (-378., -139.), (-371.1, -143.)],
+    &[(-378., -139.), (-366.8, -138.1), (-362., -138.1)],
     &[(-345., -181.7), (-345., -170.), (-342., -170.)],
     &[
         (-362., -152.),
@@ -48,10 +49,10 @@ const LINKS: &[&[(f32, f32)]] = &[
         (-288., -170.),
         (-279., -170.),
         (-273., -159.),
-        (-262.5, -157.),
+        (-261.6, -157.),
         (-256., -157.),
     ],
-    &[(-277., -123.), (-267., -136.), (-255., -145.)],
+    &[(-267., -136.), (-255., -145.)],
     &[(-279., -216.), (-278., -224.)],
 ];
 
@@ -194,7 +195,6 @@ pub(super) fn build(s: &mut Scene) {
         (-283., -157.),
         (-279., -149.),
         (-282., -139.),
-        (-271., -130.),
         (-275., -122.),
         (-378., -115.),
         (-366., -115.),
@@ -213,18 +213,34 @@ pub(super) fn build(s: &mut Scene) {
             s.scaled_tree(x, z, (i % 9) as i32, 0.91);
         }
     }
-    // The eastern walk follows the old crescent. Edge it in two narrow bands.
-    for segment in EAST.windows(2) {
-        let a: Vec2 = segment[0].into();
-        let b: Vec2 = segment[1].into();
-        let u = (b - a).normalize().perp();
+    // The paired light traces flank a darker strip. Leave the cross paths
+    // above them so the joints do not cut across the side entrances.
+    bands(|a, b, u, v| {
+        s.quad(
+            [a - u, b - v, b + v, a + u].map(|p| xyz(p, 0.023)),
+            c(0xe2d2b5),
+            geometry::surface(STONE),
+        );
+    });
+}
+
+// Use the same joint at both ends of adjoining segments, including on the map.
+fn bands(mut draw: impl FnMut(Vec2, Vec2, Vec2, Vec2)) {
+    let point = |i: usize| Vec2::from(EAST[i]);
+    let normal = |i: usize| (point(i + 1) - point(i)).normalize().perp();
+    let joint = |i: usize| {
+        let a = normal(i.saturating_sub(1));
+        let b = normal(i.min(EAST.len() - 2));
+        (a + b) / (1. + a.dot(b))
+    };
+    for i in 0..EAST.len() - 1 {
+        let (u, v) = (joint(i), joint(i + 1));
         for side in [-1., 1.] {
-            let off = u * side * 1.66;
-            let e = u * 0.094;
-            s.quad(
-                [a + off - e, b + off - e, b + off + e, a + off + e].map(|q| xyz(q, 0.041)),
-                c(0x9c876d),
-                geometry::surface(STONE),
+            draw(
+                point(i) + u * side,
+                point(i + 1) + v * side,
+                u * 0.55,
+                v * 0.55,
             );
         }
     }
@@ -235,17 +251,21 @@ pub(super) const EAST: &[(f32, f32)] = &[
     (-277., -123.),
     (-272., -129.),
     (-267., -136.),
-    (-263., -146.),
-    (-262.5, -157.),
-    (-262., -166.),
-    (-262., -175.),
-    (-263.5, -184.),
+    (-262., -146.),
+    (-261.6, -157.),
+    (-261.25, -166.),
+    (-261.25, -175.),
+    (-262.4, -184.),
     (-266., -193.),
     (-272., -202.),
     (-277., -210.),
     (-279., -216.),
 ];
 pub(super) fn map(mid: Vec2, k: f32) {
+    bands(|p, q, _, _| {
+        let (a, b) = (mid + p * k, mid + q * k);
+        draw_line(a.x, a.y, b.x, b.y, (1.1 * k).max(0.6), c(0xe2d2b5));
+    });
     spans(|p, q| {
         let a = mid + p * k;
         let b = mid + q * k;
@@ -262,9 +282,25 @@ pub(super) fn map(mid: Vec2, k: f32) {
 mod tests {
     use super::*;
     #[test]
+    fn east_lawn_stays_between_the_approach_and_the_bend() {
+        let s = world();
+        // Approximate image tie points, not surveyed objects.
+        for p in [pt(-270., -174.), pt(-269., -170.)] {
+            assert!(clear(&s.walls, p, 1.5));
+            let check = |a: Vec2, b: Vec2| {
+                let d = b - a;
+                let t = ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
+                assert!(p.distance(a + d * t) > 3.);
+            };
+            spans(check);
+            bands(|a, b, _, _| check(a, b));
+        }
+    }
+    #[test]
     fn paving_and_tree_pits_leave_the_court_entries_open() {
         let s = world();
         for (a, b) in [
+            (pt(-378., -139.), pt(-362., -138.1)),
             (pt(-324., -125.), pt(-324., -112.)),
             (pt(-345., -170.), pt(-339., -170.)),
             (pt(-290., -170.), pt(-279., -170.)),

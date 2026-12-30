@@ -2692,8 +2692,10 @@ mod tests {
                 walk(&mut g, stop);
             }
             assert!(g.h.abs() < 0.08);
-            for z in [-75.15, -70.85] {
+            for z in [-75.15, -70.85, -66.55] {
                 g.p = pt(-393.3, z);
+                walk(&mut g, pt(-388.7, z));
+                assert!((g.h - 0.28).abs() < 0.04, "porch at {z}: {}", g.h);
                 walk(&mut g, pt(-383.5, z));
                 assert!(g.h.abs() < 0.08);
                 walk(&mut g, pt(-393.3, z));

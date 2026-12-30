@@ -121,3 +121,7 @@ v1.6.6 调整智苑食堂西边界、二楼入口和文荟西门对位，补充�
 ### 智苑外廊、网球场西口与智园东弧
 
 v1.6.7 的[影像复核](WENXI.md)修订了外梯起点、折返方向和网球场共用边界。运行 `--survey <目录> --courts`，在 132 个机位中对照 `hall-street-west`、`stair`、`hall-riser`、`hall-turn`、`upper` 检查外廊入口和平台。用 `court-walk`、`arc-east` 对照智园南侧和东侧，`hui-line`、`blue-lane`、`north-run` 分别从网球场入口、跑道西侧和北侧检查网柱、矮基和开口。
+
+### 智园东弧和两处球场外通道
+
+v1.6.8 的 `--survey <目录> --courts` 共 139 个机位。新增 `east-traces`、`east-lawn`、`ring-link` 用于检查弧形铺装、东侧留白和西南支路。对照 `hui-roof`、`hui-lane` 检查北侧建筑凹角、路与围网的交接，`hall-bays`、`hall-sill` 检查三组入口和廊前两级台阶。见[按侧记录的依据和存疑处](WENXI.md)。
