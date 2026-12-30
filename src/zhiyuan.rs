@@ -524,6 +524,7 @@ pub fn draw_map(g: &Game, s: &Scene, font: &Font, mid: Vec2, k: f32) {
     }
     let court = o + pt(-324., -170.) * t;
     sports::enclosures::zhi_map(o, t);
+    life::parking::map(o, t, true);
     label(font, "球场", court.x, court.y + 5., 14, WHITE, true);
     // East-facing markers distinguish the gate from the number over the court.
     for i in [39, 40] {

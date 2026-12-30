@@ -1,6 +1,7 @@
 //! South campus residences, open dining halls, parcel services and street.
 use super::*;
 pub(crate) mod cycles;
+pub(crate) mod parking;
 use zhiyuan::{A1, CAINIAO, PLACES, Place, RESTAURANT};
 pub const DINING_HALLS: [usize; 3] = [12, 32, 33];
 pub const HALLS: [usize; 4] = [
@@ -129,40 +130,6 @@ pub fn signs(font: &Font, boards: &[Board]) -> (Mesh, RenderTarget) {
 }
 pub const FIELD: Vec2 = Vec2::new(-321., 209.);
 pub const FIELD_ANGLE: f32 = -0.19;
-
-// Shared e-bikes cluster at residence entrances, dining halls and the two
-// southern courtyards. Positions are kept on existing paved approaches so a
-// player can walk up to a visible rack and unlock a bike with G.
-pub const SHARED_BIKES: [Vec2; 12] = [
-    Vec2::new(-500., -180.),
-    Vec2::new(-458., -105.),
-    Vec2::new(-444., 74.),
-    Vec2::new(-448., 152.),
-    Vec2::new(-431., 351.),
-    Vec2::new(-345., -54.),
-    Vec2::new(-344., -6.),
-    Vec2::new(-387., 113.),
-    Vec2::new(-390., 328.),
-    Vec2::new(13., 79.),
-    Vec2::new(421., 76.),
-    Vec2::new(263., 150.),
-];
-
-fn bicycle_racks(s: &mut Scene) {
-    for (i, &p) in SHARED_BIKES.iter().enumerate() {
-        let yaw = if i % 2 == 0 { 0. } else { PI };
-        s.origin = xyz(p, street::ground(p) + 0.02);
-        s.yaw = yaw;
-        s.floor(0., 0., 3.05, 2.16, 0.026, 0x6e9695);
-        for side in [-1., 1.] {
-            s.floor(0., side * 1.048, 3.05, 0.058, 0.029, CREAM);
-            s.floor(side * 1.49, 0., 0.059, 2.16, 0.029, CREAM);
-            s.floor(side * 0.44, 0., 0.045, 2.05, 0.029, CREAM);
-        }
-        s.origin = Vec3::ZERO;
-        s.yaw = 0.;
-    }
-}
 
 // One shelf per physical gate. Shared wings have two address labels.
 const RACK_DOORS: [usize; 21] = [
@@ -336,7 +303,7 @@ fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waitin
 
 pub(crate) fn draw_traffic(s: &mut Scene, g: &Game, focus: Vec2, eye: Vec2, clearance: f32) {
     let time = g.time;
-    cycles::parking(s, g, focus);
+    parking::parked(s, g, focus);
     for i in 0..=RIDES.len() {
         let (p, yaw, waiting) = if i == RIDES.len() {
             courier(time)
@@ -1026,7 +993,7 @@ pub fn build(s: &mut Scene) {
     }
     avenue(s);
     sports::enclosures::build(s);
-    bicycle_racks(s);
+    parking::paint(s);
     food_racks(s);
 }
 
@@ -1038,7 +1005,7 @@ pub enum Service {
     Recipient(usize),
     Food(&'static str),
     Shop(usize),
-    SharedBike(usize),
+    SharedBike(parking::Bike),
 }
 impl Game {
     pub(crate) fn shared_pickup_available(&self) -> bool {
@@ -1103,14 +1070,8 @@ impl Game {
                 return Some(Service::Shop(i));
             }
         }
-        if self.current_vehicle().is_none()
-            && !self.running()
-            && let Some((i, _)) = SHARED_BIKES
-                .iter()
-                .enumerate()
-                .find(|(_, p)| self.p.distance_squared(**p) < 3.2f32.powi(2))
-        {
-            return Some(Service::SharedBike(i));
+        if self.current_vehicle().is_none() && !self.running() {
+            return parking::nearest(self.p).map(Service::SharedBike);
         }
         None
     }
@@ -1219,12 +1180,11 @@ impl Game {
                     )
                 });
             }
-            Service::SharedBike(i) => {
+            Service::SharedBike(bike) => {
                 self.begin_vehicle_action(VehicleKind::Bike, true);
-                self.borrowed_from = Some(i);
-                self.borrowed_side = cycles::slot(self.p, i);
+                self.borrowed = Some(bike);
                 self.say(
-                    if self.borrowed_side == 0 {
+                    if !bike.pedal() {
                         "共享电动车已解锁   /   F 下车"
                     } else {
                         "共享自行车已解锁   /   F 下车"
@@ -1318,7 +1278,7 @@ impl Game {
                 }
                 Service::Food(n) => format!("取餐    /    {n}"),
                 Service::Shop(i) => format!("集章    /    {}", SHOPS[i].0),
-                Service::SharedBike(i) => if cycles::slot(self.p, i) == 0 {
+                Service::SharedBike(bike) => if !bike.pedal() {
                     "骑共享电动车"
                 } else {
                     "骑共享自行车"
@@ -1554,16 +1514,16 @@ mod tests {
                     g.step_insertion(0.1, &scene, true);
                 }
             }
-            g.p = SHARED_BIKES[9];
+            g.p = parking::ROWS[9].center;
             g.h = traversal::surface_height(g.p, 99.);
             assert!(g.shared_pickup_available(), "mode {case} {:?}", g.nearby());
             g.campus_action(&scene);
             g.step_vehicle_action(2.);
             assert!(g.bike, "mount in mode {case}");
-            assert_eq!(g.borrowed_from, Some(9));
+            assert_eq!(g.borrowed, Some(parking::Bike { row: 9, slot: 2 }));
             g.request_vehicle(VehicleKind::Bike, &scene);
             g.step_vehicle_action(2.);
-            assert!(!g.bike && g.borrowed_from.is_none());
+            assert!(!g.bike && g.borrowed.is_none());
         }
     }
     #[test]
@@ -1593,20 +1553,44 @@ mod tests {
         assert!(visited.into_iter().all(|v| v));
     }
     #[test]
-    fn both_outer_bays_lend_pedal_bikes_and_return_them() {
+    fn parking_keeps_the_courier_approaches_open() {
+        for i in DELIVERY_STOPS {
+            let end = rack(i);
+            for &row in parking::ROWS {
+                for slot in row.slots() {
+                    let p = row.position(slot);
+                    let x = p.x.clamp(257., end.x);
+                    assert!(p.distance(pt(x, end.y)) > 1.45, "{i}: {p:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn every_occupied_slot_lends_and_returns_the_selected_vehicle() {
         let scene = world();
-        for (i, p) in SHARED_BIKES.into_iter().enumerate() {
-            for side in [-1, 1] {
-                let p = p + Vec2::X * side as f32 * 0.88;
+        let mut totals = [0; 2];
+        for (i, &row) in parking::ROWS.iter().enumerate() {
+            for slot in row.slots() {
+                let bike = parking::Bike { row: i, slot };
+                let p = row.position(slot);
                 let mut g = Game {
                     p,
                     h: traversal::surface_height(p, 99.),
                     ..Default::default()
                 };
+                assert_eq!(
+                    g.nearby(),
+                    Some(Service::SharedBike(bike)),
+                    "{i}:{slot} {p:?}"
+                );
                 g.campus_action(&scene);
+                assert!(g.vehicle_action_active(), "{i}:{slot} {p:?}");
                 g.step_vehicle_action(2.);
-                assert_eq!((g.borrowed_from, g.borrowed_side), (Some(i), side));
-                let mut s = Scene::default();
+                assert!(g.bike && g.nearby().is_none());
+                assert_eq!(g.borrowed, Some(bike));
+                assert_eq!(ebike::Rider::for_game(&g).pedals.is_some(), bike.pedal());
+                totals[bike.pedal() as usize] += 1;
+                let mut s = Scene::render_only();
                 ebike::draw(&mut s, &g, false);
                 assert!(
                     !s.parts.is_empty()
@@ -1617,33 +1601,36 @@ mod tests {
                 );
                 g.request_vehicle(VehicleKind::Bike, &scene);
                 g.step_vehicle_action(2.);
-                assert_eq!((g.borrowed_from, g.borrowed_side), (None, 0));
+                assert_eq!(g.borrowed, None);
+                assert_eq!(g.nearby(), Some(Service::SharedBike(bike)));
             }
         }
+        assert_eq!(totals, [385, 115]);
     }
     #[test]
     fn campus_traffic_and_parking_are_accessible() {
         let scene = world();
         let mut failures = Vec::new();
-        for (i, &p) in SHARED_BIKES.iter().enumerate() {
-            let mut g = Game {
-                p,
-                h: traversal::surface_height(p, 99.),
-                ..Default::default()
-            };
-            if !clear(&scene.walls, p, 1.6)
-                || !g.vehicle_room(&scene, false)
-                || g.nearby() != Some(Service::SharedBike(i))
-            {
-                failures.push(format!("rack {i} {p:?} {:?}", g.nearby()));
-            }
-            g.campus_action(&scene);
-            if !g.vehicle_action_active() {
-                failures.push(format!("mount {i}"));
-            }
-            g.step_vehicle_action(2.);
-            if !g.bike || g.nearby().is_some() {
-                failures.push(format!("ride {i}"));
+        for (i, &row) in parking::ROWS.iter().enumerate() {
+            for slot in row.slots() {
+                let p = row.position(slot);
+                let g = Game {
+                    p,
+                    h: traversal::surface_height(p, 99.),
+                    ..Default::default()
+                };
+                if !clear(&scene.walls, p, 1.6)
+                    || !g.vehicle_room(&scene, false)
+                    || campus::on_road(&scene, p)
+                    || scene.trees.iter().any(|(t, _)| t.distance(p) < 1.5)
+                    || RACK_DOORS.iter().any(|&door| rack(door).distance(p) < 3.)
+                    || campus::crosswalks().any(|(q, d)| {
+                        (p - q).dot(d.normalize()).abs() < d.length() + 4.
+                            && (p - q).perp_dot(d.normalize()).abs() < 3.6
+                    })
+                {
+                    failures.push(format!("rack {i}:{slot} at {p:?}"));
+                }
             }
         }
         for (a, b, r) in RIDES

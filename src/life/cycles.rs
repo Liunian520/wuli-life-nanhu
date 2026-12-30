@@ -8,10 +8,8 @@ const RACK: u32 = 0x36434c;
 const YELLOW: u32 = 0xffc51a;
 const CYAN: u32 = 0x13bca9;
 const BLUE: u32 = 0x318dd9;
-const SPACING: f32 = 0.88;
-pub(crate) fn slot(p: Vec2, i: usize) -> i8 {
-    ((p.x - SHARED_BIKES[i].x) / SPACING).round().clamp(-1., 1.) as i8
-}
+mod tower;
+use parking::Bike;
 
 fn tube(s: &mut Scene, a: Vec3, b: Vec3, r: f32, n: u32) {
     s.rod(a, b, r, r, n, 6);
@@ -139,17 +137,16 @@ struct Cycle {
     bars: f32,
 }
 impl Cycle {
-    fn bay(i: usize, j: i8) -> Self {
-        let paint = match j {
-            0 => [CYAN, YELLOW, BLUE][i % 3],
-            -1 => YELLOW,
-            _ => [BLUE, CYAN, YELLOW, BLUE][i % 4],
-        };
+    fn pedal(seed: usize) -> Self {
         Self {
-            paint,
-            electric: j == 0,
+            paint: match seed % 10 {
+                0 | 1 => BLUE,
+                2 => CYAN,
+                _ => YELLOW,
+            },
+            electric: false,
             parked: true,
-            spin: i as f32 * 0.73 + j as f32 * 1.2,
+            spin: seed as f32 * 0.73,
             bars: 0.,
         }
     }
@@ -315,40 +312,102 @@ impl Cycle {
     }
 }
 
-pub(super) fn parking(s: &mut Scene, g: &Game, focus: Vec2) {
-    for (i, &p) in SHARED_BIKES.iter().enumerate() {
-        if p.distance_squared(focus) > 72. * 72. {
-            continue;
+pub(super) fn parked(s: &mut Scene, bike: Bike, p: Vec3, yaw: f32, d2: f32, lite: bool) {
+    let seed = bike.seed();
+    let full = d2 < if lite { 9. * 9. } else { 15. * 15. };
+    if bike.pedal() {
+        let cycle = Cycle::pedal(seed);
+        if full {
+            cycle.draw(s, p, yaw);
+        } else {
+            distant_pedal(s, p, yaw, cycle.paint);
         }
-        let yaw = if i % 2 == 0 { 0. } else { PI };
-        for j in -1..=1 {
-            if g.borrowed_from == Some(i)
-                && g.borrowed_side == j
-                && (g.bike || g.vehicle_action_active())
-            {
-                continue;
-            }
-            let q = p + Vec2::X * SPACING * j as f32;
-            Cycle::bay(i, j).draw(s, xyz(q, street::ground(q) + 0.034), yaw);
+    } else {
+        tower::Scooter {
+            seed,
+            parked: true,
+            bars: (seed % 7) as f32 * 0.028 - 0.084,
+            spin: seed as f32,
         }
+        .draw(s, p, yaw, full);
     }
+}
+fn distant_pedal(s: &mut Scene, p: Vec3, yaw: f32, paint: u32) {
+    s.origin = p;
+    s.yaw = yaw;
+    let crank = vec3(0., 0.294, -0.046);
+    let head = vec3(0., 0.692, -0.476);
+    let seat = vec3(0., 0.756, 0.066);
+    for z in [-0.59, 0.566] {
+        let hub = vec3(0., 0.339, z);
+        let mut prev = hub + Vec3::Z * 0.31;
+        for (sn, cs) in geometry::circle(12).skip(1) {
+            let q = hub + vec3(0., sn, cs) * 0.31;
+            let edge = |p: Vec3| (p - hub) * 0.09;
+            s.face(
+                [
+                    prev - edge(prev),
+                    prev + edge(prev),
+                    q + edge(q),
+                    q - edge(q),
+                ],
+                c(RUBBER),
+            );
+            prev = q;
+        }
+        tube(s, hub, if z > 0. { seat } else { head }, 0.023, paint);
+    }
+    tube(s, seat, crank, 0.036, paint);
+    tube(s, crank, head, 0.042, paint);
+    tube(s, head, vec3(0., 1.10, -0.528), 0.033, paint);
+    s.cube(0., 1.10, -0.528, 0.65, 0.033, 0.035, RACK);
+    s.cube(0., 0.79, 0.07, 0.22, 0.065, 0.31, RUBBER);
+    s.cube(0., 0.823, -0.726, 0.35, 0.17, 0.26, RACK);
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
 }
 pub(super) fn traffic(s: &mut Scene, p: Vec2, yaw: f32, i: usize, time: f32, waiting: bool) {
-    let mut bike = Cycle::bay(i, 0);
-    bike.parked = waiting;
-    if !waiting {
-        bike.spin = time * 15.;
-    }
-    bike.draw(s, xyz(p, street::ground(p)), yaw);
-}
-pub(crate) fn borrowed(s: &mut Scene, g: &Game, i: usize, y: f32) {
-    let mut bike = Cycle::bay(i, g.borrowed_side);
-    bike.parked = false;
-    bike.bars = g.suspension.bars();
-    bike.spin = if bike.electric {
-        g.suspension.spin * 0.92
+    let at = xyz(p, traversal::vehicle_ground(p) + street::ground(p));
+    let spin = if waiting { 0. } else { time * 15. };
+    if i == RIDES.len() {
+        // The courier keeps a cargo rack and a delivery box.
+        Cycle {
+            paint: CYAN,
+            electric: true,
+            parked: waiting,
+            spin,
+            bars: 0.,
+        }
+        .draw(s, at, yaw);
     } else {
-        g.suspension.spin * 0.7
-    };
-    bike.draw(s, xyz(g.p, y), g.face);
+        tower::Scooter {
+            seed: i,
+            parked: false,
+            spin,
+            bars: 0.,
+        }
+        .draw(s, at, yaw, true);
+    }
+}
+pub(crate) fn borrowed(s: &mut Scene, g: &Game, bike: Bike, y: f32) {
+    let p = xyz(g.p, y);
+    let bars = g.suspension.bars();
+    let seed = bike.seed();
+    if bike.pedal() {
+        Cycle {
+            parked: false,
+            bars,
+            spin: g.suspension.spin * 0.7,
+            ..Cycle::pedal(seed)
+        }
+        .draw(s, p, g.face);
+    } else {
+        tower::Scooter {
+            seed,
+            parked: false,
+            bars,
+            spin: g.suspension.spin,
+        }
+        .draw(s, p, g.face, true);
+    }
 }

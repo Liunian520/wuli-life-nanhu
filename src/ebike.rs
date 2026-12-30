@@ -26,7 +26,9 @@ impl Rider {
 
     pub fn for_game(g: &Game) -> Self {
         Self {
-            pedals: (g.borrowed_from.is_some() && g.borrowed_side != 0)
+            pedals: g
+                .borrowed
+                .is_some_and(life::parking::Bike::pedal)
                 .then_some(g.suspension.spin * 0.28),
             ..Self::new(&g.suspension)
         }
@@ -560,8 +562,8 @@ pub fn draw(s: &mut Scene, g: &Game, close: bool) {
     } else {
         0.
     };
-    if let Some(i) = g.borrowed_from {
-        life::cycles::borrowed(s, g, i, y);
+    if let Some(bike) = g.borrowed {
+        life::cycles::borrowed(s, g, bike, y);
         return;
     }
     s.origin = xyz(g.p, y);

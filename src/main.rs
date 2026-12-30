@@ -316,8 +316,7 @@ struct Game {
     attack_inset: f32,
     vehicle_action: Option<VehicleAction>,
     vehicle_pending: Option<VehicleKind>,
-    borrowed_from: Option<usize>,
-    borrowed_side: i8,
+    borrowed: Option<life::parking::Bike>,
     health: f32,
     damage_flash: f32,
     downed: f32,
@@ -402,8 +401,7 @@ impl Default for Game {
             attack_inset: 0.,
             vehicle_action: None,
             vehicle_pending: None,
-            borrowed_from: None,
-            borrowed_side: 0,
+            borrowed: None,
             health: 100.,
             damage_flash: 0.,
             downed: 0.,
@@ -637,8 +635,7 @@ impl Game {
             self.face = self.yaw;
         }
         if entering {
-            self.borrowed_from = None;
-            self.borrowed_side = 0;
+            self.borrowed = None;
         }
         self.vehicle_action = Some(VehicleAction {
             kind,
@@ -681,8 +678,7 @@ impl Game {
             self.driving = false;
             self.bike = false;
             self.scooter = false;
-            self.borrowed_from = None;
-            self.borrowed_side = 0;
+            self.borrowed = None;
             self.h = traversal::vehicle_ground(self.p);
             self.suspension = Default::default();
         }
@@ -2216,6 +2212,7 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
     sports::map(mid, k);
     sports::enclosures::map(mid, k);
     if g.map {
+        life::parking::map(mid, k, false);
         let a = mid + pt(-532., 726.) * k;
         draw_line(a.x, a.y, a.x + 100. * k, a.y, 3., c(INK));
         label(font, "100 米", a.x, a.y - 6., 13, c(INK), false);

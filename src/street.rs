@@ -1082,7 +1082,7 @@ impl Game {
         } else {
             1.
         };
-        let pedalling = self.borrowed_from.is_some() && self.borrowed_side != 0;
+        let pedalling = self.borrowed.is_some_and(life::parking::Bike::pedal);
         let top = if slow {
             8. / 3.6
         } else if pedalling {
