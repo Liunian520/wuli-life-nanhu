@@ -3,10 +3,10 @@
 use super::*;
 use enclosures::hoop;
 
-const EAST: f32 = -51.;
+pub(super) const EAST: f32 = -51.;
 const PITCH: f32 = 16.;
-const TOP: f32 = -29.;
-const ROW: f32 = 35.;
+pub(super) const TOP: f32 = -29.;
+pub(super) const ROW: f32 = 35.;
 const BLUE: u32 = 0x345891;
 const PAINT: u32 = 0xf1f2e8;
 const BEAM: u32 = 0x315450;
@@ -15,7 +15,16 @@ const COURT_ROWS: [f32; 2] = [346., 376.];
 const BASKET: [f32; 6] = [-362.75, -344.25, -325.75, -307.25, -288.75, -270.25];
 
 // Offset the gate and approach from each net post.
-fn entry(z: f32) -> f32 {
+// The two visible west approaches run right along the north fence of
+// the next (wider) row. There is no such reference at the last row.
+fn west_entry(z: f32, n: i32) -> f32 {
+    if n < 4 {
+        z + ROW - 3.65
+    } else {
+        inner_entry(z)
+    }
+}
+fn inner_entry(z: f32) -> f32 {
     z + ROW * 0.5 - 5.6
 }
 fn field(p: Vec2) -> Vec2 {
@@ -30,9 +39,17 @@ pub(super) fn tennis_fence(mut draw: impl FnMut(Vec2, Vec2)) {
     let mut edge = |x, z, u, v| draw(field(pt(x, z)), field(pt(u, v)));
     rows(|x, z, n| {
         // One enclosure per row with a hedge-lined walk at the west end.
-        let mid = entry(z);
+        let mid = west_entry(z, n);
         edge(x, z, x, mid - 2.25);
         edge(x, mid + 2.25, x, z + ROW);
+        let mid = inner_entry(z);
+        // From above, a second north-south partition separates the three
+        // western courts from the six beside the track. Leave a passage.
+        if n > 2 {
+            let spine = EAST - 2. * PITCH;
+            edge(spine, z, spine, mid - 1.7);
+            edge(spine, mid + 1.7, spine, z + ROW);
+        }
         edge(EAST, z, EAST, mid - 1.84);
         edge(EAST, mid + 1.84, EAST, z + ROW);
         edge(x, z, EAST, z);
@@ -101,15 +118,48 @@ fn lamp(s: &mut Scene, x: f32, z: f32) {
         s.cube(x + k, 7.79, z + 0.06, 0.39, 0.16, 0.22, 0xf0f2e6);
     }
 }
+fn gate(s: &mut Scene, x: f32, z: f32) {
+    // The top of the enclosure continues across a framed opening.
+    // Stay open for play. The camera cannot establish opening hours.
+    for side in [-1., 1.] {
+        let at = z + side * 2.25;
+        s.cube(x, 1.33, at, 0.16, 2.66, 0.145, BEAM);
+        for h in [0.3, 1.22, 2.32] {
+            s.cube(x, h, at, 0.21, 0.11, 0.19, 0x789587);
+        }
+    }
+    for y in [2.52, 4.31] {
+        s.cube(x, y, z, 0.12, 0.094, 4.6, BEAM);
+    }
+    for j in 0..4 {
+        let at = z + (j as f32 - 1.5) * 1.12;
+        s.cube(x, 3.41, at, 0.055, 1.78, 0.062, BEAM);
+    }
+}
 fn tennis(s: &mut Scene) {
     s.origin = xyz(life::FIELD, 0.);
     s.yaw = life::FIELD_ANGLE;
     rows(|west, z, n| {
         let mid = z + ROW * 0.5;
         let path = if n == 4 { 13. } else { 16. };
-        s.floor(west - path * 0.5, entry(z), path, 3.65, 0.035, WALK);
+        let approach = west_entry(z, n);
+        gate(s, west, approach);
+        s.floor(west - path * 0.5, approach, path, 4.24, 0.035, WALK);
+        for j in 1..(path * 2.) as i32 {
+            s.floor(
+                west - j as f32 * 0.5,
+                approach,
+                0.018,
+                4.22,
+                0.037,
+                0x968d80,
+            );
+        }
         for k in [-1., 1.] {
-            let v = entry(z) + k * 2.47;
+            if k > 0. && n < 4 {
+                continue;
+            }
+            let v = approach + k * 2.64;
             s.cube(west - 6., 0.39, v, 11.8, 0.74, 0.92, 0x486036);
             for j in 0..10 {
                 let u = west - 0.76 - j as f32 * 1.12;
@@ -139,7 +189,7 @@ fn tennis(s: &mut Scene) {
         }
         // Blue covered seats and high umpire chairs are visible in the walk-through.
         for sign in [-1., 1.] {
-            let x = west + PITCH;
+            let x = EAST - PITCH;
             let v = mid + sign * 4.65;
             s.cube(x, 0.48, v, 0.64, 0.14, 2.8, 0x5f94ab);
             for dz in [-1.28, 1.28] {
@@ -149,7 +199,7 @@ fn tennis(s: &mut Scene) {
             s.cube(x, 1.86, v, 1.4, 0.096, 3.06, 0x368cbb);
             s.cube(x + 0.54, 1.51, v, 0.068, 0.68, 3.06, 0x368cbb);
         }
-        let x = west + PITCH - 0.52;
+        let x = EAST - PITCH - 0.52;
         for sign in [-1., 1.] {
             for k in [-1., 1.] {
                 s.rod(
@@ -310,8 +360,19 @@ mod tests {
         let mut count = 0;
         rows(|x, z, n| {
             for i in 0..=26 {
-                let p = field(pt(x - 10. + i as f32 * 0.5, entry(z)));
+                let p = field(pt(x - 10. + i as f32 * 0.5, west_entry(z, n)));
                 assert!(clear(&s.walls, p, 0.46), "west approach at {p:?}");
+            }
+            if n < 4 {
+                assert!(west_entry(z, n) > z + ROW - 5.);
+                assert!(!clear(&s.walls, field(pt(x, z + 9.)), 0.35));
+            }
+            if n > 2 {
+                let spine = EAST - 2. * PITCH;
+                assert!(!clear(&s.walls, field(pt(spine, z + 5.)), 0.35));
+                for dx in [-1., 0., 1.] {
+                    assert!(clear(&s.walls, field(pt(spine + dx, inner_entry(z))), 0.46));
+                }
             }
             count += n;
         });

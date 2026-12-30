@@ -5,12 +5,15 @@ use super::*;
 pub(super) const LEVEL: f32 = 5.13;
 const RISE: f32 = LEVEL / 30.;
 const RUN: f32 = 0.38;
-const LANDING: f32 = 1.8;
-const POST: u32 = 0x435354;
+const WIDTH: f32 = 2.72;
+const FOOT: f32 = -8.5;
+const TURN: f32 = FOOT - RUN * 15.;
+const BACK: f32 = TURN - 2.8;
+const EXIT: f32 = FOOT + 3.9;
+const METAL: u32 = 0xb9bec2;
+const POST: u32 = 0x90979b;
 const TILE: u32 = 0xddd9ce;
-const NOSING: u32 = 0x8e928e;
-const PITCH: f32 = 2.8;
-const TOP_Z: f32 = -2.;
+const NOSING: u32 = 0xa97669;
 const BAR: f32 = -10.;
 
 fn guard(s: &mut Scene, a: Vec3, b: Vec3) {
@@ -32,54 +35,238 @@ fn guard(s: &mut Scene, a: Vec3, b: Vec3) {
     }
 }
 
+// From the portico, take the lane beside the outside windows towards the
+// courts. Turn across the shared landing and come back beside the hall.
+// Both runs stay outside the main floor slab so there is no low ceiling.
 fn stair(s: &mut Scene, west: f32) {
-    let x = west - PITCH;
-    let length = RUN * 15.;
-    let start = TOP_Z - 2. * length - LANDING;
-    let width = 4.45;
-    s.floor(x, start - 1.64, 5.8, 3.41, 0.047, TILE);
-    for flight in 0..2 {
-        let z = start + (length + LANDING) * flight as f32;
-        let bottom = LEVEL * 0.5 * flight as f32;
+    let outer = west - 2. * WIDTH;
+    let middle = west - WIDTH;
+    let bottom_lane = middle - WIDTH * 0.5;
+    let top_lane = middle + WIDTH * 0.5;
+    for (x, from, sign, bottom) in [
+        (bottom_lane, FOOT, -1., 0.),
+        (top_lane, TURN, 1., LEVEL * 0.5),
+    ] {
         for j in 0..15 {
             let y = bottom + (j + 1) as f32 * RISE;
-            let at = z + (j as f32 + 0.5) * RUN;
-            s.cube(x, y * 0.5, at, width, y, RUN + 0.001, TILE);
-            s.floor(x, at - RUN * 0.5 + 0.045, width, 0.052, y + 0.005, NOSING);
+            let edge = from + sign * j as f32 * RUN;
+            let z = edge + sign * RUN * 0.5;
+            s.cube(x, y * 0.5, z, WIDTH, y, RUN + 0.001, 0x986054);
+            s.floor(x, z, WIDTH, RUN, y + 0.003, 0xb0bdc2);
+            s.floor(x, edge + sign * 0.042, WIDTH, 0.075, y + 0.007, NOSING);
         }
         for side in [-1., 1.] {
-            let u = x + side * (width * 0.5 - 0.05);
-            let a = vec3(u, bottom + RISE, z);
-            let b = vec3(u, bottom + LEVEL * 0.5, z + length);
-            guard(s, a, b);
-            if flight == 0 {
-                guard(s, b, b + Vec3::Z * LANDING);
-            }
+            let u = x + side * (WIDTH * 0.5 - 0.08);
+            guard(
+                s,
+                vec3(u, bottom + RISE, from),
+                vec3(u, bottom + LEVEL * 0.5, from + sign * 15. * RUN),
+            );
         }
     }
     s.cube(
-        x,
+        middle,
         LEVEL * 0.25,
-        start + length + LANDING * 0.5,
-        width,
+        (BACK + TURN) * 0.5,
+        WIDTH * 2.,
         LEVEL * 0.5,
-        LANDING,
+        TURN - BACK,
         TILE,
     );
-    s.cube(west - 2.55, LEVEL * 0.5, 0.25, 5.3, LEVEL, 4.5, TILE);
-    let corner = vec3(west - 5., LEVEL, 2.4);
-    guard(s, corner, vec3(west - 5., LEVEL, TOP_Z));
-    guard(s, corner, vec3(west, LEVEL, 2.4));
-    s.cube(west - 2.4, 8.26, 0.17, 5.68, 0.22, 5.2, CREAM);
-    s.cube(west - 5.18, 8.23, 0.17, 0.14, 0.34, 5.2, JADE);
-    s.cube(west - 2.44, 8.12, 0.17, 2.77, 0.07, 0.23, LAMP);
-    // Navigation is two-dimensional. Keep vehicles and through paths out of the stair.
-    s.wall(
-        s.origin.x + west - 2.54,
-        s.origin.z + (start + 2.5) * 0.5,
-        5.12,
-        2.5 - start,
+    s.cube(middle, 4.35, BACK, WIDTH * 2., 8.7, 0.19, CREAM);
+    s.cube(
+        top_lane,
+        LEVEL * 0.5,
+        (FOOT + EXIT) * 0.5,
+        WIDTH,
+        LEVEL,
+        EXIT - FOOT,
+        TILE,
     );
+    s.cube(
+        middle,
+        4.23,
+        (FOOT + EXIT) * 0.5,
+        0.12,
+        8.46,
+        EXIT - FOOT,
+        CREAM,
+    );
+    s.cube(top_lane, LEVEL + 1.62, EXIT, WIDTH, 3.24, 0.15, GLASS);
+
+    // The entrance is tucked under the colonnade. Keep the glazing open
+    // between mullions visually, with one continuous contact surface.
+    s.collider(
+        vec3(outer, 4.3, (BACK + FOOT) * 0.5),
+        vec3(0.13, 8.6, FOOT - BACK),
+    );
+    for i in 0..=5 {
+        let z = BACK + (FOOT - BACK) * i as f32 / 5.;
+        s.cube(outer, 4.27, z, 0.19, 8.54, 0.126, METAL);
+    }
+    for y in [0.42, 2.48, 4.52, 6.55, 8.45] {
+        s.cube(outer, y, (BACK + FOOT) * 0.5, 0.17, 0.1, FOOT - BACK, METAL);
+    }
+    s.cube(
+        outer,
+        0.22,
+        (BACK + FOOT) * 0.5,
+        0.23,
+        0.44,
+        FOOT - BACK,
+        CREAM,
+    );
+    s.cube(bottom_lane, 5.85, FOOT, WIDTH, 5.8, 0.17, CREAM);
+    s.cube(bottom_lane, 3.58, FOOT + 0.13, 2.68, 0.87, 0.13, 0xe7e5dd);
+    for side in [-1., 1.] {
+        s.cube(
+            bottom_lane,
+            3.58 + side * 0.43,
+            FOOT + 0.19,
+            2.68,
+            0.036,
+            0.036,
+            POST,
+        );
+        s.cube(
+            bottom_lane + side * 1.32,
+            3.58,
+            FOOT + 0.19,
+            0.036,
+            0.86,
+            0.036,
+            POST,
+        );
+    }
+    s.lettering(
+        "南二食堂",
+        vec3(bottom_lane, 3.58, FOOT + 0.205),
+        2.42,
+        0.69,
+        0x343a40,
+    );
+    for u in [outer, middle] {
+        s.cube(u, 1.49, FOOT, 0.16, 2.98, 0.29, IRON);
+    }
+    s.wall(
+        s.origin.x + middle,
+        s.origin.z + (BACK + FOOT) * 0.5,
+        2. * WIDTH,
+        FOOT - BACK,
+    );
+    s.wall(
+        s.origin.x + top_lane,
+        s.origin.z + (FOOT + EXIT) * 0.5,
+        WIDTH,
+        EXIT - FOOT,
+    );
+}
+
+fn portico(s: &mut Scene, west: f32) {
+    let outer = west - 2. * WIDTH;
+    let mid = west - WIDTH;
+    let end = 18.;
+    s.cube(
+        mid,
+        8.82,
+        (BACK + end) * 0.5,
+        WIDTH * 2. + 0.52,
+        0.42,
+        end - BACK + 0.36,
+        CREAM,
+    );
+    s.cube(
+        outer - 0.17,
+        8.65,
+        (BACK + end) * 0.5,
+        0.17,
+        0.31,
+        end - BACK + 0.36,
+        METAL,
+    );
+    let z = (FOOT + end) * 0.5;
+    s.cube(mid, 0.075, z, 2. * WIDTH + 0.54, 0.15, end - FOOT, TILE);
+    s.cube(outer - 0.45, 0.035, z, 0.36, 0.07, end - FOOT, NOSING);
+    for dz in [-3.35, 2.85, 9.05, 15.25] {
+        let x = outer + 0.44;
+        let at = |h| vec3(x, h, dz);
+        s.rod(at(0.15), at(8.66), 0.39, 0.39, METAL, 14);
+        for y in [0.24, 0.39, 1.63, 3.52, 6.92, 8.54] {
+            let r = if y < 0.4 { 0.54 } else { 0.408 };
+            s.rod(at(y - 0.06), at(y + 0.06), r, r, 0x8a8581, 14);
+        }
+        for y in [0.51, 1.09, 2.81, 4.46, 5.63, 7.92] {
+            s.rod(at(y), at(y + 0.018), 0.396, 0.396, 0x7e8585, 14);
+        }
+        s.floor(mid, dz, WIDTH * 2., 0.16, 0.155, 0xb7998b);
+        s.collider(at(4.32), vec3(0.8, 8.64, 0.8));
+        s.wall(s.origin.x + x, s.origin.z + dz, 0.83, 0.83);
+        s.cube(mid, 8.5, dz, WIDTH * 2., 0.22, 0.32, METAL);
+    }
+    // Separate street doors to the ground floor, clear of the service wall.
+    for (a, b) in [(-23., 4.2), (7.5, 8.5), (11.8, 23.)] {
+        let z = (a + b) * 0.5;
+        s.solid(west + 0.15, z, 0.3, b - a, 4.9, GLASS);
+        let n = ((b - a) / 1.85).ceil() as usize;
+        for j in 0..=n {
+            s.cube(
+                west - 0.045,
+                2.42,
+                a + (b - a) * j as f32 / n as f32,
+                0.15,
+                4.84,
+                0.105,
+                METAL,
+            );
+        }
+    }
+    for dz in [5.85, 10.15] {
+        s.cube(west, 3.83, dz, 0.43, 1.96, 3.32, GLASS);
+        s.cube(west - 0.17, 2.92, dz, 0.28, 0.19, 3.46, METAL);
+        for k in [-1., 1.] {
+            s.cube(west - 0.13, 1.51, dz + k * 1.58, 0.23, 2.78, 0.15, METAL);
+        }
+    }
+    // The units behind the columns have paired, vertically stacked fans.
+    for dz in [-3.58, -2.19, -0.8] {
+        s.solid(west - 0.43, dz, 0.78, 1.28, 1.93, 0xd4d1bf);
+        for y in [0.61, 1.45] {
+            let center = vec3(west - 0.83, y, dz);
+            s.rod(center, center - Vec3::X * 0.045, 0.356, 0.356, 0x595f61, 16);
+            for j in -4..=4 {
+                let h = j as f32 * 0.081;
+                let span = (0.356_f32.powi(2) - h * h).sqrt() * 2.;
+                s.cube(west - 0.89, y + h, dz, 0.024, 0.022, span, METAL);
+            }
+        }
+        for j in -4..=4 {
+            s.cube(
+                west - 0.92,
+                1.04,
+                dz + j as f32 * 0.15,
+                0.024,
+                1.77,
+                0.022,
+                0xb8b2a0,
+            );
+        }
+        for y in [0.19, 1.03, 1.9] {
+            s.cube(west - 0.92, y, dz, 0.032, 0.041, 1.29, 0xb8b2a0);
+        }
+    }
+    for h in [1.97, 3.32] {
+        s.cube(west - 0.13, h, -1.99, 0.105, 0.069, 11.94, METAL);
+    }
+    s.cube(west - 0.24, 4.29, 7.6, 0.32, 1.28, 10.9, CREAM);
+    s.yaw = std::f32::consts::FRAC_PI_2;
+    s.lettering(
+        "智苑食堂",
+        vec3(7.6, 4.29, -west + 0.415),
+        7.35,
+        1.09,
+        0x343a40,
+    );
+    s.yaw = 0.;
 }
 
 pub(super) fn upper(s: &mut Scene, p: Place) {
@@ -87,32 +274,42 @@ pub(super) fn upper(s: &mut Scene, p: Place) {
     let d = p.depth;
     let west = -w * 0.5;
     stair(s, west);
+    portico(s, west);
     s.origin.y = LEVEL;
     s.floor(0., 0., w - 0.6, d - 0.6, 0.009, 0xdad5c6);
     for k in [-1., 1.] {
         s.cube(0., 1.71, k * (d * 0.5 - 0.15), w, 3.42, 0.29, 0xc6bfac);
-        // Both sides of the door remain solid, never a full-width hidden box.
-        let l = d * 0.5 - 2.;
-        let z = k * (2. + l * 0.5);
+    }
+    for (a, b) in [(-d * 0.5, FOOT), (EXIT, d * 0.5)] {
+        let l = b - a;
+        let z = (a + b) * 0.5;
         s.cube(west + 0.12, 1.72, z, 0.3, 3.44, l, CREAM);
-        s.cube(west - 0.075, 1.64, z, 0.16, 1.92, l - 0.13, GLASS);
-        s.cube(west - 0.1, 0.55, z, 0.43, 0.19, l, CREAM);
-        for j in 0..=8 {
+        s.cube(west - 0.075, 1.62, z, 0.16, 2.62, l - 0.14, GLASS);
+        let n = (l / 1.84).ceil() as usize;
+        for j in 0..=n {
             s.cube(
                 west - 0.17,
-                1.64,
-                k * (2. + j as f32 * l / 8.),
+                1.63,
+                a + j as f32 * l / n as f32,
                 0.12,
-                2.1,
-                0.12,
-                IRON,
+                2.72,
+                0.105,
+                METAL,
             );
         }
-        s.cube(west - 0.05, 1.51, k * 2., 0.53, 3.02, 0.27, JADE);
-        s.cube(west + 0.65, 1.28, k * 1.92, 1.26, 2.56, 0.082, GLASS);
-        s.cube(west + 1.25, 1.28, k * 1.92, 0.08, 2.56, 0.11, IRON);
     }
-    s.cube(west, 3.05, 0., 0.4, 0.82, 4., CREAM);
+    for z in [FOOT, EXIT] {
+        s.cube(west, 1.55, z, 0.35, 3.1, 0.22, METAL);
+    }
+    s.cube(
+        west,
+        3.16,
+        (FOOT + EXIT) * 0.5,
+        0.41,
+        0.62,
+        EXIT - FOOT,
+        CREAM,
+    );
     s.cube(-west - 0.15, 1.72, 0., 0.32, 3.44, d, CREAM);
     // The seating is a playable approximation. Keep raised furniture out
     // of the ground-floor navigation mask, but retain its 3D contacts.
@@ -155,18 +352,15 @@ pub(super) fn at_counter(g: &Game) -> Option<Service> {
 
 pub(crate) fn stair_map(mid: Vec2, k: f32) {
     let p = PLACES[12];
-    let at = mid + (p.center - pt(p.width * 0.5 + PITCH, 0.)) * k;
-    let start = TOP_Z - 30. * RUN - LANDING;
-    draw_rectangle(
-        at.x - 2.35 * k,
-        at.y + start * k,
-        5.15 * k,
-        (2.5 - start) * k,
-        c(0xeae3d3),
-    );
+    let x = p.center.x - p.width * 0.5 - WIDTH;
+    let at = |u, z| mid + pt(x + u, p.center.y + z) * k;
+    let start = at(-WIDTH, BACK);
+    draw_rectangle(start.x, start.y, 2. * WIDTH * k, (FOOT - BACK) * k, c(TILE));
     for j in 0..6 {
-        let y =
-            at.y + (start + (j as f32 + 0.5) * 5. * RUN + if j >= 3 { LANDING } else { 0. }) * k;
-        draw_line(at.x - 2.2 * k, y, at.x + 2.2 * k, y, 0.72, c(NOSING));
+        let z = FOOT - (j as f32 + 0.5) * RUN * 2.5;
+        let a = at(-WIDTH, z);
+        draw_line(a.x, a.y, a.x + 2. * WIDTH * k, a.y, 0.72, c(NOSING));
     }
+    let a = at(0., FOOT);
+    draw_line(a.x, a.y, a.x, a.y - 15. * RUN * k, 0.91, c(IRON));
 }

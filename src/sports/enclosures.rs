@@ -50,25 +50,42 @@ fn oval(end: f32, r: f32, gap: f32, mut span: impl FnMut(Vec2, Vec2)) {
     }
 }
 
-// The track sits inside the compound. Do not run pickets around the red oval.
-// Keep the four paths and let the western straight follow the tennis apron.
+// In the aerial footage the blue apron runs directly to the tennis
+// enclosure. Its east panels already supply both collision and map lines.
 fn hui_track(mut span: impl FnMut(Vec2, Vec2)) {
     let point = |x, z| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(pt(x, z));
-    for u in [-1., 1.] {
-        for v in [-1., 1.] {
-            let p = |x: f32, z: f32| point(u * x, v * z);
-            let edge = if u < 0. { 75. } else { 56. };
-            let corners = [
-                p(OUTER, 3.5),
-                p(OUTER, edge),
-                p(35., 79.),
-                p(17., 89.),
-                p(3.5, 89.),
-            ];
-            for ab in corners.windows(2) {
-                span(ab[0], ab[1]);
-            }
+    let north = point(0., -89.);
+    let west = point(hui::EAST, hui::TOP);
+    let corner = point(hui::EAST, -74.);
+    let straight = pt(corner.x, north.y);
+    let lines = [
+        [west, corner, straight, north - pt(3.5, 0.)],
+        [
+            north + pt(3.5, 0.),
+            north + pt(18., 0.),
+            point(35., -79.),
+            point(OUTER, -56.),
+        ],
+        [
+            point(hui::EAST, hui::TOP + 3. * hui::ROW),
+            point(-35., 79.),
+            point(-17., 89.),
+            point(-3.5, 89.),
+        ],
+        [
+            point(OUTER, 56.),
+            point(35., 79.),
+            point(17., 89.),
+            point(3.5, 89.),
+        ],
+    ];
+    for line in lines {
+        for ab in line.windows(2) {
+            span(ab[0], ab[1]);
         }
+    }
+    for sign in [-1., 1.] {
+        span(point(OUTER, sign * 3.5), point(OUTER, sign * 56.));
     }
 }
 
@@ -130,8 +147,13 @@ fn panel(s: &mut Scene, a: Vec2, b: Vec2, style: Fence) {
     } else {
         // A shallow continuous kerb with a gap below the lower pipe.
         let curb = base - 0.063;
-        s.cube(0., curb * 0.5, 0., len, curb, depth, 0xa7a59c);
-        s.cube(0., curb, 0., len, 0.024, depth + 0.02, 0xcbc9bc);
+        let (lower, cap) = match style {
+            Fence::Tennis => (0x326653, 0x658275),
+            Fence::Track => (0x365349, 0x587367),
+            _ => (0xa7a59c, 0xcbc9bc),
+        };
+        s.cube(0., curb * 0.5, 0., len, curb, depth, lower);
+        s.cube(0., curb, 0., len, 0.024, depth + 0.02, cap);
         let mid = base + (height - base) * 0.5;
         for j in 0..=bays {
             let x = j as f32 * width - half;
@@ -317,6 +339,23 @@ pub(crate) fn map(mid: Vec2, k: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn track_walk_has_one_shared_edge_with_the_tennis_courts() {
+        let point = |x, z| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(pt(x, z));
+        let s = world();
+        let mut spans = vec![];
+        hui_track(|a, b| spans.push((a, b)));
+        hui::tennis_fence(|a, b| spans.push((a, b)));
+        for (z, expected) in [(-18., 0), (-10., 1), (12., 1), (48., 1)] {
+            let at = point(hui::EAST, z);
+            let on_line = |a: Vec2, b: Vec2| a.distance(at) + b.distance(at) - a.distance(b) < 0.01;
+            assert_eq!(
+                spans.iter().filter(|&&(a, b)| on_line(a, b)).count(),
+                expected
+            );
+            assert!(clear(&s.walls, point(-47.5, z), 0.45));
+        }
+    }
     #[test]
     fn fences_stop_walkers_and_vehicles_but_leave_four_gates_each() {
         let s = world();

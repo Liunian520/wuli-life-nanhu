@@ -432,7 +432,9 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
         s.floor(0., 1.6, w + 0.5, d + 4., 0.041, PAVING);
         s.solid(0., -f, w, 0.4, 4.92, 0xc9c1b1);
         for side in [-1., 1.] {
-            s.solid(side * (w * 0.5 - 0.15), 0., 0.33, d, 4.9, 0xb9b7ae);
+            if i != 12 || side > 0. {
+                s.solid(side * (w * 0.5 - 0.15), 0., 0.33, d, 4.9, 0xb9b7ae);
+            }
         }
         if i == RESTAURANT {
             s.solid(0., 0., 0.38, d, 4.92, 0xd6cfc2);
@@ -509,7 +511,7 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
                     6.72 + (floor - 1) as f32 * 3.6
                 };
                 s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
-                if (i == 33 || (i == 12 && floor > 0)) && side < 0. {
+                if matches!(i, 12 | 33) && side < 0. {
                     continue;
                 }
                 s.cube(wall, y, 0., 0.16, 1.92, d - 2.4, GLASS);

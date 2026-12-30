@@ -2,7 +2,10 @@
 //! stepped western edge of the courts. No inferred inscriptions or statues.
 use super::*;
 
-const RINGS: [(f32, f32); 7] = [
+// The university map and the older, less shaded image agree on 4 + 2 + 3.
+const RINGS: [(f32, f32); 9] = [
+    (-349.5, -186.3),
+    (-358.6, -169.5),
     (-349.5, -178.),
     (-349.5, -169.5),
     (-349.5, -160.8),
@@ -15,29 +18,25 @@ const LINKS: &[&[(f32, f32)]] = &[
     &[
         (-380., -204.),
         (-368., -193.),
-        (-358., -175.),
-        (-362., -165.),
+        (-365., -178.),
+        (-364., -165.),
         (-372., -155.),
         (-378., -139.),
         (-381., -121.),
         (-381., -115.),
     ],
-    &[(-381., -175.), (-373., -168.), (-362., -165.)],
+    &[(-381., -175.), (-373., -168.), (-364., -165.)],
+    &[(-365., -178.), (-354., -181.7), (-345., -181.7)],
     &[
-        (-358., -175.),
-        (-353., -179.),
-        (-348., -183.),
-        (-345., -184.),
-    ],
-    &[
-        (-358., -175.),
+        (-354., -181.7),
         (-354., -165.),
         (-352., -155.),
         (-345., -155.),
     ],
+    &[(-364., -165.), (-354., -165.)],
     &[(-386., -154.), (-372., -155.), (-361., -155.)],
-    &[(-388., -129.), (-378., -139.), (-370., -143.)],
-    &[(-345., -184.), (-345., -170.), (-342., -170.)],
+    &[(-388., -129.), (-378., -139.), (-371.1, -143.)],
+    &[(-345., -181.7), (-345., -170.), (-342., -170.)],
     &[
         (-362., -152.),
         (-362., -135.),
@@ -45,9 +44,15 @@ const LINKS: &[&[(f32, f32)]] = &[
         (-324., -119.),
         (-324., -122.),
     ],
-    &[(-288., -170.), (-269., -170.), (-256., -170.)],
-    &[(-281., -128.), (-265., -135.), (-255., -145.)],
-    &[(-278., -199.), (-264., -186.)],
+    &[
+        (-288., -170.),
+        (-279., -170.),
+        (-273., -159.),
+        (-262.5, -157.),
+        (-256., -157.),
+    ],
+    &[(-277., -123.), (-267., -136.), (-255., -145.)],
+    &[(-279., -216.), (-278., -224.)],
 ];
 
 fn spans(mut draw: impl FnMut(Vec2, Vec2)) {
@@ -109,7 +114,42 @@ fn planter(s: &mut Scene, p: Vec2, j: usize) {
     }
 }
 
+// Stone paving between the baseline and the road. Keep the gate apron
+// clear across its full width instead of planting on its centreline.
+const STREET_TREES: [f32; 7] = [-356., -347., -338., -330., -317., -306., -295.];
+fn baseline(s: &mut Scene) {
+    s.floor(-324., -118.1, 72., 7.65, 0.044, 0xc4b9a7);
+    for i in 0..=48 {
+        let x = -360. + i as f32 * 1.5;
+        let (w, t) = if i % 6 == 0 {
+            (0.21, 0x9e8270)
+        } else {
+            (0.018, 0x908979)
+        };
+        s.floor(x, -118.1, w, 7.64, 0.046, t);
+    }
+    for j in 1..10 {
+        s.floor(
+            -324.,
+            -121.94 + j as f32 * 0.76,
+            72.,
+            0.019,
+            0.047,
+            0x958c7f,
+        );
+    }
+    for (j, x) in STREET_TREES.into_iter().enumerate() {
+        let z = -117.58;
+        s.floor(x, z, 1.72, 1.72, 0.051, 0x72583f);
+        for k in [-0.83, 0.83] {
+            s.cube(x + k, 0.077, z, 0.125, 0.13, 1.77, 0xcac5b9);
+            s.cube(x, 0.077, z + k, 1.58, 0.13, 0.125, 0xcac5b9);
+        }
+        s.scaled_tree(x, z, j as i32 + 1, 1.05);
+    }
+}
 pub(super) fn build(s: &mut Scene) {
+    baseline(s);
     spans(|a, b| {
         let d = (b - a).normalize();
         let offset = d.perp();
@@ -141,7 +181,7 @@ pub(super) fn build(s: &mut Scene) {
         (-351., -192.),
         (-371., -183.),
         (-377., -179.),
-        (-377., -161.),
+        (-378., -163.),
         (-382., -148.),
         (-369., -160.),
         (-373., -134.),
@@ -151,22 +191,25 @@ pub(super) fn build(s: &mut Scene) {
         (-283., -185.),
         (-277., -180.),
         (-278., -175.),
-        (-283., -158.),
+        (-283., -157.),
         (-279., -149.),
         (-282., -139.),
         (-271., -130.),
         (-275., -122.),
         (-378., -115.),
         (-366., -115.),
-        (-353., -116.),
-        (-340., -116.),
-        (-311., -116.),
-        (-297., -116.),
     ]
     .into_iter()
     .enumerate()
     {
-        if clear(&s.walls, pt(x, z), 1.5) && grade(pt(x, z)) < 0.01 {
+        let p = pt(x, z);
+        let mut on_path = false;
+        spans(|a, b| {
+            let d = b - a;
+            let t = ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
+            on_path |= p.distance(a + d * t) < 1.6;
+        });
+        if !on_path && clear(&s.walls, p, 1.5) && grade(p) < 0.01 {
             s.scaled_tree(x, z, (i % 9) as i32, 0.91);
         }
     }
@@ -176,7 +219,7 @@ pub(super) fn build(s: &mut Scene) {
         let b: Vec2 = segment[1].into();
         let u = (b - a).normalize().perp();
         for side in [-1., 1.] {
-            let off = u * side * 2.11;
+            let off = u * side * 1.66;
             let e = u * 0.094;
             s.quad(
                 [a + off - e, b + off - e, b + off + e, a + off + e].map(|q| xyz(q, 0.041)),
@@ -186,15 +229,21 @@ pub(super) fn build(s: &mut Scene) {
         }
     }
 }
+// Fan out from the roundabout, bow towards Sirui Road, then sweep
+// back towards the canteen. The two curved edges are one walk.
 pub(super) const EAST: &[(f32, f32)] = &[
-    (-250., -129.),
-    (-265., -135.),
-    (-268., -147.),
-    (-269., -158.),
-    (-269., -169.),
-    (-268., -177.),
-    (-264., -186.),
-    (-257., -196.),
+    (-277., -123.),
+    (-272., -129.),
+    (-267., -136.),
+    (-263., -146.),
+    (-262.5, -157.),
+    (-262., -166.),
+    (-262., -175.),
+    (-263.5, -184.),
+    (-266., -193.),
+    (-272., -202.),
+    (-277., -210.),
+    (-279., -216.),
 ];
 pub(super) fn map(mid: Vec2, k: f32) {
     spans(|p, q| {
@@ -206,5 +255,39 @@ pub(super) fn map(mid: Vec2, k: f32) {
         let q = mid + Vec2::from(p) * k;
         draw_circle(q.x, q.y, 2.45 * k, c(STONE));
         draw_circle(q.x, q.y, 1.68 * k, c(HEDGE));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paving_and_tree_pits_leave_the_court_entries_open() {
+        let s = world();
+        for (a, b) in [
+            (pt(-324., -125.), pt(-324., -112.)),
+            (pt(-345., -170.), pt(-339., -170.)),
+            (pt(-290., -170.), pt(-279., -170.)),
+        ] {
+            for j in 0..=30 {
+                let p = a.lerp(b, j as f32 / 30.);
+                assert!(clear(&s.walls, p, 0.54), "entry obstructed at {p:?}");
+            }
+        }
+        for (i, &p) in RINGS.iter().enumerate() {
+            let p = Vec2::from(p);
+            assert!(!clear(&s.walls, p, 0.12));
+            for &q in &RINGS[..i] {
+                assert!(p.distance(q.into()) > 4.9);
+            }
+            spans(|a, b| {
+                let d = b - a;
+                let t = ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
+                assert!(
+                    p.distance(a + d * t) > 3.45,
+                    "path overlaps planter at {p:?}"
+                );
+            });
+        }
     }
 }

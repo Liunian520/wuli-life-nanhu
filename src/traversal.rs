@@ -2643,8 +2643,13 @@ mod tests {
     fn zhiyuan_outside_flight_reaches_food_and_returns_without_jumps() {
         let s = world();
         for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
-            let start = pt(-388.3, -98.);
-            let landing = pt(-388.3, -81.);
+            let start = pt(-393.3, -82.);
+            let portico = pt(-389.58, -82.);
+            let turn = pt(-389.58, -96.6);
+            let across = pt(-386.86, -96.6);
+            let landing = pt(-386.86, -87.55);
+            let door = pt(-383., -87.55);
+            let side = pt(-383., -81.);
             let aisle = pt(-354., -81.);
             let counter = pt(-354., -88.7);
             let mut g = Game {
@@ -2667,7 +2672,12 @@ mod tests {
                     g.h
                 );
             };
-            for stop in [landing, aisle, counter] {
+            walk(&mut g, portico);
+            for stop in [turn, across] {
+                walk(&mut g, stop);
+                assert!((g.h - 2.565).abs() < 0.04, "{:?} {}", g.p, g.h);
+            }
+            for stop in [landing, door, side, aisle, counter] {
                 walk(&mut g, stop);
                 assert!((g.h - 5.13).abs() < 0.04, "{:?} {}", g.p, g.h);
             }
@@ -2678,10 +2688,16 @@ mod tests {
                 ..Default::default()
             };
             assert!(!matches!(below.nearby(), Some(life::Service::Food(_))));
-            for stop in [aisle, landing, start] {
+            for stop in [aisle, side, door, landing, across, turn, portico, start] {
                 walk(&mut g, stop);
             }
             assert!(g.h.abs() < 0.08);
+            for z in [-75.15, -70.85] {
+                g.p = pt(-393.3, z);
+                walk(&mut g, pt(-383.5, z));
+                assert!(g.h.abs() < 0.08);
+                walk(&mut g, pt(-393.3, z));
+            }
         }
     }
     #[test]
