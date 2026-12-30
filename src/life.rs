@@ -385,13 +385,9 @@ fn exercise(s: &mut Scene) {
             s.oval(p.x, y, p.y + sign * 41.5, w, w, color);
         }
     }
-    s.floor(p.x, p.y, 58., 113., 0.061, CREAM);
-    s.floor(p.x, p.y, 57.6, 112.6, 0.066, 0x477c5d);
-    s.floor(p.x, p.y, 58., 0.15, 0.071, CREAM);
-    s.oval(p.x, 0.073, p.y, 9., 9., CREAM);
-    s.oval(p.x, 0.076, p.y, 8.8, 8.8, 0x477c5d);
-    // 2-story white sports pavilion & equipment clubhouse on north-east corner of track (nh_courts_hui_1to1.png).
-    let pav = pt(56., -38.);
+    sports::hui_pitch(s);
+    // The light roof is beside the northernmost tennis courts, west of the oval.
+    let pav = pt(-62., -46.);
     let pav_world = FIELD + Vec2::from_angle(FIELD_ANGLE).rotate(pav);
     s.oriented_wall(pav_world, FIELD_ANGLE, 11.5, 24.);
     s.cube(pav.x, 3.8, pav.y, 11.5, 7.6, 24., 0x244860);
@@ -404,18 +400,6 @@ fn exercise(s: &mut Scene) {
     }
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
-    for x in sports::enclosures::HUI {
-        let z = sports::enclosures::HUI_Z;
-        s.floor(x, z, 24., 42., 0.013, 0xb36146);
-        s.floor(x, z, 15., 28., 0.017, CREAM);
-        s.floor(x, z, 14.7, 27.7, 0.021, 0x548296);
-        s.floor(x, z, 15., 0.13, 0.025, CREAM);
-        for side in [-1., 1.] {
-            s.floor(x, z + side * 11., 5., 5.8, 0.025, 0xc36d4e);
-            s.cube(x, 1.6, z + side * 13., 0.13, 3.2, 0.13, CREAM);
-            sports::enclosures::hoop(s, x, z, side);
-        }
-    }
     for (x, z, q, w) in [
         (-405., 109., -252., 109.),
         (-451., 322., -255., 322.),
@@ -428,6 +412,8 @@ fn exercise(s: &mut Scene) {
 // Street-facing opening. Local +Z points towards the pavement, and the
 // counter is set back far enough for the follow camera to come inside.
 mod frontage;
+mod zhiyuan_hall;
+pub(crate) use zhiyuan_hall::stair_map;
 fn room(s: &mut Scene, i: usize, tint: u32) {
     let p = PLACES[i];
     let is_hall = DINING_HALLS.contains(&i);
@@ -456,15 +442,19 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
         let upper = if is_hall { top } else { 1.08 };
         // The west terrace of Yue is open in front of the upper gallery.
         let lower = if i == 33 { upper - 3.6 } else { upper };
-        s.cube(
-            0.,
-            5.12 + (lower) * 0.5,
-            0.,
-            w,
-            lower,
-            d,
-            if is_hall { 0xc6bfac } else { IRON },
-        );
+        if i == 12 {
+            zhiyuan_hall::upper(s, p);
+        } else {
+            s.cube(
+                0.,
+                5.12 + (lower) * 0.5,
+                0.,
+                w,
+                lower,
+                d,
+                if is_hall { 0xc6bfac } else { IRON },
+            );
+        }
         if i == 33 {
             let setback = 2.3;
             s.cube(setback * 0.5, 10.52, 0., w - setback, 3.6, d, 0xc6bfac);
@@ -519,7 +509,7 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
                     6.72 + (floor - 1) as f32 * 3.6
                 };
                 s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
-                if i == 33 && side < 0. {
+                if (i == 33 || (i == 12 && floor > 0)) && side < 0. {
                     continue;
                 }
                 s.cube(wall, y, 0., 0.16, 1.92, d - 2.4, GLASS);
@@ -632,12 +622,13 @@ fn counter(s: &mut Scene, x: f32, z: f32, w: f32, name: &str, tint: u32) {
     s.cube(x, 1.93, z - 0.03, w + 0.05, 0.13, 0.95, 0xaaa99c);
     s.cube(x, 1.85, z + 0.19, w - 0.2, 0.06, 0.13, LAMP);
     for a in [-1., 1.] {
+        let post = if s.origin.y > 0. { 3.37 } else { 4.62 };
         s.cube(
             x + a * (w * 0.5 - 0.13),
-            2.32,
+            post * 0.5,
             z,
             0.19,
-            4.62,
+            post,
             0.92,
             0xbbac91,
         );
@@ -982,22 +973,24 @@ fn gate(s: &mut Scene, idx: usize) {
     let p = PLACES[idx];
     s.yaw = if idx == 36 { PI * 0.5 } else { -PI * 0.5 };
     s.origin = xyz(p.center, 0.);
+    let offset = if idx == 38 { 6.66 } else { 8.6 };
     for side in [-1., 1.] {
-        s.cube(8.6 * side, 2.5, 0., 1.48, 5., 2.25, 0x8a827b);
-        s.cube(8.6 * side, 4.84, 0., 1.66, 0.24, 2.53, CREAM);
-        s.cube(8.6 * side, 2.61, 1.17, 0.15, 3.58, 0.13, LAMP);
-        s.wall(p.center.x, p.center.y + side * 8.6, 2.25, 1.48);
+        s.cube(offset * side, 2.5, 0., 1.48, 5., 2.25, 0x8a827b);
+        s.cube(offset * side, 4.84, 0., 1.66, 0.24, 2.53, CREAM);
+        s.cube(offset * side, 2.61, 1.17, 0.15, 3.58, 0.13, LAMP);
+        s.wall(p.center.x, p.center.y + side * offset, 2.25, 1.48);
     }
-    s.cube(0., 5.25, 0., 20.5, 1., 2., 0x565e5b);
-    s.cube(0., 5.86, 0., 21.5, 0.21, 2.36, 0xb0a391);
+    s.cube(0., 5.25, 0., offset * 2. + 3.3, 1., 2., 0x565e5b);
+    s.cube(0., 5.86, 0., offset * 2. + 4.3, 0.21, 2.36, 0xb0a391);
     s.board(p.name, vec3(0., 5.26, 1.03), 7.4, 0.96, JADE);
     s.yaw = 0.;
     s.origin = Vec3::ZERO;
 }
 fn avenue(s: &mut Scene) {
-    for (a, b, w) in [(380., 419., 16.), (419., 610., 11.), (-607., -529., 10.)] {
+    for (a, b, w) in [(380., 419., 16.), (419., 610., 11.)] {
         campus::road(s, pt(a, 94.), pt(b, 94.), w);
     }
+    campus::road(s, pt(-607., 87.), pt(-529., 87.), 10.);
     for side in [-1., 1.] {
         let z = 94. - side * 9.;
         s.floor(515., z, 168., 7., 0.033, PAVING);
@@ -1102,9 +1095,11 @@ impl Game {
             || self.wildlife.watching
             || self.motion.climbing()
             || self.vy != 0.
-            || (self.h - traversal::surface_height(self.p, 99.)).abs() > 0.42
         {
             return None;
+        }
+        if (self.h - traversal::surface_height(self.p, 99.)).abs() > 0.42 {
+            return zhiyuan_hall::at_counter(self);
         }
         if let Some(activity) = self.activity_service() {
             return Some(activity);

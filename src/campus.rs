@@ -10,9 +10,11 @@ pub(crate) use beds::export_beds;
 pub(crate) mod features;
 pub(crate) mod labs;
 mod landscape;
+mod pocket;
 mod roads;
 pub(crate) mod terraces;
 mod verges;
+pub(crate) mod wenxi;
 pub(crate) use roads::DACHUANG;
 pub(crate) use roads::crosswalks;
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,7 +57,13 @@ pub(super) fn road(s: &mut Scene, a: Vec2, b: Vec2, w: f32) {
         s,
         a - d * w * 0.51,
         b + d * w * 0.51,
-        w + if foot { 0.48 } else { 4.4 },
+        w + if foot {
+            0.48
+        } else if a.y == 87. && a.x <= -480. {
+            3.
+        } else {
+            4.4
+        },
         0.008,
         if foot { 0x8e8a7e } else { STONE },
     );
@@ -120,7 +128,7 @@ fn network(s: &mut Scene) {
         s,
         11.,
         &[
-            (-529., 94.),
+            (-529., 87.),
             (-480., 87.),
             (-395., 87.),
             (-250., 87.),
@@ -245,15 +253,16 @@ fn districts(s: &mut Scene) {
     // The former court at (328,-340) overlapped the entrance roundabout.
     // The later overhead view shows three rows by Zhiyuan, the north one shorter.
     for (x, z, count) in sports::enclosures::ZHI {
-        s.floor(x, z, 18. * count as f32, 32., 0.015, 0x587472);
+        s.floor(x, z, 18. * count as f32, 32., 0.015, 0x476798);
         for j in 0..count {
             let x = x + (j as f32 - (count - 1) as f32 * 0.5) * 18.;
             s.floor(x, z, 15., 28., 0.016, LINE);
-            s.floor(x, z, 14.7, 27.7, 0.018, 0x406965);
+            s.floor(x, z, 14.7, 27.7, 0.018, 0x3d9587);
+            s.oval(x, 0.021, z, 1.91, 1.91, LINE);
+            s.oval(x, 0.022, z, 1.8, 1.8, 0xd5b48c);
             s.floor(x, z, 14.8, 0.12, 0.024, LINE);
             for j in [-1., 1.] {
-                s.floor(x, z + 11. * j, 5., 5.7, 0.023, 0xa76452);
-                s.cube(x, 1.65, z + 13. * j, 0.14, 3.3, 0.14, 0xd8dedc);
+                s.floor(x, z + 11. * j, 5., 5.7, 0.023, 0xb9574d);
                 sports::enclosures::hoop(s, x, z, j);
             }
         }
@@ -308,8 +317,6 @@ fn grounds(s: &mut Scene) {
         (302., -242., 122., 59., 32),
         (295., -350., 64., 38., 52),
         (361., -264., 79., 47., 53),
-        (-274., -169., 10., 50., 26),
-        (-377., -156., 11., 39., 22),
         (-411., -242., 75., 26., 19),
         (-156., -329., 91., 25., 88),
         (148., -332., 90., 25., 81),
@@ -321,7 +328,7 @@ fn grounds(s: &mut Scene) {
     ] {
         let skipped = match (x, z) {
             (302., -242.) => 9 + 16 + 15 + 14 + 28 + 17,
-            (-411., -242.) => 42,
+            (-411., -242.) => 42 + 26 + 22,
             _ => 0,
         };
         for _ in 0..skipped {
@@ -429,9 +436,8 @@ pub(crate) fn world_stage_terrain() -> Scene {
     let mut s = Scene::stage();
     // The square spans the cut-out between these four turf panels.
     // Its own paving contains the openings below street level.
-    for (a, b) in [(-1600., -210.), (-64., 1600.)] {
-        s.floor(0., (a + b) * 0.5, 3200., b - a, -0.021, GRASS);
-    }
+    s.floor(0., -905., 3200., 1390., -0.021, GRASS);
+    wenxi::turf(&mut s);
     for side in [-1., 1.] {
         s.floor(
             side * (1600. + 73.5) * 0.5,
@@ -445,6 +451,8 @@ pub(crate) fn world_stage_terrain() -> Scene {
     terraces::turf(&mut s);
     network(&mut s);
     districts(&mut s);
+    wenxi::build(&mut s);
+    pocket::build(&mut s);
     s
 }
 pub(crate) fn world_stage_landmarks(s: &mut Scene) {
@@ -496,8 +504,8 @@ fn precincts(s: &mut Scene) {
         ((-255., 692.), (-255., 733.), 9.),
         ((344., 715.), (344., 767.), 8.),
         ((249., 728.), (249., 765.), 10.),
-        ((-609., -177.), (-493., 94.), 6.),
-        ((-516., 98.), (-563., 297.), 9.),
+        ((-609., -177.), (-496., 87.), 6.),
+        ((-516., 110.7), (-563., 297.), 9.),
         ((-563., 297.), (-551., 405.), 9.),
         ((-551., 405.), (-473., 688.), 9.),
         ((-608., -238.), (-291., -284.), 7.),

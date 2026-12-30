@@ -1,6 +1,8 @@
 //! Southwest campus, fitted to the west face of panorama 56889 and the site plan.
 use super::*;
 pub(crate) mod enclosures;
+mod hui;
+pub(crate) use hui::pitch as hui_pitch;
 pub(crate) mod field;
 mod gym;
 mod stands;

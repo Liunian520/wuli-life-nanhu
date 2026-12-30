@@ -2640,6 +2640,74 @@ mod tests {
         }
     }
     #[test]
+    fn zhiyuan_outside_flight_reaches_food_and_returns_without_jumps() {
+        let s = world();
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            let start = pt(-388.3, -98.);
+            let landing = pt(-388.3, -81.);
+            let aisle = pt(-354., -81.);
+            let counter = pt(-354., -88.7);
+            let mut g = Game {
+                mode,
+                p: start,
+                ..Default::default()
+            };
+            let walk = |g: &mut Game, target: Vec2| {
+                let delta = target - g.p;
+                g.face = delta.x.atan2(-delta.y);
+                let n = (delta.length() * 60. / 4.2).round() as usize;
+                for i in (0..n).step_by(15) {
+                    g.nearby_solids(&s);
+                    advance(g, (n - i).min(15), 4.2, false);
+                }
+                assert!(
+                    g.p.distance(target) < 0.16,
+                    "{target:?}, got {:?}, y={}",
+                    g.p,
+                    g.h
+                );
+            };
+            for stop in [landing, aisle, counter] {
+                walk(&mut g, stop);
+                assert!((g.h - 5.13).abs() < 0.04, "{:?} {}", g.p, g.h);
+            }
+            assert!(matches!(g.nearby(), Some(life::Service::Food(_))));
+            let below = Game {
+                p: counter,
+                mode,
+                ..Default::default()
+            };
+            assert!(!matches!(below.nearby(), Some(life::Service::Food(_))));
+            for stop in [aisle, landing, start] {
+                walk(&mut g, stop);
+            }
+            assert!(g.h.abs() < 0.08);
+        }
+    }
+    #[test]
+    fn wenxi_keeps_the_campus_on_both_sides_of_the_cut_connected() {
+        let s = world();
+        let mut g = Game::default();
+        for p in [pt(-450., 94.), pt(-451., 107.6), pt(-415., 101.)] {
+            g.p = p;
+            g.nearby_solids(&s);
+            assert!(!fits(&g.motion.solids, p, 0., Stance::Stand, 0.), "{p:?}");
+        }
+        assert!(!clear(&s.walls, pt(-451., 100.), 0.4));
+        for (a, b) in [
+            (pt(-504., 87.), pt(-402., 87.)),
+            (pt(-402., 87.), pt(-406., 111.)),
+            (pt(-406., 111.), pt(-497., 111.)),
+            (pt(-345., -184.), pt(-345., -170.)),
+            (pt(-345., -170.), pt(-341., -170.)),
+        ] {
+            for i in 0..=120 {
+                let p = a.lerp(b, i as f32 / 120.);
+                assert!(clear(&s.walls, p, 0.43), "{p:?}");
+            }
+        }
+    }
+    #[test]
     fn stairways_reach_the_raised_doors_from_both_squares() {
         let s = world();
         for (side, x) in [

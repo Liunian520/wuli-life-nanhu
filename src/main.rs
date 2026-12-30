@@ -2225,6 +2225,7 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
     library::map_footprint(mid, k);
     sports::map(mid, k);
     sports::enclosures::map(mid, k);
+    campus::wenxi::map(mid, k, false);
     if g.map {
         life::parking::map(mid, k, false);
         let a = mid + pt(-532., 726.) * k;

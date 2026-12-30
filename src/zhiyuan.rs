@@ -79,7 +79,7 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     place("智园9舍", -419., -221., 64.0, 19.0, -0.19),
     place("智园10舍", -442., -176., 51.0, 18.0, -0.19),
     place("智园11舍", -460., -135., 49.0, 17.0, -0.19),
-    place("智苑食堂", -357., -81., 70., 46., 0.0),
+    place("智苑食堂", -354., -81., 63., 46., 0.0),
     place("教育超市", -450.0, 50.0, 57.0, 17.0, -0.19),
     place("慧园1舍", -476., 189.9, 63.7, 17., -0.19),
     place("慧园2舍", -484., 229.7, 64.6, 17.7, -0.19),
@@ -107,7 +107,7 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     place("多多驿站", 158., 308., 52., 16., 0.),
     place("文荟东门", 416., 94., 0., 0., 0.),
     place("东门美食街", 485., 94., 0., 0., 0.),
-    place("文荟西门", -504., 94., 0., 0., 0.),
+    place("文荟西门", -504., 87., 0., 0., 0.),
     // South wings. The north wings and returns use the same reference
     // frame as the entrances in residence::zhiyuan_court.
     place("智园12舍", -283.1, -52.8, 46.8, 18.4, 0.0),
@@ -336,6 +336,9 @@ pub fn build(s: &mut Scene) {
     campus::road(s, pt(-396., -52.), pt(-312., -52.), 5.6);
     for z in [-90., -68., -44., -24., -4., 18., 44., 62.] {
         for x in [-404., -389.] {
+            if x == -389. && (-98. ..=-64.).contains(&z) {
+                continue;
+            }
             let p = pt(x, z);
             if clear(&s.walls, p, 2.)
                 && !s.roads.iter().any(|r| {
@@ -563,7 +566,7 @@ pub fn draw_map(g: &Game, s: &Scene, font: &Font, mid: Vec2, k: f32) {
             draw_line(a.x, a.y, b.x, b.y, road.width * t, c(0xefeada));
         }
     }
-    let avenue = o + pt(-520., 92.) * t;
+    let avenue = o + pt(-520., 87.) * t;
     label(
         font,
         "理工大道",
@@ -581,6 +584,7 @@ pub fn draw_map(g: &Game, s: &Scene, font: &Font, mid: Vec2, k: f32) {
     }
     let court = o + pt(-324., -170.) * t;
     sports::enclosures::zhi_map(o, t);
+    campus::wenxi::map(o, t, true);
     life::parking::map(o, t, true);
     label(font, "球场", court.x, court.y + 5., 14, WHITE, true);
     // East-facing markers distinguish the gate from the number over the court.

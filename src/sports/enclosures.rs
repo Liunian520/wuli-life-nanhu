@@ -4,8 +4,6 @@ use super::*;
 
 pub(crate) const ZHI: [(f32, f32, i32); 3] =
     [(-315., -202., 3), (-315., -170., 3), (-324., -138., 4)];
-pub(crate) const HUI: [f32; 4] = [-360., -331., -302., -273.];
-pub(crate) const HUI_Z: f32 = 364.;
 const BEND: f32 = 41.5;
 const OUTER: f32 = 47.5;
 const NET: u32 = 0x246356;
@@ -34,20 +32,6 @@ fn zhi(mut span: impl FnMut(Vec2, Vec2)) {
     span(pt(right, ZHI[1].1 + PATH), pt(right, bottom));
 }
 
-fn hui(mut span: impl FnMut(Vec2, Vec2)) {
-    let west = HUI[0] - 12.;
-    let east = HUI[3] + 12.;
-    let mid = (west + east) * 0.5;
-    for side in [-1., 1.] {
-        let z = HUI_Z + side * 21.;
-        span(pt(west, z), pt(mid - PATH, z));
-        span(pt(mid + PATH, z), pt(east, z));
-        for x in [west, east] {
-            span(pt(x, HUI_Z + side * PATH), pt(x, z));
-        }
-    }
-}
-
 // Start and finish every curve at the exact gate jamb, rather than
 // dropping a whole panel when just its midpoint is inside the opening.
 fn oval(end: f32, r: f32, gap: f32, mut span: impl FnMut(Vec2, Vec2)) {
@@ -66,9 +50,26 @@ fn oval(end: f32, r: f32, gap: f32, mut span: impl FnMut(Vec2, Vec2)) {
     }
 }
 
+// The track sits inside the compound. Do not run pickets around the red oval.
+// Keep the four paths and let the western straight follow the tennis apron.
 fn hui_track(mut span: impl FnMut(Vec2, Vec2)) {
-    let world = |p| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(p);
-    oval(BEND, OUTER, 3.5, |a, b| span(world(a), world(b)));
+    let point = |x, z| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(pt(x, z));
+    for u in [-1., 1.] {
+        for v in [-1., 1.] {
+            let p = |x: f32, z: f32| point(u * x, v * z);
+            let edge = if u < 0. { 75. } else { 56. };
+            let corners = [
+                p(OUTER, 3.5),
+                p(OUTER, edge),
+                p(35., 79.),
+                p(17., 89.),
+                p(3.5, 89.),
+            ];
+            for ab in corners.windows(2) {
+                span(ab[0], ab[1]);
+            }
+        }
+    }
 }
 
 fn stadium(mut span: impl FnMut(Vec2, Vec2)) {
@@ -77,47 +78,45 @@ fn stadium(mut span: impl FnMut(Vec2, Vec2)) {
     });
 }
 
-fn panel(s: &mut Scene, a: Vec2, b: Vec2, high: bool) {
+#[derive(Clone, Copy, PartialEq)]
+enum Fence {
+    Stadium,
+    Basketball,
+    Tennis,
+    Track,
+}
+
+fn panel(s: &mut Scene, a: Vec2, b: Vec2, style: Fence) {
     let delta = b - a;
     let len = delta.length();
-    let height = if high { 4. } else { 1.5 };
+    // Only the main stadium has a low guard along the inner concourse.
+    let (height, base, post, mesh, pitch) = match style {
+        Fence::Stadium => (1.5, 0.16, FRAME, NET, 3.7),
+        Fence::Basketball => (4., 0.21, 0x20383a, 0x415452, 3.18),
+        Fence::Tennis => (4.35, 0.29, 0x48625e, 0x637776, 3.4),
+        Fence::Track => (3.25, 0.15, 0x34524b, 0x586e65, 3.55),
+    };
     s.origin = xyz(a.lerp(b, 0.5), 0.);
     s.yaw = delta.y.atan2(delta.x);
-    s.oriented_wall(s.origin.xz(), s.yaw, len, 0.14);
-    s.collider(Vec3::Y * (height * 0.5), vec3(len, height, 0.135));
-    // The panel already owns the volume. Don't insert a physics shape
-    // per strand, or stack colliders at each welded joint.
+    let depth = if style == Fence::Stadium { 0.14 } else { 0.224 };
+    s.oriented_wall(s.origin.xz(), s.yaw, len, depth);
+    s.collider(Vec3::Y * (height * 0.5), vec3(len, height, depth));
     let saved = s.solids.take();
-    let bays = (len / 3.7).ceil() as usize;
+    let bays = (len / pitch).ceil() as usize;
     let width = len / bays as f32;
     let half = len * 0.5;
-    for j in 0..=bays {
-        let x = j as f32 * width - half;
-        s.cube(x, 0.12, 0., 0.23, 0.24, 0.23, 0xb6b3a5);
-        s.cube(x, height * 0.5, 0., 0.105, height + 0.04, 0.105, FRAME);
-        s.cube(x, height + 0.04, 0., 0.135, 0.08, 0.135, TRIM);
-    }
-    for y in [0.16, height * 0.51, height - 0.045] {
-        s.cube(0., y, 0., len, 0.073, 0.082, FRAME);
-    }
-    // Thin crossed strips form an open diamond mesh. Clip each diagonal
-    // to its panel so it never stretches across an entrance.
     let wire =
-        |s: &mut Scene, p: Vec3, q: Vec3, d: Vec3| s.face([p - d, p + d, q + d, q - d], c(NET));
-    if high {
-        let mut offset = -half - height + 0.16;
-        while offset < half {
-            let lo = (-half - offset).max(0.16);
-            let hi = (half - offset).min(height - 0.045);
-            if hi > lo {
-                for k in [-1., 1.] {
-                    let point = |y| vec3(k * (offset + y), y, 0.);
-                    wire(s, point(lo), point(hi), vec3(0.011, -k * 0.011, 0.));
-                }
-            }
-            offset += 0.27;
+        |s: &mut Scene, p: Vec3, q: Vec3, d: Vec3| s.face([p - d, p + d, q + d, q - d], c(mesh));
+    if style == Fence::Stadium {
+        for j in 0..=bays {
+            let x = j as f32 * width - half;
+            s.cube(x, 0.12, 0., 0.23, 0.24, 0.23, 0xb6b3a5);
+            s.cube(x, height * 0.5, 0., 0.105, height + 0.04, 0.105, FRAME);
+            s.cube(x, height + 0.04, 0., 0.135, 0.08, 0.135, TRIM);
         }
-    } else {
+        for y in [0.16, height * 0.51, height - 0.045] {
+            s.cube(0., y, 0., len, 0.073, 0.082, FRAME);
+        }
         let n = (len / 0.17).ceil() as usize;
         for i in 1..n {
             let x = len * i as f32 / n as f32 - half;
@@ -128,6 +127,44 @@ fn panel(s: &mut Scene, a: Vec2, b: Vec2, high: bool) {
                 Vec3::X * 0.017,
             );
         }
+    } else {
+        // A shallow continuous kerb with a gap below the lower pipe.
+        let curb = base - 0.063;
+        s.cube(0., curb * 0.5, 0., len, curb, depth, 0xa7a59c);
+        s.cube(0., curb, 0., len, 0.024, depth + 0.02, 0xcbc9bc);
+        let mid = base + (height - base) * 0.5;
+        for j in 0..=bays {
+            let x = j as f32 * width - half;
+            let r = if j == 0 || j == bays { 0.056 } else { 0.041 };
+            s.rod(
+                vec3(x, curb, 0.),
+                vec3(x, height + 0.035, 0.),
+                r,
+                r,
+                post,
+                7,
+            );
+            for y in [base, mid, height - 0.04] {
+                s.cube(x, y, 0., r * 2.32, 0.076, r * 2.32, post);
+            }
+        }
+        for y in [base, mid, height - 0.04] {
+            s.rod(vec3(-half, y, 0.), vec3(half, y, 0.), 0.03, 0.03, post, 6);
+        }
+        // Clip fine diagonals to the frame. The mesh is open from either side,
+        // including in reflections and the low-detail renderer.
+        let mut offset = -half - height + base;
+        while offset < half {
+            let lo = (-half - offset).max(base);
+            let hi = (half - offset).min(height - 0.04);
+            if hi > lo {
+                for k in [-1., 1.] {
+                    let point = |y| vec3(k * (offset + y), y, 0.);
+                    wire(s, point(lo), point(hi), vec3(0.0021, -k * 0.0021, 0.));
+                }
+            }
+            offset += 0.105;
+        }
     }
     s.solids = saved;
     s.origin = Vec3::ZERO;
@@ -136,7 +173,59 @@ fn panel(s: &mut Scene, a: Vec2, b: Vec2, high: bool) {
 
 pub(crate) fn hoop(s: &mut Scene, x: f32, z: f32, side: f32) {
     let board = z + side * 12.8;
-    s.cube(x, 3.35, board, 1.85, 1.2, 0.13, 0xb1bdbe);
+    // Paint the two arcs on the playing side of the baseline.
+    for (arc_z, radius) in [(12.43, 6.75), (8.2, 1.8)] {
+        let edge = |i, d| {
+            let a = i as f32 * PI / 24.;
+            vec3(x + a.cos() * d, 0.036, z + side * (arc_z - a.sin() * d))
+        };
+        for i in 0..24 {
+            s.face(
+                [
+                    edge(i, radius - 0.049),
+                    edge(i, radius + 0.049),
+                    edge(i + 1, radius + 0.049),
+                    edge(i + 1, radius - 0.049),
+                ],
+                c(0xf1f2e8),
+            );
+        }
+    }
+    for k in [-1., 1.] {
+        s.floor(
+            x + k * 6.75,
+            z + side * 13.215,
+            0.097,
+            1.57,
+            0.036,
+            0xf1f2e8,
+        );
+    }
+    let back = z + side * 14.25;
+    let green = 0x218467;
+    s.cube(x, 0.32, back, 1.04, 0.64, 1.29, green);
+    s.cube(x, 1.73, back, 0.28, 2.94, 0.3, green);
+    s.rod(
+        vec3(x, 3.16, back),
+        vec3(x, 3.43, board),
+        0.103,
+        0.103,
+        green,
+        6,
+    );
+    for k in [-1., 1.] {
+        s.rod(
+            vec3(x, 2.68, back),
+            vec3(x + k * 0.74, 3.31, board),
+            0.037,
+            0.037,
+            green,
+            5,
+        );
+        s.cube(x + k * 0.895, 3.35, board, 0.055, 1.2, 0.094, green);
+        s.cube(x, 3.35 + k * 0.57, board, 1.85, 0.06, 0.094, green);
+    }
+    s.cube(x, 3.35, board, 1.79, 1.10, 0.075, GLASS);
     for k in [-1., 1.] {
         s.cube(
             x + k * 0.29,
@@ -171,12 +260,16 @@ pub(crate) fn hoop(s: &mut Scene, x: f32, z: f32, side: f32) {
     }
 }
 pub(super) fn stadium_rail(s: &mut Scene) {
-    oval(field::END, field::RAIL, 3.5, |a, b| panel(s, a, b, false));
+    oval(field::END, field::RAIL, 3.5, |a, b| {
+        panel(s, a, b, Fence::Stadium)
+    });
 }
 pub(crate) fn build(s: &mut Scene) {
-    zhi(|a, b| panel(s, a, b, true));
-    hui(|a, b| panel(s, a, b, true));
-    hui_track(|a, b| panel(s, a, b, false));
+    hui::build(s);
+    zhi(|a, b| panel(s, a, b, Fence::Basketball));
+    hui::south_fence(|a, b| panel(s, a, b, Fence::Basketball));
+    hui::tennis_fence(|a, b| panel(s, a, b, Fence::Tennis));
+    hui_track(|a, b| panel(s, a, b, Fence::Track));
 }
 
 fn line(mid: Vec2, k: f32) -> impl FnMut(Vec2, Vec2) {
@@ -205,12 +298,9 @@ pub(crate) fn zhi_map(mid: Vec2, k: f32) {
 }
 pub(crate) fn map(mid: Vec2, k: f32) {
     zhi_map(mid, k);
-    for x in HUI {
-        let p = mid + pt(x, HUI_Z) * k;
-        draw_rectangle(p.x - 12. * k, p.y - 21. * k, 24. * k, 42. * k, c(0xb36146));
-        draw_rectangle(p.x - 7.5 * k, p.y - 14. * k, 15. * k, 28. * k, c(0x548296));
-    }
-    hui(line(mid, k));
+    hui::map(mid, k);
+    hui::south_fence(line(mid, k));
+    hui::tennis_fence(line(mid, k));
     let d = Vec2::from_angle(life::FIELD_ANGLE).perp() * BEND;
     let p = mid + (life::FIELD - d) * k;
     let q = mid + (life::FIELD + d) * k;
@@ -232,8 +322,9 @@ mod tests {
         let s = world();
         let mut spans = vec![];
         zhi(|a, b| spans.push((a, b, 4.)));
-        hui(|a, b| spans.push((a, b, 4.)));
-        hui_track(|a, b| spans.push((a, b, 1.5)));
+        hui::south_fence(|a, b| spans.push((a, b, 4.)));
+        hui::tennis_fence(|a, b| spans.push((a, b, 4.35)));
+        hui_track(|a, b| spans.push((a, b, 3.25)));
         stadium(|a, b| spans.push((a, b, 1.5)));
         for (a, b, height) in spans {
             let p = a.lerp(b, 0.5);
@@ -261,6 +352,10 @@ mod tests {
             pt(-324., -122.),
             pt(-288., -170.),
             pt(-342., -170.),
+            pt(-316.5, 331.),
+            pt(-316.5, 391.),
+            pt(-398.5, 331.),
+            pt(-398.5, 391.),
             pt(-316.5, 343.),
             pt(-316.5, 385.),
             pt(-372., 364.),

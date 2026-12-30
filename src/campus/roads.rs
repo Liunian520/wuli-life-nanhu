@@ -498,17 +498,7 @@ pub(super) fn districts(s: &mut Scene) {
         ],
     );
     chain(s, 5., &[(188., 322.), (254., 322.)]);
-    chain(
-        s,
-        4.4,
-        &[
-            (-250., -129.),
-            (-265., -135.),
-            (-269., -158.),
-            (-268., -177.),
-            (-257., -196.),
-        ],
-    );
+    chain(s, 4.4, pocket::EAST);
     chain(s, 5., &[(254., 231.), (188., 231.)]);
     // Southwest: separate the parking aisle from the road beneath the bridges.
     chain(
