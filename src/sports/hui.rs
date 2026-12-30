@@ -150,7 +150,87 @@ fn approach_length(n: i32) -> f32 {
         _ => 13.,
     }
 }
-const NORTH_WALK: f32 = TOP - 4.;
+pub(super) const NORTH_WALK: f32 = TOP - 4.;
+pub(super) const GATE_HALF: f32 = 1.85;
+
+// The film shows a barred gate between two light posts, just south of
+// the building. Park the leaves open for play. The swing is approximate.
+fn apron_gate(s: &mut Scene) {
+    for sign in [-1., 1.] {
+        let post_z = NORTH_WALK + sign * GATE_HALF;
+        let post = vec3(APRON, 1.38, post_z);
+        let leaf_z = post_z - sign * 0.22;
+        let length = GATE_HALF - 0.21;
+        let x = APRON + length * 0.5;
+        let frame = 0x314e46;
+        s.oriented_wall(field(post.xz()), life::FIELD_ANGLE, 0.44, 0.44);
+        s.cube(post.x, post.y, post.z, 0.44, 2.76, 0.44, 0xb4ccd0);
+        s.cube(APRON, 0.17, post_z, 0.49, 0.34, 0.49, 0x757f78);
+        s.cube(APRON, 2.76, post_z, 0.5, 0.11, 0.5, 0xd4ded9);
+        // A single collision panel per leaf, with gaps between the bars.
+        s.oriented_wall(field(pt(x, leaf_z)), life::FIELD_ANGLE, length, 0.105);
+        s.collider(vec3(x, 1.09, leaf_z), vec3(length, 2.1, 0.105));
+        let saved = s.solids.take();
+        for i in 0..=8 {
+            let width = if i == 0 || i == 8 { 0.075 } else { 0.034 };
+            s.cube(
+                APRON + i as f32 * length / 8.,
+                1.1,
+                leaf_z,
+                width,
+                2.04,
+                width,
+                frame,
+            );
+        }
+        for y in [0.15, 0.84, 2.08] {
+            s.cube(x, y, leaf_z, length, 0.082, 0.073, frame);
+        }
+        for y in [0.34, 1.8] {
+            s.cube(
+                APRON + 0.17,
+                y,
+                post_z - sign * 0.25,
+                0.13,
+                0.19,
+                0.105,
+                0x7a8c86,
+            );
+        }
+        s.solids = saved;
+    }
+}
+
+// Keep both the route planner and the player's contacts out of the hedges.
+fn hedge(s: &mut Scene, end: f32, z: f32, len: f32) {
+    let x = end - len * 0.5;
+    s.oriented_wall(field(pt(x, z)), life::FIELD_ANGLE, len, 0.86);
+    s.cube(x, 0.41, z, len, 0.8, 0.86, 0x455933);
+    s.cube(x, 0.085, z, len, 0.17, 0.99, 0xbcb9a9);
+    let n = len.ceil() as i32;
+    for i in 0..n {
+        let u = end - (i as f32 + 0.5) * len / n as f32;
+        s.ball(
+            vec3(u, 0.77, z),
+            vec3(0.72, 0.19, 0.51),
+            [0x657e42, 0x758c4c, 0x6c8542][i as usize % 3],
+        );
+    }
+}
+fn approach_paving(s: &mut Scene, x: f32, z: f32, len: f32) {
+    let mid = x - len * 0.5;
+    s.floor(mid, z, len, 4.24, 0.035, WALK);
+    for k in 1..(len * 2.) as i32 {
+        s.floor(x - k as f32 * 0.5, z, 0.014, 4.2, 0.036, 0x938d81);
+    }
+    for j in -6..=6 {
+        s.floor(mid, z + j as f32 * 0.31, len, 0.012, 0.037, 0x999387);
+    }
+    for side in [-1., 1.] {
+        s.floor(mid, z + side * 2.05, len, 0.14, 0.038, 0xcac5b5);
+    }
+}
+
 fn forecourt(s: &mut Scene) {
     for (x, z, w, d) in WINGS {
         s.oriented_wall(field(pt(x, z)), life::FIELD_ANGLE, w, d);
@@ -179,15 +259,16 @@ fn forecourt(s: &mut Scene) {
         0.018,
         0x709393,
     );
-    let start = NORTH_START;
-    s.floor(
-        (start + APRON) * 0.5,
-        NORTH_WALK,
-        APRON - start,
-        4.24,
-        0.035,
-        WALK,
-    );
+    approach_paving(s, APRON, NORTH_WALK, APRON - NORTH_START);
+    for sign in [-1., 1.] {
+        hedge(
+            s,
+            APRON - 0.54,
+            NORTH_WALK + sign * 2.64,
+            APRON - NORTH_START - 2.,
+        );
+    }
+    apron_gate(s);
 }
 fn tennis(s: &mut Scene) {
     s.origin = xyz(life::FIELD, 0.);
@@ -198,31 +279,31 @@ fn tennis(s: &mut Scene) {
         let path = approach_length(n);
         let approach = west_entry(z, n);
         gate(s, west, approach);
-        s.floor(west - path * 0.5, approach, path, 4.24, 0.035, WALK);
-        for j in 1..(path * 2.) as i32 {
+        approach_paving(s, west, approach, path);
+        // Along the stepped rows the next enclosure is on the right.
+        // Its green plinth has a narrow drain. Only the outer section
+        // of this side of the walk has room for a hedge.
+        hedge(s, west - 0.25, approach - 2.64, path - 1.5);
+        if n < 4 {
             s.floor(
-                west - j as f32 * 0.5,
-                approach,
-                0.018,
-                4.22,
-                0.037,
-                0x968d80,
+                west - PITCH * 0.5,
+                z + ROW - 0.37,
+                PITCH,
+                0.39,
+                0.039,
+                0x575c53,
             );
-        }
-        for k in [-1., 1.] {
-            if k > 0. && n < 4 {
-                continue;
-            }
-            let v = approach + k * 2.64;
-            s.cube(west - 6., 0.39, v, 11.8, 0.74, 0.92, 0x486036);
-            for j in 0..10 {
-                let u = west - 0.76 - j as f32 * 1.12;
-                s.ball(
-                    vec3(u, 0.72, v),
-                    vec3(0.86, 0.27, 0.6),
-                    if j % 2 == 0 { 0x67833d } else { 0x759044 },
-                );
-            }
+            s.floor(
+                west - PITCH * 0.5,
+                z + ROW - 0.61,
+                PITCH,
+                0.085,
+                0.04,
+                0xbfb9a8,
+            );
+            hedge(s, west - PITCH - 0.35, approach + 2.64, path - PITCH - 1.5);
+        } else {
+            hedge(s, west - 0.25, approach + 2.64, path - 1.5);
         }
         for j in 0..n {
             let x = west + (j as f32 + 0.5) * PITCH;
@@ -342,6 +423,22 @@ pub(super) fn map(mid: Vec2, k: f32) {
         0x709393,
     );
     stripe(NORTH_START, NORTH_WALK, APRON, 4.24, WALK);
+    for sign in [-1., 1.] {
+        stripe(
+            NORTH_START + 1.46,
+            NORTH_WALK + sign * 2.64,
+            APRON - 0.54,
+            0.86,
+            0x657e42,
+        );
+        stripe(
+            APRON,
+            NORTH_WALK + sign * (GATE_HALF - 0.22),
+            APRON + GATE_HALF - 0.21,
+            0.14,
+            BEAM,
+        );
+    }
     rows(|x, z, n| stripe(x - approach_length(n), west_entry(z, n), x, 4.24, WALK));
     let p = mid + pt(-424., 331.) * k;
     draw_rectangle(p.x, p.y, 163. * k, 60. * k, c(0x397866));
@@ -436,6 +533,33 @@ mod tests {
         for (x, z, _, _) in WINGS {
             assert!(!clear(&s.walls, field(pt(x, z)), 0.5));
         }
+    }
+    #[test]
+    fn north_gate_opens_only_onto_the_apron() {
+        let s = world();
+        for j in -12..=24 {
+            let x = APRON + j as f32 * 0.25;
+            assert!(clear(&s.walls, field(pt(x, NORTH_WALK)), 0.85));
+        }
+        for sign in [-1., 1.] {
+            for (x, z) in [
+                (APRON, NORTH_WALK + sign * GATE_HALF),
+                (APRON + 0.81, NORTH_WALK + sign * (GATE_HALF - 0.22)),
+                (APRON - 8., NORTH_WALK + sign * 2.64),
+                (APRON, NORTH_WALK + sign * 3.2),
+            ] {
+                let p = field(pt(x, z));
+                assert!(!clear(&s.walls, p, 0.15), "missing collision at {p:?}");
+                assert!(
+                    s.solids
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .any(|b| b.gap(p) < 0.12 && b.top > 0.7 && b.base < 0.12)
+                );
+            }
+        }
+        assert!(!clear(&s.walls, field(pt(APRON + 5., TOP)), 0.22));
     }
     #[test]
     fn west_entrances_reach_all_three_tennis_aprons() {

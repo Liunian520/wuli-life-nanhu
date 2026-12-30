@@ -125,3 +125,7 @@ v1.6.7 的[影像复核](WENXI.md)修订了外梯起点、折返方向和网球�
 ### 智园东弧和两处球场外通道
 
 v1.6.8 的 `--survey <目录> --courts` 共 139 个机位。新增 `east-traces`、`east-lawn`、`ring-link` 用于检查弧形铺装、东侧留白和西南支路。对照 `hui-roof`、`hui-lane` 检查北侧建筑凹角、路与围网的交接，`hall-bays`、`hall-sill` 检查三组入口和廊前两级台阶。见[按侧记录的依据和存疑处](WENXI.md)。
+
+### 慧园场边门与智苑梯侧
+
+v1.6.9 的 `--survey <目录> --courts` 共 146 个机位。[本次核对记录](WENXI.md)说明历史门位、当前游戏通路和仍需连续镜头的部分。用 `hui-piers`、`hui-bars`、`hui-north-link` 分别从门外、场内和上方核对通道，`hui-drain` 查看相邻围网脚的排水带。`hall-entry-wall`、`hall-backlook` 和 `hall-second` 对照楼梯入口、回望和折返后的上行段。

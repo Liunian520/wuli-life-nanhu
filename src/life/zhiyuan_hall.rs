@@ -18,19 +18,58 @@ const EXIT: f32 = FOOT + 3.9;
 const METAL: u32 = 0xb9bec2;
 const POST: u32 = 0x90979b;
 const TILE: u32 = 0xddd9ce;
-const NOSING: u32 = 0xa97669;
+const NOSING: u32 = 0x805851;
+const STRINGER: u32 = 0x9b524f;
+const RAIL: u32 = 0xc5c7c6;
 const BAR: f32 = -10.;
 
 fn guard(s: &mut Scene, a: Vec3, b: Vec3) {
     let up = Vec3::Y;
+    // A red sloping base below the metal rails is visible at the foot.
+    // The stepped contact surface and continuous guard are kept separate.
+    let offset = Vec3::X * 0.078;
+    let low = Vec3::Y * 0.225;
+    let high = Vec3::Y * 0.055;
+    let saved = s.solids.take();
+    for side in [-1., 1.] {
+        let d = offset * side;
+        s.face(
+            [a + d - low, b + d - low, b + d + high, a + d + high],
+            c(STRINGER),
+        );
+    }
+    for (delta, color) in [(high, 0xbc7772), (-low, STRINGER)] {
+        s.face(
+            [
+                a - offset + delta,
+                b - offset + delta,
+                b + offset + delta,
+                a + offset + delta,
+            ],
+            c(color),
+        );
+    }
+    for end in [a, b] {
+        s.face(
+            [
+                end - offset - low,
+                end + offset - low,
+                end + offset + high,
+                end - offset + high,
+            ],
+            c(STRINGER),
+        );
+    }
     let n = (a.distance(b) / 1.18).ceil() as i32;
     for j in 0..=n {
         let p = a.lerp(b, j as f32 / n as f32);
-        s.cube(p.x, p.y + 0.51, p.z, 0.073, 1.12, 0.073, POST);
+        s.rod(p, p + up * 1.06, 0.037, 0.037, RAIL, 8);
+        s.rod(p + up * 0.055, p + up * 0.115, 0.064, 0.064, POST, 8);
     }
-    for y in [0.32, 0.61, 1.06] {
-        s.rod(a + up * y, b + up * y, 0.043, 0.043, POST, 6);
+    for (y, r) in [(0.32, 0.019), (0.61, 0.019), (1.06, 0.043)] {
+        s.rod(a + up * y, b + up * y, r, r, RAIL, 8);
     }
+    s.solids = saved;
     // Continuous low barrier along the rake, separate from the handrail tubes.
     let n = (a.distance(b) / 0.46).ceil() as i32;
     let d = (b - a).abs() / n as f32;
@@ -57,7 +96,11 @@ fn stair(s: &mut Scene, west: f32) {
             let y = bottom + (j + 1) as f32 * rise;
             let edge = from + sign * j as f32 * RUN;
             let z = edge + sign * RUN * 0.5;
-            s.cube(x, y * 0.5, z, WIDTH, y, RUN + 0.001, 0x986054);
+            // Only the exposed riser is red. Looking down from the
+            // landing, the return has a pale enclosure under its rake.
+            let base = y - rise;
+            s.cube(x, base * 0.5, z, WIDTH, base, RUN + 0.001, 0xdedcd5);
+            s.cube(x, base + rise * 0.5, z, WIDTH, rise, RUN + 0.001, 0x985852);
             s.floor(x, z, WIDTH, RUN, y + 0.003, 0xb0bdc2);
             s.floor(x, edge + sign * 0.042, WIDTH, 0.075, y + 0.007, NOSING);
         }
@@ -99,6 +142,41 @@ fn stair(s: &mut Scene, west: f32) {
         CREAM,
     );
     s.cube(top_lane, LEVEL + 1.62, EXIT, WIDTH, 3.24, 0.15, GLASS);
+    // The visible return beside the entrance has metal-framed glazing.
+    // No evidence for a passage behind this panel.
+    let finish = s.solids.take();
+    let mid_z = (FOOT + EXIT) * 0.5;
+    let height = 2.95 - PORCH;
+    let panel_y = PORCH + height * 0.5;
+    s.cube(
+        middle - 0.078,
+        panel_y,
+        mid_z,
+        0.032,
+        height,
+        EXIT - FOOT,
+        0x74898d,
+    );
+    for j in 0..=3 {
+        let z = FOOT + (EXIT - FOOT) * j as f32 / 3.;
+        s.cube(middle - 0.109, panel_y, z, 0.052, height, 0.079, RAIL);
+    }
+    for y in [PORCH + 0.064, 2.89] {
+        s.cube(middle - 0.111, y, mid_z, 0.061, 0.104, EXIT - FOOT, RAIL);
+    }
+    for u in [0.33, 0.67] {
+        s.cube(
+            middle + u * WIDTH,
+            1.61,
+            FOOT - 0.028,
+            0.024,
+            2.65,
+            0.046,
+            0x686863,
+        );
+    }
+    s.cube(top_lane, 0.355, FOOT - 0.029, WIDTH, 0.135, 0.06, 0x8a8277);
+    s.solids = finish;
 
     // The entrance is tucked under the colonnade. Keep the glazing open
     // between mullions visually, with one continuous contact surface.

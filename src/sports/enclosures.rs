@@ -55,12 +55,14 @@ fn oval(end: f32, r: f32, gap: f32, mut span: impl FnMut(Vec2, Vec2)) {
 fn hui_track(mut span: impl FnMut(Vec2, Vec2)) {
     let point = |x, z| life::FIELD + Vec2::from_angle(life::FIELD_ANGLE).rotate(pt(x, z));
     let north = point(0., -89.);
-    // The building itself closes this part of the perimeter. The path
-    // outside ends at the fence. No new gate is assumed under the trees.
-    span(
-        point(hui::APRON, hui::TOP),
-        point(hui::APRON, hui::ROOF_EDGE),
-    );
+    // The hedge-lined walk leads through the west edge of the blue apron.
+    // The north fence of the first tennis row remains separate.
+    for (a, b) in [
+        (hui::TOP, hui::NORTH_WALK + hui::GATE_HALF),
+        (hui::NORTH_WALK - hui::GATE_HALF, hui::ROOF_EDGE),
+    ] {
+        span(point(hui::APRON, a), point(hui::APRON, b));
+    }
     let west = point(hui::EAST, hui::ROOF_TOP);
     let corner = point(hui::EAST, -74.);
     let straight = pt(corner.x, north.y);
@@ -397,7 +399,7 @@ mod tests {
         }
     }
     #[test]
-    fn fences_stop_walkers_and_vehicles_but_leave_four_gates_each() {
+    fn fences_stop_walkers_and_vehicles_but_leave_gateways_clear() {
         let s = world();
         let mut spans = vec![];
         zhi(|a, b| spans.push((a, b, 4.)));
@@ -451,6 +453,10 @@ mod tests {
                 gates.push(landmarks::track(local));
             }
         }
+        gates.push(
+            life::FIELD
+                + Vec2::from_angle(life::FIELD_ANGLE).rotate(pt(hui::APRON, hui::NORTH_WALK)),
+        );
         for p in gates {
             assert!(clear(&s.walls, p, 0.5), "closed gate at {p:?}");
             assert!(

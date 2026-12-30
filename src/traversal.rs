@@ -2640,6 +2640,29 @@ mod tests {
         }
     }
     #[test]
+    fn hui_north_entrance_walks_both_ways_without_jumping() {
+        let s = world();
+        let rot = Vec2::from_angle(life::FIELD_ANGLE);
+        let at = |x| life::FIELD + rot.rotate(pt(x, -33.));
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            let mut g = Game {
+                mode,
+                p: at(-98.),
+                ..Default::default()
+            };
+            for end in [at(-56.), at(-98.)] {
+                let d = end - g.p;
+                g.face = d.x.atan2(-d.y);
+                for _ in 0..40 {
+                    g.nearby_solids(&s);
+                    advance(&mut g, 15, 4.2, false);
+                }
+                assert!(g.p.distance(end) < 0.16, "north walk stopped at {:?}", g.p);
+                assert!(g.h.abs() < 0.1);
+            }
+        }
+    }
+    #[test]
     fn zhiyuan_outside_flight_reaches_food_and_returns_without_jumps() {
         let s = world();
         for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
