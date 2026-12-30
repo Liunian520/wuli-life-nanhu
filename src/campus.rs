@@ -8,6 +8,7 @@ pub(crate) use beds::Bed;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use beds::export_beds;
 pub(crate) mod features;
+pub(crate) mod labs;
 mod landscape;
 mod roads;
 pub(crate) mod terraces;
@@ -26,6 +27,7 @@ pub fn grade(p: Vec2) -> f32 {
         .max(terraces::height(p))
         .max(beds::height(p))
         .max(courts::height(p))
+        .max(labs::height(p))
 }
 
 const STONE: u32 = 0xe9deca;

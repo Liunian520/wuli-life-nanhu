@@ -253,6 +253,23 @@ pub fn management_school(s: &mut Scene) {
         );
     }
 
+    // Ochre stair tower seen from the southwest. The north return is obscured.
+    s.cube(-225.77, 10., 45.43, 0.46, 20., 9.11, 0xce995c);
+    s.cube(-225.96, 10., 41.47, 0.35, 19.8, 1.13, GLASS_DARK);
+    for j in 1..=10 {
+        s.cube(
+            -226.055,
+            j as f32 * 1.95,
+            45.43,
+            0.12,
+            0.059,
+            9.12,
+            0xe1be8b,
+        );
+    }
+    for z in [42.2, 44.1, 46., 47.9, 49.8] {
+        s.cube(-226.066, 10., z, 0.13, 19.98, 0.048, 0xe1be8b);
+    }
     // 2. North rear wing + side connectors + central courtyard.
     wing_shell_inset(
         s,
@@ -685,6 +702,90 @@ fn science_bar(s: &mut Scene, i: usize) {
     }
 }
 
+// From the street the oblique shelter overlaps the mechanics end wall.
+// The second island is south of the crossing, with no matching roof.
+fn science_gardens(s: &mut Scene) {
+    for z in [-14., 28.] {
+        s.floor(223., z, 18., 24., 0.027, STONE_DARK);
+        s.floor(223., z, 17.52, 23.55, 0.036, GRASS);
+        for k in [-1., 1.] {
+            hedge_box(s, 223., z + k * 11.34, 17.6, 0.9, 0.59);
+            hedge_box(s, 223. + k * 8.32, z, 0.91, 23., 0.59);
+        }
+        s.tree(217., z - 7., 2);
+        s.tree(218., z + 7., 5);
+    }
+    s.tree(226., 26., 3);
+    s.tree(227., 35., 4);
+    s.origin = vec3(225.6, 0., -13.5);
+    s.yaw = -0.44;
+    for x in [-3.65, 3.65] {
+        for z in [-4.2, 4.2] {
+            let p = pt(225.6, -13.5) + Vec2::from_angle(s.yaw).rotate(pt(x, z));
+            s.wall(p.x, p.y, 0.41, 0.41);
+            s.cube(x, 1.86, z, 0.32, 3.72, 0.32, 0x635947);
+        }
+        s.cube(x, 3.68, 0., 0.22, 0.29, 10.9, 0x584d40);
+    }
+    for i in -5..=5 {
+        s.cube(0., 3.86, i as f32 * 1.04, 9.47, 0.21, 0.14, 0x665c4e);
+    }
+    for i in -3..=3 {
+        s.cube(i as f32 * 1.34, 4., 0., 0.115, 0.14, 10.98, 0x62584e);
+    }
+    s.cube(0., 4.09, 0., 9.59, 0.09, 11.03, 0x9eaba0);
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
+    // Wire panels front only the visible section. Keep the cross path open.
+    s.wall(232.19, -14., 0.1, 22.);
+    for i in -5..=5 {
+        for k in 0..8 {
+            s.cube(
+                232.19,
+                1.32,
+                -14.97 + i as f32 * 2. + k as f32 * 0.25,
+                if k == 0 { 0.1 } else { 0.025 },
+                2.62,
+                if k == 0 { 0.09 } else { 0.025 },
+                0xd9ded7,
+            );
+        }
+    }
+    for i in 0..10 {
+        s.cube(
+            232.19,
+            0.71 + i as f32 * 0.21,
+            -14.,
+            0.034,
+            0.028,
+            22.,
+            0xd9ded7,
+        );
+    }
+    // End elevations read differently from the central road.
+    for z in [-15.25, 32.75] {
+        s.cube(205.18, 9.75, z, 0.38, 19.5, 5.42, GLASS_DARK);
+        s.cube(205.4, 9.75, z, 0.12, 19.5, 0.09, WHITE_WALL);
+        for j in 1..=5 {
+            s.cube(205.42, j as f32 * 3.9, z, 0.19, 0.21, 5.53, WHITE_WALL);
+        }
+    }
+    s.origin = vec3(202.96, 0., -26.71);
+    s.yaw = -std::f32::consts::FRAC_PI_2;
+    s.cube(0., 9.81, 0., 2.73, 19.62, 1.13, WHITE_WALL);
+    for (j, ch) in ["力", "学", "楼"].iter().enumerate() {
+        s.lettering(
+            ch,
+            vec3(0., 10.6 - j as f32 * 1.83, 0.59),
+            1.26,
+            1.45,
+            0x483831,
+        );
+    }
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
+}
+
 pub fn east_library_complex(s: &mut Scene) {
     let h = 19.5;
     let fh = 3.9;
@@ -741,25 +842,7 @@ pub fn east_library_complex(s: &mut Scene) {
     for z in [-28., -12., 4., 20., 36., 52.] {
         s.floor(222., z, 32., 0.35, 0.019, STONE_DARK);
     }
-    // Hedged pergola island on the eastern parking courtyard (nh_eastlib_1to1.png right).
-    s.floor(223., 16., 15., 23., 0.021, STONE_DARK);
-    s.floor(223., 16., 14.4, 22.4, 0.026, GRASS);
-    for k in [-1., 1.] {
-        hedge_box(s, 223., 16. + k * 11., 15., 0.9, 0.52);
-        hedge_box(s, 223. + k * 7., 16., 0.9, 23., 0.52);
-    }
-    // Overhead louvered shade pergola inside the island.
-    for x in [218.8, 227.2] {
-        for z in [11.5, 20.5] {
-            s.wall(x, z, 0.5, 0.5);
-            s.cube(x, 1.6, z, 0.38, 3.2, 0.38, WHITE_WALL);
-        }
-    }
-    for i in -4..=4 {
-        s.cube(223., 3.28, 16. + i as f32 * 1.12, 9.6, 0.14, 0.36, 0x9aa0a2);
-    }
-    s.tree(223., 6.5, 2);
-    s.tree(223., 25.5, 5);
+    science_gardens(s);
 
     // Neat landscape shade trees along south buffer, west walkway & inner court.
     for (i, x) in (108..=208).step_by(12).enumerate() {

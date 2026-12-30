@@ -60,6 +60,24 @@ pub fn map_footprint(mid: Vec2, k: f32) {
     rect(0., -52., 2. * NORTH_WALL_HALF, 2., 0x855a50);
     rect(0., -61.2, 2. * houde::north::HEDGE_HALF, 3.6, 0x69845c);
     for side in [-1., 1.] {
+        // Lower access paths are distinct from the flights to the reading deck.
+        rect(side * (NORTH_WALL_HALF + 4.5), -mid, 5.6, run, 0xe2dacf);
+        rect(
+            side * (houde::PLANTER + houde::COURT) * 0.5,
+            mid,
+            houde::COURT - houde::PLANTER,
+            run,
+            0xe2dacf,
+        );
+        for z in [-20., 20.] {
+            rect(
+                side * (BASE_X + houde::TOP_X) * 0.5,
+                z,
+                BASE_X - houde::TOP_X,
+                4.6,
+                0xe2dacf,
+            );
+        }
         rect(
             side * NORTH_STAIR_X,
             -mid,

@@ -177,8 +177,36 @@ impl Bar {
                         depth * 0.346,
                         h,
                         0.17,
-                        if matches!(i, 20 | 21) { 0xedcf89 } else { WARM },
+                        if matches!(i, 20 | 21) {
+                            if j == 0 { 0xdab78e } else { 0xedcf89 }
+                        } else {
+                            WARM
+                        },
                     );
+                }
+            }
+            if matches!(i, 20 | 21) && j == 0 {
+                for k in [-1., 1.] {
+                    s.cube(k * depth * 0.07, h * 0.5, 0.19, 0.26, h, 0.46, IVORY);
+                    for row in 1..levels {
+                        let y = row as f32 * 3.6;
+                        let q = k * depth * 0.451;
+                        s.cube(q, y, 0.27, depth * 0.1, 0.19, 0.56, IVORY);
+                        for dy in [0.44, 0.98] {
+                            s.cube(q, y + dy, 0.46, depth * 0.1, 0.052, 0.058, METAL);
+                        }
+                        for m in -2..=2 {
+                            s.cube(
+                                q + m as f32 * depth * 0.023,
+                                y + 0.51,
+                                0.46,
+                                0.045,
+                                1.02,
+                                0.055,
+                                METAL,
+                            );
+                        }
+                    }
                 }
             }
             let lights: &[f32] = match style {
@@ -433,6 +461,14 @@ impl Bar {
                     );
                 }
                 if yue_pair {
+                    if self.id == 20 && !south && row > 0 && j % 2 == 0 {
+                        let z = depth - 0.24;
+                        s.cube(x + 0.8, y + 2.24, z, 0.91, 0.54, 0.46, 0xefe9de);
+                        pane(s, x + 0.8, y + 2.24, z + 0.24, 0.68, 0.39, 0x79868a);
+                        for dy in [-0.09, 0., 0.09] {
+                            pane(s, x + 0.8, y + 2.24 + dy, z + 0.25, 0.69, 0.026, IVORY);
+                        }
+                    }
                     // Paired recesses are read as long horizontal slots.
                     pane(s, x, y + 1.85, 0.07, 0.09, 2.83, SILL);
                     pane(s, x, y + 2.71, 0.072, pitch * 0.82, 0.075, SILL);

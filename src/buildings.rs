@@ -251,6 +251,7 @@ pub fn districts(s: &mut Scene) {
         s.yaw = 0.;
     }
     courtyards(s);
+    campus::labs::build(s);
     academic_entrances(s);
     hongshan::build(s);
     site::build(s);
@@ -550,11 +551,7 @@ fn elevation(s: &mut Scene, i: usize, b: Wing) {
 }
 
 fn courtyards(s: &mut Scene) {
-    for (x, z, w, d) in [
-        (301., -144., 26., 11.),
-        (349., -146., 21., 12.),
-        (299., -43., 33., 17.),
-    ] {
+    for (x, z, w, d) in [(301., -144., 26., 11.), (349., -146., 21., 12.)] {
         s.floor(x, z, w + 5., d + 5., 0.027, 0xe9deca);
         s.floor(x, z, w, d, 0.033, 0x94c876);
         for k in [-1., 1.] {

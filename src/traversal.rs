@@ -2470,6 +2470,37 @@ mod tests {
     }
 
     #[test]
+    fn rear_approaches_clear_the_retaining_edge_and_lower_lawns() {
+        let scene = world();
+        let solids = scene.solids.as_deref().unwrap();
+        let approach = |a: Vec2, b: Vec2| {
+            for i in 0..=48 {
+                let p = a.lerp(b, i as f32 / 48.);
+                assert!(
+                    fits(solids, p, 0., Stance::Stand, 0.),
+                    "blocked approach {p:?}"
+                );
+            }
+        };
+        approach(pt(316., 10.), pt(316., 20.));
+        approach(pt(280., -45.625), pt(329., -45.625));
+        approach(pt(209., 6.), pt(238., 6.));
+        let at = |x, z| library::CENTER + pt(x, z);
+        for k in [-1., 1.] {
+            approach(at(k * 30., -63.), at(k * 30., -49.));
+            approach(at(k * 17.375, 63.), at(k * 17.375, 49.));
+            for z in [-20., 20.] {
+                approach(at(k * 65., z), at(k * 53.5, z));
+            }
+        }
+        for p in [pt(232.19, -14.), pt(273.7, 47.8), pt(329., -40.585)] {
+            assert!(
+                !fits(solids, p, 0., Stance::Stand, 0.),
+                "missing solid {p:?}"
+            );
+        }
+    }
+    #[test]
     fn boxue_portal_bridge_and_portico_have_clear_spans() {
         let scene = world();
         let solids = scene.solids.as_deref().unwrap();

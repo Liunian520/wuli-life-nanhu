@@ -94,9 +94,10 @@ fn forecourt(s: &mut Scene) {
         }
         s.cube(side * (WALL_HALF - 0.12), 0.52, z, 0.24, 1.04, d, STONE);
         // Short rectangular lawns flanking the lower landing.
-        let x = side * 31.8;
-        s.cube(x, 0.16, -57., 12.2, 0.32, 3.8, STONE);
-        s.floor(x, -57., 11.72, 3.32, 0.33, 0x8cb451);
+        paving(s, side * (WALL_HALF + 4.5), -57.61, 5.6, 13.26, 0.043, PALE);
+        let x = side * 35.72;
+        s.cube(x, 0.16, -57., 5.4, 0.32, 3.8, STONE);
+        s.floor(x, -57., 4.92, 3.32, 0.33, 0x8cb451);
     }
     let z = (COURT_Z - STAIR_END) * 0.5;
     let d = COURT_Z + STAIR_END;
@@ -147,6 +148,7 @@ fn lower_bay(s: &mut Scene, side: f32) {
             FRAME,
         );
     }
+    leaves(s, pt(x, -APRON - 0.27), -Vec2::Y, 1.23);
     s.cube(x, clear - 0.09, WALL_HEAD, opening, 0.18, 0.12, 0x70544a);
     paving(s, x, z, opening, d, 0.04, 0x939694);
     // Two planted islands leave a broad clear walk across the upper deck.

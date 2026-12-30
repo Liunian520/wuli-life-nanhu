@@ -8,9 +8,9 @@ const STONE: u32 = 0xe8e7e2;
 const PALE: u32 = 0xdcdcd5;
 const JOINT: u32 = 0xa09e97;
 const EDGE: u32 = 0xbdbeba;
-const TOP_X: f32 = 52.5;
+pub(super) const TOP_X: f32 = 52.5;
 pub(super) const PLANTER: f32 = 14.1;
-const COURT: f32 = 20.65;
+pub(super) const COURT: f32 = 20.65;
 const SCRIM: u32 = 0x4b652f;
 const STEP_COUNT: usize = 36;
 pub(crate) const STREET_Z: f32 = 79.8;
@@ -119,12 +119,45 @@ fn stair(s: &mut Scene, k: f32) {
 
 // Short recessed entrances separate the long runs of planted terraces.
 // They terminate in fixed glazing below the public floor.
+// Closed leaves on the ground floor. Only the reading lobby has a playable interior.
+fn leaves(s: &mut Scene, at: Vec2, out: Vec2, pitch: f32) {
+    let across = out.perp();
+    let beam = |s: &mut Scene, u: f32, y: f32, w: f32, h: f32, d: f32, n| {
+        let p = at + across * u + out * d;
+        let dims = across.abs() * w + out.abs() * 0.064;
+        s.cube(p.x, y, p.y, dims.x, h, dims.y, n);
+    };
+    beam(s, 0., 2.63, pitch * 4., 0.11, 0., FRAME);
+    for side in [-1., 1.] {
+        beam(
+            s,
+            side * pitch * 0.5,
+            1.32,
+            pitch - 0.1,
+            2.52,
+            0.012,
+            0x395667,
+        );
+        beam(
+            s,
+            side * pitch * 0.5,
+            1.51,
+            pitch - 0.1,
+            0.073,
+            0.05,
+            0x9fb6b9,
+        );
+        beam(s, side * 0.16, 1.17, 0.051, 0.88, 0.097, 0xd3d2c9);
+    }
+}
+
 fn lower_door(s: &mut Scene, side: f32, z: f32) {
     let x = side * (TOP_X + 0.15);
     s.cube(x, 1.86, z, 0.3, 3.72, 4.16, 0x244860);
     for u in [-2.03, -1., 0., 1., 2.03] {
         s.cube(x + side * 0.18, 1.83, z + u, 0.088, 3.66, 0.077, FRAME);
     }
+    leaves(s, pt(x + side * 0.225, z), Vec2::X * side, 1.);
     s.cube(x + side * 1.52, 3.87, z, 3.53, 0.21, 4.48, IVORY);
     s.cube(x + side * 2.9, 3.74, z, 0.16, 0.06, 3.72, LIGHT);
     paving(s, side * (TOP_X + 7.), z, 14., 4.6, 0.04, PALE);
@@ -216,6 +249,7 @@ fn terraces(s: &mut Scene, k: f32) {
             FRAME,
         );
     }
+    leaves(s, pt(x, APRON + 0.24), Vec2::Y, (span - 0.15) / 6.);
     s.cube(x, 3.94, APRON + 1.31, span, 0.28, 2.62, STONE);
     s.cube(x, 3.76, APRON + 2.21, 5.55, 0.08, 0.11, LIGHT);
     paving(s, x, 55.8, span, 15.6, 0.047, 0xc7b69d);
