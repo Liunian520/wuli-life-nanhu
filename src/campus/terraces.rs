@@ -312,7 +312,7 @@ mod tests {
         );
         let mut area = 0.;
         for m in &s.parts {
-            for q in m.vertices.chunks_exact(4) {
+            for q in m.vertices.as_chunks::<4>().0 {
                 let [a, b, c] = [q[0].position, q[1].position, q[2].position];
                 let mid = (a + b + c) / 3.;
                 assert!((mid.y - height(mid.xz()) - 0.027).abs() < 0.0001);
