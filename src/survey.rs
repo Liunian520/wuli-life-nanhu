@@ -467,6 +467,29 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--collisions") {
+        return (0..6)
+            .map(|index| {
+                let (eye, target) = if index < 3 {
+                    (vec3(-439., 6.4, 98.), vec3(-439., 0.94, 87.))
+                } else {
+                    (vec3(36., 5.4, 81.), vec3(42., 0.85, 77.))
+                };
+                (
+                    format!("{folder}/contact-{index}.png"),
+                    Camera3D {
+                        position: eye,
+                        target,
+                        up: Vec3::Y,
+                        z_near: 0.05,
+                        z_far: 1200.,
+                        fovy: 0.84,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
     if std::env::args().any(|a| a == "--architecture") {
         return [
             (
@@ -2071,4 +2094,32 @@ fn roads(folder: &str, scene: &Scene) -> Vec<(String, Camera3D)> {
     );
     shot("zhi", vec3(-384., 145., 85.), vec3(-375., 0., -65.), 0.98);
     out
+}
+
+// Fixed camera, real simulation steps. No contact positions are scripted.
+pub fn prepare_contact(index: usize, g: &mut Game, scene: &Scene) {
+    let car = index < 3;
+    let start = if car { pt(-433., 87.) } else { pt(42.4, 83.2) };
+    let heading = if car { -PI * 0.5 } else { 0. };
+    *g = Game {
+        driving: car,
+        bike: !car,
+        face: heading,
+        yaw: heading,
+        p: start,
+        h: traversal::vehicle_ground(start),
+        velocity: dir(heading) * if car { 16. } else { 9. },
+        ..Default::default()
+    };
+    let dt = 1. / 60.;
+    for _ in 0..[0, 23, 44, 0, 27, 56][index] {
+        let before = life::traffic::Frame::capture(g);
+        g.time += dt;
+        g.nearby_solids(scene);
+        g.vehicle_step(dt);
+        g.step_traffic(scene, before, dt);
+        if !car && index == 5 && g.time > 0.49 {
+            g.velocity *= 0.85;
+        }
+    }
 }

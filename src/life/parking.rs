@@ -94,6 +94,13 @@ impl Bike {
         let r = ROWS[self.row];
         self.slot < r.pedals.div_ceil(2) || self.slot >= r.capacity - r.pedals / 2
     }
+    pub(super) fn pose(self) -> (Vec2, f32) {
+        let r = ROWS[self.row];
+        (
+            r.position(self.slot),
+            r.yaw + (self.seed() % 5) as f32 * 0.014 - 0.028,
+        )
+    }
     pub(super) fn seed(self) -> usize {
         self.row * 37 + self.slot as usize
     }
@@ -164,33 +171,22 @@ pub(super) fn paint(s: &mut Scene) {
     s.yaw = 0.;
 }
 pub(super) fn parked(s: &mut Scene, g: &Game, focus: Vec2) {
-    for (i, &r) in ROWS.iter().enumerate() {
-        let d = r.center.distance_squared(focus);
-        if d > (74. + r.half()).powi(2) {
+    for (bike, p, angle) in g.traffic.parked() {
+        if g.borrowed == Some(bike) {
             continue;
         }
-        for j in r.slots() {
-            let bike = Bike { row: i, slot: j };
-            if g.borrowed == Some(bike) {
-                continue;
-            }
-            let p = r.position(j);
-            let dist = p.distance_squared(focus);
-            if dist > 74. * 74. {
-                continue;
-            }
-            // Small differences in steering and alignment without moving the pick point.
-            let seed = bike.seed();
-            let angle = r.yaw + (seed % 5) as f32 * 0.014 - 0.028;
-            let at = xyz(p, level(i, j) + 0.036);
-            s.origin = at;
-            s.yaw = angle;
-            s.oval(0., 0.011, 0., 0.194, 0.688, 0x748487);
-            for z in [-0.55, 0.52] {
-                s.oval(0., 0.013, z, 0.093, 0.176, 0x515d62);
-            }
-            cycles::parked(s, bike, at, angle, dist, g.lite);
+        let dist = p.distance_squared(focus);
+        if dist > 74. * 74. {
+            continue;
         }
+        let at = xyz(p, traversal::vehicle_ground(p) + street::ground(p) + 0.036);
+        s.origin = at;
+        s.yaw = angle;
+        s.oval(0., 0.011, 0., 0.194, 0.688, 0x748487);
+        for z in [-0.55, 0.52] {
+            s.oval(0., 0.013, z, 0.093, 0.176, 0x515d62);
+        }
+        cycles::parked(s, bike, at, angle, dist, g.lite);
     }
 }
 pub(crate) fn map(mid: Vec2, k: f32, inset: bool) {

@@ -2,6 +2,7 @@
 use super::*;
 pub(crate) mod cycles;
 pub(crate) mod parking;
+pub(crate) mod traffic;
 use zhiyuan::{A1, CAINIAO, PLACES, Place, RESTAURANT};
 pub const DINING_HALLS: [usize; 3] = [12, 32, 33];
 pub const HALLS: [usize; 4] = [
@@ -283,7 +284,7 @@ fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waitin
             } else {
                 p
             },
-            street::ground(p),
+            traversal::vehicle_ground(p) + street::ground(p),
         ),
         yaw,
         (time * 8. + i as f32, 0.),
@@ -292,7 +293,7 @@ fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waitin
     );
     cycles::traffic(s, p, yaw, i, time, waiting);
     if delivery {
-        s.origin = xyz(p, street::ground(p) + 0.03);
+        s.origin = xyz(p, traversal::vehicle_ground(p) + street::ground(p) + 0.03);
         s.yaw = yaw;
         s.cube(0., 0.894, 0.54, 0.52, 0.53, 0.46, 0xe07c34);
         s.cube(0., 0.86, 0.78, 0.44, 0.13, 0.04, 0xffce68);
@@ -302,32 +303,26 @@ fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waitin
 }
 
 pub(crate) fn draw_traffic(s: &mut Scene, g: &Game, focus: Vec2, eye: Vec2, clearance: f32) {
-    let time = g.time;
     parking::parked(s, g, focus);
     for i in 0..=RIDES.len() {
-        let (p, yaw, waiting) = if i == RIDES.len() {
-            courier(time)
-        } else {
-            let (p, yaw) = bike_rider(i, time);
-            (p, yaw, false)
-        };
+        let (p, yaw, waiting, spin, _) = g.traffic.pose(i, g.time);
         if p.distance_squared(focus) < 63. * 63. && p.distance_squared(eye) > clearance {
-            draw_bike_rider(s, p, yaw, time, i, waiting);
+            draw_bike_rider(s, p, yaw, spin / 15., i, waiting);
         }
     }
-    for (i, (a, b, color)) in CARS.into_iter().enumerate() {
-        let (p, yaw) = along_lane(a, b, time * (5.5 + i as f32 * 0.6) + i as f32 * 70.);
+    for (i, (_, _, color)) in CARS.into_iter().enumerate() {
+        let (p, yaw, _, spin, braking) = g.traffic.pose(RIDES.len() + 1 + i, g.time);
         if p.distance_squared(focus) > 85. * 85. {
             continue;
         }
         let start = street::mark(s);
-        car(s, p, yaw, color, false, time * (18. + i as f32));
+        car(s, p, yaw, color, braking, spin);
         street::pose(
             s,
             start,
             Vec3::ZERO,
             Quat::IDENTITY,
-            Vec3::Y * street::ground(p),
+            Vec3::Y * (street::ground(p) + traversal::vehicle_ground(p)),
         );
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
@@ -1019,7 +1014,32 @@ impl Game {
             return;
         }
         if self.shared_pickup_available() {
-            if !self.vehicle_room(scene, false) {
+            let Some(id) = self.traffic.nearest(self.p) else {
+                return;
+            };
+            // If the requested heading clips a neighbour, wheel the selected
+            // bike out parallel to its own bay or along the open aisle.
+            let (face, yaw) = (self.face, self.yaw);
+            let heading = if self.eye_view() { yaw } else { face };
+            let parked = self.traffic.heading(id);
+            let turn = [
+                heading,
+                parked,
+                parked + PI,
+                parked + PI * 0.5,
+                parked - PI * 0.5,
+            ]
+            .into_iter()
+            .find(|&a| {
+                self.face = a;
+                if self.eye_view() {
+                    self.yaw = a;
+                }
+                self.vehicle_room(scene, false) && self.traffic_room(false, Some(id))
+            });
+            if turn.is_none() {
+                self.face = face;
+                self.yaw = yaw;
                 self.say("请移到空旷处再召唤载具".into());
                 return;
             }
@@ -1071,7 +1091,7 @@ impl Game {
             }
         }
         if self.current_vehicle().is_none() && !self.running() {
-            return parking::nearest(self.p).map(Service::SharedBike);
+            return self.traffic.nearest(self.p).map(Service::SharedBike);
         }
         None
     }
@@ -1183,6 +1203,7 @@ impl Game {
             Service::SharedBike(bike) => {
                 self.begin_vehicle_action(VehicleKind::Bike, true);
                 self.borrowed = Some(bike);
+                self.traffic.check_out(bike);
                 self.say(
                     if !bike.pedal() {
                         "共享电动车已解锁   /   F 下车"

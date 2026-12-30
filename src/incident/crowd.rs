@@ -183,6 +183,10 @@ impl Surroundings<'_> {
 
 pub struct Crowd {
     pub(super) people: Vec<Option<Alert>>,
+    // Retain the last two corrected positions for swept pedestrian contacts.
+    traffic_offset: Vec<Vec2>,
+    previous_offset: Vec<Vec2>,
+    traffic_time: f32,
     next_alarm: f32,
     patches: HashMap<(i32, i32), Patch>,
 }
@@ -191,14 +195,87 @@ impl Default for Crowd {
         Self {
             people: vec![None; COUNT],
             patches: HashMap::new(),
+            traffic_offset: vec![Vec2::ZERO; COUNT],
+            previous_offset: vec![Vec2::ZERO; COUNT],
+            traffic_time: 0.,
             next_alarm: 0.,
         }
     }
 }
 impl Crowd {
+    pub(crate) fn yield_to_traffic(
+        &mut self,
+        vehicles: &[Solid],
+        focus: Vec2,
+        time: f32,
+        dt: f32,
+        walls: &[Block],
+    ) {
+        self.traffic_time = time;
+        self.previous_offset.copy_from_slice(&self.traffic_offset);
+        for i in 0..COUNT {
+            let offset = &mut self.traffic_offset[i];
+            let active = self.people[i].as_mut();
+            if active
+                .as_ref()
+                .is_some_and(|a| a.dead || a.flight.is_some())
+            {
+                *offset = Vec2::ZERO;
+                continue;
+            }
+            let goal = active
+                .as_ref()
+                .map_or_else(|| student(i, time).p, |a| a.who.p);
+            if goal.distance_squared(focus) > 76. * 76. {
+                *offset = Vec2::ZERO;
+                continue;
+            }
+            let mut p = goal + offset.move_towards(Vec2::ZERO, dt * 1.65);
+            for _ in 0..3 {
+                let mut hit = false;
+                for &v in vehicles {
+                    if (v.p - p).length_squared() > 9. || v.gap(p) >= RADIUS {
+                        continue;
+                    }
+                    let y = floor(p);
+                    if !v.overlaps(p, RADIUS, y, y + 1.72) {
+                        continue;
+                    }
+                    let d = p - v.p;
+                    let q = pt(d.dot(v.axis), d.dot(v.axis.perp()));
+                    let edge = v.radius + Vec2::splat(RADIUS + 0.01) - q.abs();
+                    let across = if edge.x < edge.y {
+                        v.axis * q.x.signum() * edge.x
+                    } else {
+                        v.axis.perp() * q.y.signum() * edge.y
+                    };
+                    if clear_segment(walls, p, p + across, 0.18) {
+                        p += across;
+                        hit = true;
+                    }
+                }
+                if !hit {
+                    break;
+                }
+            }
+            if let Some(a) = active {
+                a.who.p = p;
+                *offset = Vec2::ZERO;
+            } else {
+                *offset = p - goal;
+            }
+        }
+    }
+
     pub(super) fn walker(&self, i: usize, time: f32) -> Student {
         let Some(a) = self.people[i] else {
-            return student(i, time);
+            let mut who = student(i, time);
+            who.p += if time < self.traffic_time - 0.0001 {
+                self.previous_offset[i]
+            } else {
+                self.traffic_offset[i]
+            };
+            return who;
         };
         let mut who = a.who;
         // Contacts use the exact previous sample. Throw prediction never advances AI.

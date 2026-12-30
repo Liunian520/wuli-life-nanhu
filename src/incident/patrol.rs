@@ -169,6 +169,31 @@ impl Pursuit {
         self.cruiser.as_ref().is_some_and(|car| !car.parked)
     }
 
+    // A post identifies a cruiser even if dispatch reorders the team.
+    pub(crate) fn car_pose(&self) -> Option<(usize, Vec2, f32)> {
+        self.cruiser
+            .as_ref()
+            .map(|car| (self.post, car.center, car.yaw))
+    }
+    pub(crate) fn move_cruiser(&mut self, post: usize, p: Vec2) {
+        let Some(unit) = std::iter::once((&mut self.guard, &mut self.cruiser, self.post))
+            .chain(
+                self.backup
+                    .iter_mut()
+                    .map(|g| (&mut g.guard, &mut g.cruiser, g.post)),
+            )
+            .find(|(_, _, id)| *id == post)
+        else {
+            return;
+        };
+        if let Some(car) = unit.1 {
+            car.center = p;
+            if !car.parked {
+                *unit.0 = p;
+            }
+        }
+    }
+
     pub(crate) fn parked_car(&self) -> Option<traversal::Solid> {
         let car = self.cruiser.as_ref().filter(|car| car.parked)?;
         let height = floor(car.center);

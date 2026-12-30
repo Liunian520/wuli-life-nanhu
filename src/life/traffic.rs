@@ -1,0 +1,823 @@
+//! Ground traffic is simulated once per tick. Rendering and borrowing read
+//! these same poses. The route clock is a target, never a position override.
+use super::*;
+use parking::Bike;
+use traversal::Solid;
+
+const LANES: usize = RIDES.len() + 1 + CARS.len();
+const FIRST_CAR: usize = RIDES.len() + 1;
+const SWEEP: f32 = 0.095;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Role {
+    Player,
+    Lane(usize),
+    Parked(usize, Bike),
+    Cruiser(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Body {
+    role: Role,
+    p: Vec2,
+    yaw: f32,
+    base: f32,
+    half: Vec2,
+    height: f32,
+    mass: f32,
+    velocity: Vec2,
+    turn: f32,
+    clock: f32,
+    spin: f32,
+    brake: f32,
+    waiting: bool,
+    disturbed: bool,
+}
+fn angle(a: f32) -> f32 {
+    a.sin().atan2(a.cos())
+}
+
+fn route(i: usize, t: f32) -> (Vec2, f32, bool) {
+    if i < RIDES.len() {
+        let (p, yaw) = bike_rider(i, t);
+        (p, yaw, false)
+    } else if i == RIDES.len() {
+        courier(t)
+    } else {
+        let j = i - FIRST_CAR;
+        let (a, b, _) = CARS[j];
+        let (p, yaw) = along_lane(a, b, t * (5.5 + j as f32 * 0.6) + j as f32 * 70.);
+        (p, yaw, false)
+    }
+}
+
+impl Body {
+    fn new(role: Role, p: Vec2, yaw: f32, kind: Option<VehicleKind>) -> Self {
+        let (half, height, mass) = match kind {
+            Some(VehicleKind::Car) => (pt(0.99, 2.05), 1.54, 1380.),
+            Some(VehicleKind::Scooter) => (pt(0.29, 0.73), 1.88, 94.),
+            Some(VehicleKind::Bike) => match role {
+                Role::Parked(_, b) if b.pedal() => (pt(0.31, 0.91), 1.08, 22.),
+                Role::Parked(..) => (pt(0.33, 0.91), 1.18, 58.),
+                _ => (pt(0.345, 0.93), 1.84, 128.),
+            },
+            None => (pt(0.29, 0.29), 1.7, 74.),
+        };
+        Self {
+            role,
+            p,
+            yaw,
+            base: traversal::vehicle_ground(p),
+            half,
+            height,
+            mass,
+            velocity: Vec2::ZERO,
+            turn: 0.,
+            clock: 0.,
+            spin: 0.,
+            brake: 0.,
+            waiting: false,
+            disturbed: false,
+        }
+    }
+    fn lane(i: usize, t: f32) -> Self {
+        let (p, yaw, waiting) = route(i, t);
+        let car = i >= FIRST_CAR;
+        let mut b = Self::new(
+            Role::Lane(i),
+            p,
+            yaw,
+            Some(if car {
+                VehicleKind::Car
+            } else {
+                VehicleKind::Bike
+            }),
+        );
+        b.clock = t;
+        b.waiting = waiting;
+        b.velocity = (route(i, t + 0.02).0 - p) / 0.02;
+        b.spin = t * if car {
+            18. + (i - FIRST_CAR) as f32
+        } else {
+            15.
+        };
+        b
+    }
+    fn prepare(&mut self, dt: f32) {
+        match self.role {
+            Role::Lane(i) => {
+                let target = route(i, self.clock).0;
+                let error = self.p.distance(target);
+                let braking = self.brake > 0.;
+                self.brake = (self.brake - dt).max(0.);
+                if !braking && error < 0.65 {
+                    self.clock += dt;
+                }
+                let (p, yaw, waiting) = route(i, self.clock);
+                let car = i >= FIRST_CAR;
+                self.waiting = waiting;
+                // A cycle may be knocked away from the shelf during a stop.
+                // Brake first, then rejoin without snapping to the timetable.
+                let want = if braking {
+                    Vec2::ZERO
+                } else {
+                    ((p - self.p) / dt).clamp_length_max(if car { 7.5 } else { 5.5 })
+                };
+                if !self.disturbed && error < 0.005 {
+                    self.velocity = want;
+                    self.yaw = yaw;
+                } else {
+                    let acceleration = if braking {
+                        12.
+                    } else if car {
+                        4.2
+                    } else {
+                        5.
+                    };
+                    self.velocity = self.velocity.move_towards(want, acceleration * dt);
+                    self.turn = angle(yaw - self.yaw).clamp(-3. * dt, 3. * dt) / dt;
+                    if !braking && error < 0.005 && self.velocity.distance(want) < 0.1 {
+                        self.disturbed = false;
+                        self.turn = 0.;
+                    }
+                }
+            }
+            Role::Parked(..) => {
+                self.velocity *= (-3.9 * dt).exp();
+                self.turn *= (-5.5 * dt).exp();
+                if self.velocity.length_squared() < 0.0016 {
+                    self.velocity = Vec2::ZERO;
+                }
+                if self.turn.abs() < 0.015 {
+                    self.turn = 0.;
+                }
+            }
+            _ => {}
+        }
+    }
+    fn solid(self) -> Solid {
+        Solid::new(
+            self.p,
+            self.yaw,
+            self.half * 2.,
+            self.base,
+            self.base + self.height,
+        )
+    }
+    fn walking(self) -> bool {
+        self.role == Role::Player && self.half.x == self.half.y
+    }
+    fn moving(self) -> bool {
+        self.velocity != Vec2::ZERO || self.turn != 0.
+    }
+    fn reach(self) -> f32 {
+        self.half.x + self.half.y
+    }
+    fn influence(self) -> f32 {
+        1. / self.mass
+    }
+    fn obstacle(self, other: Self) -> Option<(Vec2, f32)> {
+        let delta = self.p - other.p;
+        if delta.abs().max_element() > self.reach() + other.reach()
+            || self.base >= other.base + other.height - 0.015
+            || other.base >= self.base + self.height - 0.015
+        {
+            return None;
+        }
+        if self.walking() {
+            let b = other.solid();
+            let gap = b.gap(self.p);
+            if gap >= self.half.x {
+                return None;
+            }
+            if gap > 0.0001 {
+                let d = self.p - other.p;
+                let closest = other.p
+                    + b.axis * d.dot(b.axis).clamp(-b.radius.x, b.radius.x)
+                    + b.axis.perp() * d.dot(b.axis.perp()).clamp(-b.radius.y, b.radius.y);
+                return Some(((self.p - closest).normalize_or_zero(), self.half.x - gap));
+            }
+        }
+        overlap(self.solid(), other.solid())
+    }
+
+    // A contact correction may not move an actor through a wall, over a
+    // drop, or through the opposite side of a thin fence.
+    fn allowed(self, next: Self, scene: &Scene) -> bool {
+        let ground = traversal::vehicle_ground(next.p);
+        if (ground - traversal::vehicle_ground(self.p)).abs() > 0.19
+            || lake::depth(next.p) > 0.15 && lake::deck(next.p) <= 0.
+        {
+            return false;
+        }
+        let old = self.solid();
+        let new = next.solid();
+        let blocked = |b: Solid| {
+            if b.top <= new.base + 0.13 || b.base >= new.top - 0.02 || b.gap(next.p) > self.reach()
+            {
+                return false;
+            }
+            if self.walking() {
+                return b.gap(next.p) < self.half.x && b.gap(next.p) < b.gap(self.p) - 0.0001;
+            }
+            let Some((_, depth)) = overlap(new, b) else {
+                return false;
+            };
+            overlap(old, b).is_none_or(|(_, before)| depth > before + 0.0001)
+        };
+        !scene.contact_candidates(self.p).any(blocked)
+    }
+    fn push(&mut self, delta: Vec2, scene: &Scene) -> bool {
+        if delta == Vec2::ZERO {
+            return true;
+        }
+        let next = Self {
+            p: self.p + delta,
+            ..*self
+        };
+        if !self.allowed(next, scene) {
+            return false;
+        }
+        self.p = next.p;
+        self.disturbed = true;
+        true
+    }
+    fn integrate(&mut self, dt: f32, scene: &Scene) {
+        if !self.moving() {
+            return;
+        }
+        let next = Self {
+            p: self.p + self.velocity * dt,
+            yaw: self.yaw + self.turn * dt,
+            ..*self
+        };
+        if self.disturbed && !self.allowed(next, scene) {
+            self.turn = 0.;
+            self.velocity = Vec2::ZERO;
+            return;
+        }
+        if matches!(self.role, Role::Lane(_)) {
+            self.spin += self.velocity.dot(dir(self.yaw)) * dt
+                / if self.mass > 1000. { 0.355 } else { 0.27 };
+        }
+        self.p = next.p;
+        self.yaw = next.yaw;
+    }
+    fn impulse(&mut self, normal: Vec2, delta: Vec2, at: Vec2) {
+        self.disturbed = true;
+        self.velocity += delta;
+        match self.role {
+            Role::Lane(_) => {
+                self.brake = self.brake.max((0.18 + delta.length() * 0.11).min(1.35));
+                self.velocity = self.velocity.clamp_length_max(10.);
+            }
+            Role::Parked(..) => {
+                // Off-centre contact turns the bike about its stand.
+                let arm = (at - self.p).clamp_length_max(self.half.y);
+                self.turn = (self.turn + arm.perp_dot(delta) * 1.25).clamp(-3.6, 3.6);
+                self.velocity = self.velocity.clamp_length_max(8.);
+            }
+            Role::Player if normal.dot(self.velocity) > 0. && self.walking() => {
+                self.velocity = self.velocity.clamp_length_max(5.5);
+            }
+            _ => {}
+        }
+    }
+}
+
+// Minimum separating axis of two oriented footprints, in world metres.
+fn overlap(a: Solid, b: Solid) -> Option<(Vec2, f32)> {
+    let mut depth = f32::INFINITY;
+    let mut normal = Vec2::ZERO;
+    let radius = |s: Solid, n: Vec2| {
+        s.radius.x * s.axis.dot(n).abs() + s.radius.y * s.axis.perp_dot(n).abs()
+    };
+    for n in [a.axis, a.axis.perp(), b.axis, b.axis.perp()] {
+        let d = (a.p - b.p).dot(n);
+        let gap = radius(a, n) + radius(b, n) - d.abs();
+        if gap <= 0. {
+            return None;
+        }
+        if gap < depth {
+            depth = gap;
+            normal = if d < 0. { -n } else { n };
+        }
+    }
+    Some((normal, depth))
+}
+
+#[derive(Default)]
+struct Impact {
+    speed: f32,
+    normal: Vec2,
+    point: Vec2,
+}
+
+fn collide(a: &mut Body, b: &mut Body, scene: &Scene, impact: &mut Impact) -> bool {
+    let Some((n, depth)) = a.obstacle(*b) else {
+        return false;
+    };
+    let relative = a.velocity - b.velocity;
+    let speed = (-relative.dot(n)).max(0.);
+    let (wa, wb) = (a.influence(), b.influence());
+    let total = wa + wb;
+    let share = wa / total;
+    let point = (a.p + b.p) * 0.5;
+    // Static friction resists walking against a stopped car.
+    let lock = b.mass > 1000. && a.walking() && b.velocity.length() < 0.12;
+    let correction = n * (depth + 0.0008);
+    let a_share = if lock { 1. } else { share };
+    let moved_a = a.push(correction * a_share, scene);
+    let moved_b = b.push(-correction * if moved_a { 1. - a_share } else { 1. }, scene);
+    if !moved_b && moved_a {
+        a.push(correction * (1. - a_share), scene);
+    }
+    if speed > 0. {
+        let bounce = if speed > 1.8 { 0.14 } else { 0. };
+        let tangent = relative + n * speed;
+        let friction = (tangent * 0.23).clamp_length_max(speed * 0.29);
+        let dv = n * ((1. + bounce) * speed) - friction;
+        let weight = if !moved_b {
+            1.
+        } else if !moved_a {
+            0.
+        } else {
+            a_share
+        };
+        a.impulse(n, dv * weight, point);
+        b.impulse(-n, -dv * (1. - weight), point);
+        if a.role == Role::Player && speed > impact.speed {
+            *impact = Impact {
+                speed,
+                normal: n,
+                point,
+            };
+        }
+    }
+    true
+}
+
+fn racks() -> &'static [Body] {
+    static INITIAL: std::sync::OnceLock<Vec<Body>> = std::sync::OnceLock::new();
+    INITIAL.get_or_init(|| {
+        let mut bodies = Vec::new();
+        for (row, &r) in parking::ROWS.iter().enumerate() {
+            for slot in r.slots() {
+                let bike = Bike { row, slot };
+                let (p, yaw) = bike.pose();
+                bodies.push(Body::new(
+                    Role::Parked(bodies.len(), bike),
+                    p,
+                    yaw,
+                    Some(VehicleKind::Bike),
+                ));
+            }
+        }
+        bodies
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct Traffic {
+    parked: Vec<Body>,
+    lanes: Vec<Body>,
+    active: Vec<Body>,
+    nearby: Vec<Solid>,
+}
+
+impl Traffic {
+    fn slots(&self) -> &[Body] {
+        if self.parked.is_empty() {
+            racks()
+        } else {
+            &self.parked
+        }
+    }
+    pub(super) fn parked(&self) -> impl Iterator<Item = (Bike, Vec2, f32)> + '_ {
+        self.slots().iter().map(|b| {
+            let Role::Parked(_, bike) = b.role else {
+                unreachable!()
+            };
+            (bike, b.p, b.yaw)
+        })
+    }
+    pub(super) fn nearest(&self, p: Vec2) -> Option<Bike> {
+        if self.parked.is_empty() {
+            return parking::nearest(p);
+        }
+        let mut best = None;
+        let mut d = 2.15 * 2.15;
+        for (bike, at, _) in self.parked() {
+            let distance = p.distance_squared(at);
+            if distance < d {
+                best = Some(bike);
+                d = distance;
+            }
+        }
+        best
+    }
+    pub(super) fn heading(&self, id: Bike) -> f32 {
+        self.parked()
+            .find(|(i, _, _)| *i == id)
+            .map_or_else(|| id.pose().1, |(_, _, a)| a)
+    }
+    pub(super) fn check_out(&mut self, bike: Bike) {
+        if let Some(body) = self
+            .parked
+            .iter_mut()
+            .find(|b| matches!(b.role,Role::Parked(_,id) if id==bike))
+            && let Role::Parked(index, _) = body.role
+        {
+            *body = racks()[index];
+        }
+    }
+    fn lane(&self, i: usize, t: f32) -> Body {
+        self.lanes
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| Body::lane(i, t))
+    }
+    pub(super) fn pose(&self, i: usize, t: f32) -> (Vec2, f32, bool, f32, bool) {
+        let b = self.lane(i, t);
+        (b.p, b.yaw, b.waiting, b.spin, b.brake > 0.)
+    }
+}
+
+pub(crate) struct Frame {
+    p: Vec2,
+    h: f32,
+    yaw: f32,
+    time: f32,
+    patrol: Vec<(usize, Vec2, f32)>,
+}
+impl Frame {
+    pub(crate) fn capture(g: &Game) -> Self {
+        Self {
+            p: g.p,
+            h: g.h,
+            yaw: g.face,
+            time: g.time,
+            patrol: g
+                .pursuit
+                .iter()
+                .flat_map(incident::Pursuit::team)
+                .filter_map(|p| p.car_pose())
+                .collect(),
+        }
+    }
+}
+
+impl Game {
+    pub(crate) fn traffic_room(&self, car: bool, taking: Option<Bike>) -> bool {
+        let yaw = if car || self.eye_view() {
+            self.yaw
+        } else {
+            self.face
+        };
+        let kind = if car {
+            VehicleKind::Car
+        } else {
+            VehicleKind::Bike
+        };
+        let player = Body::new(Role::Player, self.p, yaw, Some(kind));
+        let near = |b: &Body| player.obstacle(*b).is_none();
+        (0..LANES).all(|i| near(&self.traffic.lane(i, self.time)))
+            && self.traffic.slots().iter().all(|b| {
+                matches!(b.role,Role::Parked(_,id) if taking==Some(id) || self.borrowed==Some(id))
+                    || near(b)
+            })
+            && self
+                .pursuit
+                .iter()
+                .flat_map(incident::Pursuit::team)
+                .filter_map(|p| p.car_pose())
+                .all(|(id, p, a)| near(&Body::new(Role::Cruiser(id), p, a, Some(VehicleKind::Car))))
+    }
+
+    pub(crate) fn step_traffic(&mut self, scene: &Scene, from: Frame, dt: f32) {
+        if dt <= 0. {
+            return;
+        }
+        let mut active = std::mem::take(&mut self.traffic.active);
+        active.clear();
+        // Fast travel is a discontinuity. A dodge, a rotating bumper and a
+        // reversing car are all swept, including on a 100 ms simulation tick.
+        let teleported = from.p.distance(self.p) > dt * 52. + 2.2 || (self.h - from.h).abs() > 2.;
+        let start = if teleported { self.p } else { from.p };
+        let velocity = (self.p - start) / dt;
+        let kind = self
+            .vehicle_action
+            .filter(|a| a.entering)
+            .map(|a| a.kind)
+            .or_else(|| self.current_vehicle());
+        let yaw = if teleported || kind.is_none() {
+            self.face
+        } else {
+            from.yaw
+        };
+        let mut player = Body::new(Role::Player, start, yaw, kind);
+        player.base = self.h;
+        player.velocity = velocity;
+        player.turn = angle(self.face - yaw) / dt;
+        if kind.is_none() {
+            player.height = self.motion.head_height();
+            if self.motion.stance == traversal::Stance::Crawl {
+                player.half = pt(0.25, 0.94);
+            }
+        }
+        active.push(player);
+        if self.traffic.lanes.is_empty() {
+            self.traffic.lanes = (0..LANES).map(|i| Body::lane(i, from.time)).collect();
+        }
+        for &body in &self.traffic.lanes {
+            let mut b = body;
+            b.prepare(dt);
+            active.push(b);
+        }
+        for (post, p, yaw) in self
+            .pursuit
+            .iter()
+            .flat_map(incident::Pursuit::team)
+            .filter_map(|g| g.car_pose())
+        {
+            let mut car = Body::new(Role::Cruiser(post), p, yaw, Some(VehicleKind::Car));
+            if let Some(&(_, old, heading)) = from
+                .patrol
+                .iter()
+                .find(|(id, q, _)| *id == post && p.distance(*q) < dt * 40. + 0.1)
+            {
+                car.p = old;
+                car.yaw = heading;
+                car.velocity = (p - old) / dt;
+                car.turn = angle(yaw - heading) / dt;
+            }
+            active.push(car);
+        }
+        if self.traffic.parked.is_empty() {
+            self.traffic.parked = racks().to_vec();
+        }
+        // A stationary row outside all swept paths needs no pair tests.
+        for &bike in &self.traffic.parked {
+            if let Role::Parked(_, id) = bike.role
+                && Some(id) != self.borrowed
+                && bike.moving()
+            {
+                active.push(bike);
+            }
+        }
+        let moving = active.len();
+        for &bike in &self.traffic.parked {
+            if let Role::Parked(_, id) = bike.role
+                && Some(id) != self.borrowed
+                && !bike.moving()
+                && active[..moving]
+                    .iter()
+                    .any(|b| b.p.distance_squared(bike.p) < 11. * 11.)
+            {
+                active.push(bike);
+            }
+        }
+        for b in &mut active {
+            if matches!(b.role, Role::Parked(..)) {
+                b.prepare(dt);
+            }
+        }
+        let mut impact = Impact::default();
+        let speed = active
+            .iter()
+            .map(|b| b.velocity.length() + b.turn.abs() * b.half.y)
+            .fold(0., f32::max);
+        let steps = (speed * dt / SWEEP).ceil().clamp(1., 96.) as usize;
+        let h = dt / steps as f32;
+        for _ in 0..steps {
+            for b in &mut active {
+                b.integrate(h, scene);
+            }
+            for _ in 0..6 {
+                let mut touched = false;
+                for j in 1..active.len() {
+                    let (left, right) = active.split_at_mut(j);
+                    let b = &mut right[0];
+                    for a in left {
+                        if a.p.distance_squared(b.p) > 5.1 * 5.1 {
+                            continue;
+                        }
+                        if matches!(a.role, Role::Parked(..)) && !a.disturbed && !b.disturbed {
+                            continue;
+                        }
+                        touched |= collide(a, b, scene, &mut impact);
+                    }
+                }
+                if !touched {
+                    break;
+                }
+            }
+        }
+        let player = active[0];
+        if player.disturbed {
+            self.p = player.p;
+            if kind.is_some() || self.motion.grounded {
+                self.h = traversal::vehicle_ground(self.p);
+            }
+            if kind.is_some() {
+                self.face = player.yaw;
+            }
+            if impact.speed > 0. {
+                self.velocity = player.velocity;
+                self.motion.fx.hit(
+                    xyz(impact.point, self.h + 0.59),
+                    impact.normal,
+                    impact.speed,
+                );
+            }
+        }
+        for mut b in active.iter().skip(1).copied() {
+            b.base = traversal::vehicle_ground(b.p);
+            match b.role {
+                Role::Parked(j, _) => self.traffic.parked[j] = b,
+                Role::Lane(i) => self.traffic.lanes[i] = b,
+                Role::Cruiser(id) => {
+                    if b.disturbed
+                        && let Some(p) = &mut self.pursuit
+                    {
+                        p.move_cruiser(id, b.p);
+                    }
+                }
+                Role::Player => unreachable!(),
+            }
+        }
+        // Walkers step aside using the same final positions as drawing and hits.
+        let nearby = &mut self.traffic.nearby;
+        nearby.clear();
+        for b in active[..moving].iter().chain(&self.traffic.parked) {
+            if b.p.distance_squared(self.p) > 81. * 81. {
+                continue;
+            }
+            match b.role {
+                Role::Player if kind.is_none() => continue,
+                Role::Parked(_, id) if self.borrowed == Some(id) => continue,
+                _ => nearby.push(b.solid()),
+            }
+        }
+        self.crowd
+            .yield_to_traffic(nearby, self.p, self.time, dt, &scene.walls);
+        self.traffic.active = active;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn simulate(g: &mut Game, scene: &Scene, dt: f32, d: Vec2) {
+        let start = Frame::capture(g);
+        g.time += dt;
+        g.p += d;
+        g.velocity = d / dt;
+        g.step_traffic(scene, start, dt);
+    }
+    fn facing_car() -> Game {
+        Game {
+            p: pt(-439., 87.),
+            face: -PI * 0.5,
+            yaw: -PI * 0.5,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn approaching_car_brakes_and_pushes_a_stationary_player_in_each_mode() {
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            let mut g = Game {
+                mode,
+                ..facing_car()
+            };
+            let s = Scene::stage();
+            let start = g.p;
+            let mut braked = false;
+            for _ in 0..17 {
+                simulate(&mut g, &s, 0.05, Vec2::ZERO);
+                let car = g.traffic.lanes[FIRST_CAR];
+                braked |= car.brake > 0.;
+                assert!(g.p.x - car.p.x > 2.33, "{:?} {:?}", g.p, car.p);
+            }
+            assert!(braked && g.p.x > start.x + 0.1);
+        }
+    }
+
+    #[test]
+    fn head_on_and_reverse_impacts_cannot_swap_sides_at_low_frame_rates() {
+        let s = Scene::stage();
+        for hz in [10, 30, 60, 144] {
+            for reverse in [false, true] {
+                let mut g = Game {
+                    driving: true,
+                    ..facing_car()
+                };
+                if reverse {
+                    g.face += PI;
+                }
+                let dt = 1. / hz as f32;
+                let mut v = -Vec2::X * 29.;
+                for _ in 0..hz / 3 {
+                    simulate(&mut g, &s, dt, v * dt);
+                    v = g.velocity;
+                    let other = g.traffic.lanes[FIRST_CAR];
+                    assert!(g.p.x - other.p.x > 4.09, "{hz}: {:?} {:?}", g.p, other.p);
+                }
+                assert!(v.x > -16. && g.traffic.lanes[FIRST_CAR].p.x < -444.);
+            }
+        }
+    }
+
+    #[test]
+    fn occupied_bay_moves_and_settles_with_its_pick_point_but_not_its_paint() {
+        let s = Scene::stage();
+        let bike = Bike { row: 40, slot: 0 };
+        let at = bike.pose().0;
+        let mut g = Game {
+            bike: true,
+            p: at + Vec2::Y * 2.35,
+            ..Default::default()
+        };
+        simulate(&mut g, &s, 0.1, -Vec2::Y * 1.6);
+        let find = |g: &Game| g.traffic.parked().find(|(i, _, _)| *i == bike).unwrap().1;
+        let first = find(&g);
+        assert!(first.y < at.y - 0.35 && g.velocity.y > -16.);
+        assert!(g.p.y - first.y > 1.82);
+        for _ in 0..50 {
+            simulate(&mut g, &s, 0.05, Vec2::ZERO);
+        }
+        let end = find(&g);
+        assert!(end.y < first.y - 0.2);
+        assert_eq!(g.traffic.nearest(end), Some(bike));
+        assert_eq!(bike.pose().0, at);
+        simulate(&mut g, &s, 0.05, Vec2::ZERO);
+        assert!(find(&g).distance(end) < 0.002);
+        g.bike = false;
+        g.p = end;
+        g.campus_action(&s);
+        assert_eq!(g.borrowed, Some(bike));
+        assert_eq!(find(&g), at);
+    }
+
+    #[test]
+    fn borrowed_slot_is_empty_and_real_gaps_are_passable() {
+        let scene = Scene::stage();
+        let mut g = Game::default();
+        let bike = Bike { row: 40, slot: 5 };
+        let (p, _) = bike.pose();
+        g.p = p;
+        assert!(!g.traffic_room(true, None));
+        assert!(!g.traffic_room(false, None));
+        g.borrowed = Some(bike);
+        g.bike = true;
+        assert!(g.traffic_room(false, None));
+        g.p += Vec2::Y * 1.5;
+        for _ in 0..4 {
+            simulate(&mut g, &scene, 0.1, -Vec2::Y * 0.75);
+        }
+        assert!(g.p.y < p.y - 1.49);
+        g.borrowed = None;
+        g.bike = false;
+        let gap = parking::ROWS[2].position(5);
+        g.p = gap + Vec2::Y * 1.6;
+        for _ in 0..4 {
+            simulate(&mut g, &scene, 0.1, -Vec2::Y * 0.8);
+        }
+        assert!(g.p.y < gap.y - 1.59);
+    }
+
+    #[test]
+    fn glancing_blows_preserve_tangent_and_vertical_separation() {
+        let scene = Scene::stage();
+        let mut a = Body::new(Role::Player, pt(1.2, 0.), 0., None);
+        let mut b = Body::new(Role::Lane(9), Vec2::ZERO, 0., Some(VehicleKind::Car));
+        a.velocity = pt(-3., 4.);
+        a.base = 1.6;
+        assert!(!collide(&mut a, &mut b, &scene, &mut Impact::default()));
+        a.base = 0.;
+        assert!(collide(&mut a, &mut b, &scene, &mut Impact::default()));
+        assert!(a.velocity.x >= 0. && a.velocity.y > 3.);
+        assert!(a.obstacle(b).is_none());
+    }
+
+    #[test]
+    fn parked_bikes_transfer_impulses_but_do_not_pass_through_walls() {
+        let mut scene = Scene::stage();
+        let bike = Bike { row: 40, slot: 4 };
+        let mut a = Body::new(Role::Player, pt(-0.55, 0.), 0., None);
+        let mut b = Body::new(
+            Role::Parked(0, bike),
+            Vec2::ZERO,
+            0.,
+            Some(VehicleKind::Bike),
+        );
+        let wall = Solid::new(pt(0.39, 0.), 0., pt(0.1, 6.), 0., 3.);
+        scene.solids.as_mut().unwrap().push(wall);
+        a.velocity = pt(7., 0.);
+        assert!(collide(&mut a, &mut b, &scene, &mut Impact::default()));
+        assert!(b.p.x <= 0.01 && a.p.x <= -0.61);
+        assert!(a.velocity.x <= 0.);
+        assert!(overlap(wall, b.solid()).is_none());
+    }
+}

@@ -6,7 +6,7 @@ use super::*;
 pub struct Solid {
     pub p: Vec2,
     pub radius: Vec2,
-    axis: Vec2,
+    pub(crate) axis: Vec2,
     pub base: f32,
     pub top: f32,
 }
@@ -450,6 +450,11 @@ impl Game {
             }
         }
         self.library.contacts(local);
+        // Walking actors can stand on the roof. Ridden vehicles exchange
+        // momentum with the cruiser in the common traffic solver instead.
+        if self.driving || self.bike {
+            return;
+        }
         for car in self
             .pursuit
             .iter()

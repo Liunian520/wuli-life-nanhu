@@ -316,6 +316,7 @@ struct Game {
     attack_inset: f32,
     vehicle_action: Option<VehicleAction>,
     vehicle_pending: Option<VehicleKind>,
+    traffic: life::traffic::Traffic,
     borrowed: Option<life::parking::Bike>,
     health: f32,
     damage_flash: f32,
@@ -401,6 +402,7 @@ impl Default for Game {
             attack_inset: 0.,
             vehicle_action: None,
             vehicle_pending: None,
+            traffic: Default::default(),
             borrowed: None,
             health: 100.,
             damage_flash: 0.,
@@ -603,7 +605,9 @@ impl Game {
             if self.mode == PlayMode::Invasion {
                 self.raid.tell("正在下车");
             }
-        } else if !self.vehicle_room(scene, kind == VehicleKind::Car) {
+        } else if !self.vehicle_room(scene, kind == VehicleKind::Car)
+            || !self.traffic_room(kind == VehicleKind::Car, None)
+        {
             let msg = "请移到空旷处再召唤载具";
             self.say(msg.into());
             if self.mode == PlayMode::Invasion {
@@ -730,6 +734,7 @@ impl Game {
         if self.step_ending(dt, is_key_pressed(KeyCode::Enter)) {
             return;
         }
+        let start = life::traffic::Frame::capture(self);
         let prev_h = self.h;
         let grounded = self.motion.grounded;
         self.update_player(dt, scene, input);
@@ -751,6 +756,10 @@ impl Game {
         } else {
             Some(self.orbit_camera(&scene.walls, dt).1)
         };
+        self.step_mode(dt, scene, input);
+        self.step_traffic(scene, start, dt);
+    }
+    fn step_mode(&mut self, dt: f32, scene: &Scene, input: &controls::Controls) {
         if self.mode == PlayMode::Invasion {
             self.step_invasion_skills(dt, scene, input);
             if self.raid.extracting() {
@@ -2621,7 +2630,9 @@ async fn main() {
         .run("正在唤醒四季景致与飞鸟…", 0.8, scenery::SceneryAssets::new)
         .await;
     let mut g = Game::default();
-    let mut frame = 0;
+    let mut frame = 0usize;
+    #[cfg(not(target_arch = "wasm32"))]
+    let contact_survey = std::env::args().any(|a| a == "--collisions");
     #[cfg(not(target_arch = "wasm32"))]
     let shots = if sortie_bench {
         Vec::new()
@@ -2904,7 +2915,12 @@ async fn main() {
             _ => c(0xebd2de),
         });
         #[cfg(not(target_arch = "wasm32"))]
-        let player_cam = if let Some(run) = &sortie {
+        let player_cam = if contact_survey && !shots.is_empty() {
+            if frame.is_multiple_of(2) {
+                survey::prepare_contact(frame / 2, &mut g, &scene);
+            }
+            g.camera(&scene.walls)
+        } else if let Some(run) = &sortie {
             run.camera(&g, &scene)
         } else if fps_survey && !shots.is_empty() {
             survey::prepare_fps_shot(frame / 2, &mut g, &scene)
