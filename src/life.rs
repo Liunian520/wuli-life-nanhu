@@ -28,6 +28,7 @@ pub struct Board {
     half: Vec3,
     h: f32,
     color: u32,
+    ink_only: bool,
 }
 impl Scene {
     pub(crate) fn board(&mut self, text: impl Into<String>, pos: Vec3, w: f32, h: f32, color: u32) {
@@ -38,7 +39,14 @@ impl Scene {
             half: right * w * 0.5,
             h,
             color,
+            ink_only: false,
         });
+    }
+    // Painted lettering reuses the sign atlas but lets the underlying stone,
+    // glass or metal show between the strokes.
+    pub(crate) fn lettering(&mut self, text: &str, pos: Vec3, w: f32, h: f32, ink: u32) {
+        self.board(text, pos, w, h, ink);
+        self.boards.last_mut().unwrap().ink_only = true;
     }
     // All room and shop footprints are aligned to the campus grid.
     fn solid(&mut self, x: f32, z: f32, w: f32, d: f32, h: f32, color: u32) {
@@ -46,14 +54,43 @@ impl Scene {
         self.wall(self.origin.x + x, self.origin.z + z, w, d);
     }
 }
-// All copies of a sign with the same lettering and background can use
-// one tile, even on different buildings or the opposite sides of a road.
-fn board_tiles(boards: &[Board]) -> impl Iterator<Item = (usize, bool)> + '_ {
+#[derive(Clone, Copy)]
+struct Tile {
+    x: usize,
+    row: usize,
+    width: usize,
+}
+
+// Pack short signs side by side. Each 64px row has its own cursor, so a
+// full-width board can never overwrite a decal in a partly filled row.
+// A shadow and a painted letter share one mask with different vertex tints.
+fn board_tiles(boards: &[Board]) -> impl Iterator<Item = (Tile, bool)> + '_ {
     let mut tiles = std::collections::HashMap::new();
+    let mut used = [0; 32];
     boards.iter().map(move |b| {
-        let next = tiles.len();
-        let index = *tiles.entry((b.text.as_str(), b.color)).or_insert(next);
-        (index, index == next)
+        let width = match b.text.as_str() {
+            _ if b.ink_only => (b.text.chars().count() * 48 + 16).min(1024),
+            name if name.ends_with('舍') => 288,
+            "将军桥" => 196,
+            "取餐" => 156,
+            "博学北楼" | "博学主楼" => 268,
+            "南湖图书馆" | "南湖体育场" if b.h < 0.7 => 314,
+            "P   地下停车场" => 352,
+            _ => 512,
+        };
+        let key = (b.text.as_str(), (!b.ink_only).then_some(b.color), width);
+        let mut new = false;
+        let tile = *tiles.entry(key).or_insert_with(|| {
+            new = true;
+            let row = used
+                .iter()
+                .position(|n| n + width <= 2048)
+                .expect("campus sign atlas full");
+            let x = used[row];
+            used[row] += width;
+            Tile { x, row, width }
+        });
+        (tile, new)
     })
 }
 pub fn signs(font: &Font, boards: &[Board]) -> (Mesh, RenderTarget) {
@@ -75,53 +112,51 @@ pub fn signs(font: &Font, boards: &[Board]) -> (Mesh, RenderTarget) {
         render_target: Some(atlas.clone()),
         ..Camera2D::from_display_rect(Rect::new(0., 0., 2048., 2048.))
     });
-    clear_background(c(IRON));
+    clear_background(BLANK);
     let mut mesh = Mesh {
         vertices: vec![],
         indices: vec![],
         texture: Some(atlas.texture.clone()),
     };
-    for (b, (i, new)) in boards.iter().zip(board_tiles(boards)) {
-        assert!(i < 128);
-        let x = (i % 4) as f32 * 512.;
-        let y = (i / 4) as f32 * 64.;
+    for (b, (tile, new)) in boards.iter().zip(board_tiles(boards)) {
+        let x = tile.x as f32;
+        let y = tile.row as f32 * 64.;
+        let width = tile.width as f32;
+        let center = x + width * 0.5;
+        let dx = measure_text(&b.text, Some(font), SIZE, 1.0).width * 0.5;
         if new {
-            draw_rectangle(x, y, 512., 64., c(b.color));
-            draw_rectangle(x + 6., y + 4., 500., 1.8, shade(CREAM, 0.7));
-            draw_rectangle(x + 6., y + 58., 500., 1.8, shade(CREAM, 0.7));
-            let dx = measure_text(&b.text, Some(font), SIZE, 1.0).width * 0.5;
+            if !b.ink_only {
+                draw_rectangle(x, y, width, 64., c(b.color));
+                draw_rectangle(x + 6., y + 4., width - 12., 1.8, shade(CREAM, 0.7));
+                draw_rectangle(x + 6., y + 58., width - 12., 1.8, shade(CREAM, 0.7));
+            }
             draw_text_ex(
                 &b.text,
-                x + 256. - dx,
+                center - dx,
                 y + 48.,
                 TextParams {
                     font: Some(font),
                     font_size: SIZE,
-                    color: c(0xfff4d7),
+                    color: if b.ink_only { WHITE } else { c(0xfff4d7) },
                     ..Default::default()
                 },
             );
         }
         let a = mesh.vertices.len() as u16;
-        // Limit padding around the short name on the stone bridge tablets.
-        let sample_width = match b.text.as_str() {
-            name if name.ends_with('舍') => 284.,
-            "将军桥" => 192.,
-            "取餐" => 152.,
-            "博学北楼" | "博学主楼" => 264.,
-            "南湖图书馆" | "南湖体育场" if b.h < 0.7 => 310.,
-            "P   地下停车场" => 348.,
-            _ => 508.,
+        let sample_width = if b.ink_only {
+            (2. * dx + 6.).min(width - 4.)
+        } else {
+            width - 4.
         };
         for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
             let p = b.center + b.half * (2. * u - 1.) + Vec3::Y * ((v - 0.5) * b.h);
             mesh.vertices.push(Vertex::new2(
                 p,
                 pt(
-                    (x + 256. + sample_width * (u - 0.5)) / 2048.,
+                    (center + sample_width * (u - 0.5)) / 2048.,
                     1. - (y + 1. + 62. * (1. - v)) / 2048.,
                 ),
-                WHITE,
+                if b.ink_only { c(b.color) } else { WHITE },
             ));
         }
         mesh.indices.extend([a, a + 1, a + 2, a, a + 2, a + 3]);
@@ -1771,7 +1806,17 @@ mod tests {
             assert_eq!(g.nearby(), Some(Service::Shop(i)), "{name} {:?}", g.p);
             assert!(slide(&s.walls, g.p, -d, 0.38).distance(begin) < 0.01);
         }
-        assert!(board_tiles(&s.boards).all(|(i, _)| i < 128));
+        let mut occupied = Vec::new();
+        for (tile, fresh) in board_tiles(&s.boards) {
+            assert!(tile.row < 32 && tile.x + tile.width <= 2048);
+            if fresh {
+                assert!(occupied.iter().all(|t: &Tile| t.row != tile.row
+                    || t.x + t.width <= tile.x
+                    || tile.x + tile.width <= t.x));
+                occupied.push(tile);
+            }
+        }
+        assert!(!occupied.is_empty());
     }
     #[test]
     fn local_landmarks_follow_player_corrections() {

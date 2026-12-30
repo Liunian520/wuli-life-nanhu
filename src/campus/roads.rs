@@ -593,18 +593,16 @@ pub(super) fn districts(s: &mut Scene) {
     s.oriented_wall(center, yaw, 29., 4.4);
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
-    for (x, z, r, inner) in ISLANDS {
+    for ((x, z, r, inner), bed) in ISLANDS.into_iter().zip([
+        features::Island::West,
+        features::Island::East,
+        features::Island::North,
+        features::Island::Southwest,
+    ]) {
         s.oval(x, 0.027, z, r, r, TAR);
         s.oval(x, 0.049, z, inner + 0.55, inner + 0.55, STONE);
         s.oval(x, 0.068, z, inner, inner, GRASS);
-        if inner > 6. {
-            s.oval(x, 0.073, z, inner - 1.6, inner - 1.6, 0x87514a);
-            s.oval(x, 0.077, z, inner - 2.7, inner - 2.7, GRASS);
-            let p = pt(x, z);
-            s.origin.y = grade(p);
-            s.tree(x, z, r as i32);
-            s.origin.y = 0.;
-        }
+        features::island(s, pt(x, z), inner, bed);
         let p = pt(x, z);
         for j in -4..=4 {
             let h = inner * 2. / 9.;

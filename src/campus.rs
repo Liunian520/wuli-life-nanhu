@@ -6,6 +6,7 @@ mod beds;
 pub(crate) use beds::Bed;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use beds::export_beds;
+pub(crate) mod features;
 mod landscape;
 mod roads;
 mod verges;
@@ -454,6 +455,7 @@ pub(crate) fn world_stage_details(s: &mut Scene) {
     street::build(s);
     precincts(s);
     grounds(s);
+    features::ascent(s);
     roads::finish(s);
     furniture(s);
     identity::fixtures(s);

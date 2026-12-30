@@ -307,9 +307,18 @@ pub fn management_school(s: &mut Scene) {
     s.cube(-172.0, 21.3, 47.6, 26., 3.4, 3.8, WHITE_WALL);
     s.cube(-172.0, 23.15, 47.6, 28.4, 0.55, 4.2, WHITE_WALL);
     s.floor(-172.0, 47.6, 27.2, 3.4, 23.43, ROOF);
-    // Red sign on the central crown, slatted screens over two opposite roof corners.
-    s.cube(-172., 21.5, 49.65, 17.8, 2.9, 0.34, 0x893b32);
-    s.board("管理学院", vec3(-172., 21.5, 49.84), 17.6, 2.76, 0x893b32);
+    // The south elevation has six glazed lights above the curved curtain wall.
+    for i in 0..6 {
+        s.cube(
+            -172. + (i as f32 - 2.5) * 4.22,
+            21.50,
+            49.51,
+            3.78,
+            2.34,
+            0.12,
+            GLASS,
+        );
+    }
     for (x, z, w, d) in [
         (-202., 16., 29., 11.),
         (-200., 45., 28., 13.),
@@ -340,9 +349,23 @@ pub fn management_school(s: &mut Scene) {
         let az = 45.5 + a.cos() * 3.8;
         s.origin = vec3(ax, 0., az);
         s.yaw = a;
-        s.cube(0., 9.8, 0., 3.4, 19.2, 0.55, GLASS_TEAL);
+        s.cube(0., 9.8, 0., 3.4, 19.2, 0.55, 0x58849a);
+        for local in [-1.48, 0., 1.48] {
+            s.cube(local, 14.26, 0.31, 0.054, 10.56, 0.12, 0x2d5169);
+        }
+        for row in 0..9 {
+            s.cube(
+                0.,
+                9.45 + row as f32 * 1.21,
+                0.31,
+                3.42,
+                0.048,
+                0.08,
+                0x2b5570,
+            );
+        }
         for f in 1..=4 {
-            s.cube(0., f as f32 * fh, 0.26, 3.48, 0.34, 0.26, WHITE_WALL);
+            s.cube(0., f as f32 * fh, 0.26, 3.48, 0.12, 0.21, GLASS_DARK);
         }
     }
     s.origin = Vec3::ZERO;
@@ -360,6 +383,8 @@ pub fn management_school(s: &mut Scene) {
     s.cube(-172.0, 8.65, 54.0, 24.6, 1.1, 12.4, WHITE_WALL);
     s.floor(-172.0, 54.0, 23.8, 11.6, 9.21, ROOF);
     s.oval(-172.0, 9.26, 49.0, 7.2, 3.0, GLASS_TEAL);
+
+    campus::features::management(s);
 
     // 5. Warm sandstone east elevator/stair tower + recessed floor balconies on east face (X = -117..-113).
     s.wall(-118.2, 22.0, 9.5, 20.0);

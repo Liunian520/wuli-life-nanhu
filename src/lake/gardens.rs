@@ -236,18 +236,7 @@ fn lookout(s: &mut Scene) {
     ] {
         s.oval(center.x, y, center.y, r, r, n);
     }
-    let p = |i, y| xyz(center + dir(i as f32 * PI / 12.) * 5.07, y);
-    for i in 7..=21 {
-        let a = p(i, 0.);
-        let b = p(i, 1.08);
-        s.wall(a.x, a.z, 0.21, 0.21);
-        s.rod(a, b, 0.10, 0.10, 0x806548, 6);
-        if i < 21 {
-            for h in [0.43, 0.99] {
-                s.rod(p(i, h), p(i + 1, h), 0.069, 0.069, 0x795443, 6);
-            }
-        }
-    }
+    campus::features::lakeside(s, center);
     // Curved orange paving visible on the inner bank, separate from the
     // quieter strip of grass along the water.
     let q = |a: f32, r: f32| xyz(pt(84., -319.) + dir(a) * r, 0.028);

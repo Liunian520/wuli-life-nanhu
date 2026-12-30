@@ -490,6 +490,58 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
             })
             .collect();
     }
+    if std::env::args().any(|a| a == "--landscapes") {
+        return [
+            ("school", vec3(-172., 2.45, 92.), vec3(-172., 9., 54.), 0.84),
+            ("rock", vec3(-185., 1.66, 78.), vec3(-187., 1.61, 68.), 0.66),
+            ("arch", vec3(-158., 1.69, 77.), vec3(-157., 1.61, 68.), 0.69),
+            ("porch", vec3(-172., 1.68, 70.), vec3(-172., 4.9, 55.), 0.91),
+            (
+                "island",
+                vec3(383., 50., -291.),
+                vec3(359., 0., -323.),
+                0.95,
+            ),
+            ("small", vec3(242., 26., -194.), vec3(254., 0., -213.), 0.91),
+            (
+                "west",
+                vec3(-232., 34., -193.),
+                vec3(-250., 0., -217.),
+                0.99,
+            ),
+            (
+                "north",
+                vec3(339., 1.72, -308.),
+                vec3(359., 1.1, -323.),
+                0.77,
+            ),
+            (
+                "lake",
+                vec3(104., 1.62, -387.),
+                vec3(104., 1.62, -379.),
+                0.77,
+            ),
+            ("shore", vec3(93., 11., -394.), vec3(104., 1.3, -380.), 0.78),
+            ("rise", vec3(154., 1.72, 263.), vec3(164., 2.05, 263.), 0.69),
+            ("civil", vec3(130., 36., 290.), vec3(170., 1., 256.), 0.88),
+        ]
+        .into_iter()
+        .map(|(name, position, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    up: Vec3::Y,
+                    z_near: 0.07,
+                    z_far: 1600.,
+                    fovy,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
     if std::env::args().any(|a| a == "--architecture") {
         return [
             (

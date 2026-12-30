@@ -81,3 +81,16 @@ python tools/landscape.py target/landscape
 施工区参考[宿舍一期两栋](https://www.hbbidcloud.cn/shengbenji/jyxx/004002/004002001/20250908/fb8d5b06-2841-4eca-a15f-da247d11e7e6.html)、[二期四栋](https://www.hbtba.com/pro/pro.php?id=e46b422a-38ec-439c-a840-5ed036a09893)和[食堂封顶照片](https://www.zgjtb.com/zhitong/2026-11/09/content_544078.html)。食堂按四层、24 米表现。围网、宿舍层数、各栋进度及塔吊位置按照片推定，不作为实时施工或入住信息。
 
 运行 `cargo run --locked --release -- --survey target/architecture --architecture` 导出 20 个视角。先看 `science-pair`、`science-court` 和 `li-gong` 的楼间通行，再核对 `college-east`、`arts-entry`、`environment` 的转角与门牌，最后用 `site`、`southeast`、`tower-se` 和 `tower-gate` 检查天际线、施工区与裙房。场景坐标来自 `src/central.rs`、`src/buildings.rs` 和 `src/buildings/`，楼门与到达点见 `src/zhiyuan.rs`。
+
+## 南湖景石与环岛的影像依据
+
+以下位置为游戏平面坐标（X，Z），单位约为米。照片与图示支持物件识别和相对位置。尺寸、折面、材质和种植高度均为视觉估计，不具备测量精度。
+
+| 实机机位 | 影像依据 | 复原范围和限制 |
+| --- | --- | --- |
+| school、rock、arch、porch | [管理学院简介](http://som.whut.edu.cn/xygk/xyjj/)的[正面全景](http://som.whut.edu.cn/xygk/xyjj/202403/W020241127475219817545.jpg)、[首页近照](http://som.whut.edu.cn/dbfg/202411/W020241129628655032386.jpg)和[学院扫雪记录](http://som.whut.edu.cn/xyxw/202612/t20261217_1442139.shtml) | 面向南入口，左为浅暖色中英院名石，右为彩虹形“新时代 新管理”。按门厅宽度与铺地估算中心（−187，68）与（−157，68）。楼名用金色分字，保留门廊圆柱、横屏和台阶。屏幕内容会变化，未照抄临时标语，未重绘校徽。 |
+| island、north、small、west | [学校一张图](https://gis.whut.edu.cn/index.shtml)南湖校区，放大北门至博学东楼一线，再看博学西楼西端。[全景校园](https://crazyurus.github.io/street-view/)选南湖校区南院的卫星视图核对外围 | 北门（359，−323）为花瓣形外缘和多圈绿篱。东侧（254，−213）为小型黄绿色花坛。西侧（−250，−217）为草坪、单株树和外围绿带。花瓣数、叶色和中心花色按地图图示近似，不推断物种或常年花期。体育场附近的小环岛没有足够细节，保留原状。 |
+| lake、shore | [学校云上校园](https://www.720yun.com/vr/084jOptOsw7)选择“龙韵湖”，看题名石左右的弧形临水栏柱、双链和铺地。对照一张图梅岭路南侧与卫星图中将军桥以东第一个圆形临水平台 | 在已有平台（104，−380.4）靠水一侧补立石、黑色底座与红色竖题，移除该平台旧的装饰鲸形图。按全景中可辨的年月处理，捐赠铭文未逐字抄录。平台依据岸线和步道形态推定。[另一个地图标记](https://www.openstreetmap.org/node/2742035036)的名称与位置均有出入，未直接采用其坐标。 |
+| rise、civil | [校友会奠基报道](https://alumni.whut.edu.cn/article/12676)明确工科综合实训中心风洞室西侧。[学校揭牌报道及照片](https://news.whut.edu.cn/zhxw/202501/t20250102_1317489.shtml)明确 21 根玻璃扁柱与金属飘带。[土建学院校友活动](https://alumni.whut.edu.cn/article/12463)确认一期对应土建新楼 | “攀升”布置在土建片区南侧实验楼西边空地（164，263）。具体楼间偏距、朝向、扁柱曲线及底座半径待实测。玻璃以反光材质表现，保留题名牌，未加入揭牌红绸或盆花。 |
+
+Windows 运行 `nanhu.exe --survey target/landscapes --landscapes` 导出上述 12 个相同机位。可从理工大道北侧沿中线走到管理学院台阶，再向左右绕行核对车体与景石的接触。沿北门行驶到博学东楼，再到西楼检查三座环岛。小地图沿用对应道路和绿岛边线。景观几何和题字由代码生成，照片仅用于核对，没有打包进游戏。

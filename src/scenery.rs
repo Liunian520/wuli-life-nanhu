@@ -1036,16 +1036,9 @@ impl SceneryData {
                 whale: side < 0.,
             }
         };
-        let sculptures = vec![
-            square_art(-1.),
-            square_art(1.),
-            SculptureSpot {
-                pos: xyz(pt(100.8, -382.5), ground(pt(100.8, -382.5))),
-                yaw: -0.45,
-                scale: 0.64,
-                whale: true,
-            },
-        ];
+        // Only the library pair uses cutouts. The lake inscription and its
+        // plinth are solid geometry in lake::gardens, in every detail mode.
+        let sculptures = vec![square_art(-1.), square_art(1.)];
 
         // 10. WHUT blue-gold vertical banners & warm lantern halos.
         let mut banners = Vec::new();
@@ -2522,7 +2515,11 @@ mod tests {
         assert!(!data.lotuses.is_empty());
         assert!(!data.reeds.is_empty());
         assert!(!data.willows.is_empty());
-        assert_eq!(data.sculptures.len(), 3);
+        assert_eq!(data.sculptures.len(), 2);
+        for (spot, side) in data.sculptures.iter().zip([-1., 1.]) {
+            assert_eq!(spot.pos.xz(), library::sculpture_pos(side));
+            assert!(spot.pos.xz().distance(EAST_LOOKOUT) > 6.);
+        }
         assert_eq!(data.boards.len(), 6);
         assert_eq!(data.canopies.len(), 4);
         assert_eq!(data.egrets.len(), 6);
