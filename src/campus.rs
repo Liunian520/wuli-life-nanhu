@@ -9,6 +9,7 @@ pub(crate) use beds::export_beds;
 pub(crate) mod features;
 mod landscape;
 mod roads;
+pub(crate) mod terraces;
 mod verges;
 pub(crate) use roads::DACHUANG;
 pub(crate) use roads::crosswalks;
@@ -21,6 +22,7 @@ pub fn grade(p: Vec2) -> f32 {
     roads::axial_grade(p)
         .max(verges::height(p))
         .max(landscape::height(p))
+        .max(terraces::height(p))
         .max(beds::height(p))
 }
 
@@ -38,11 +40,7 @@ pub struct Road {
 }
 fn strip(s: &mut Scene, a: Vec2, b: Vec2, w: f32, y: f32, col: u32) {
     let u = (b - a).normalize_or_zero().perp() * w * 0.5;
-    s.quad(
-        [xyz(a - u, y), xyz(b - u, y), xyz(b + u, y), xyz(a + u, y)],
-        c(col),
-        geometry::surface(col),
-    );
+    terraces::paving(s, [a - u, b - u, b + u, a + u], y, col);
 }
 pub(super) fn road(s: &mut Scene, a: Vec2, b: Vec2, w: f32) {
     s.roads.push(Road { a, b, width: w });
@@ -440,6 +438,7 @@ pub(crate) fn world_stage_terrain() -> Scene {
             GRASS,
         );
     }
+    terraces::turf(&mut s);
     network(&mut s);
     districts(&mut s);
     s

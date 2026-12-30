@@ -13,7 +13,7 @@ const ISLANDS: [(f32, f32, f32, f32); 4] = [
     (-250., -217., 26., 16.5),
     (254., -213., 23., 11.5),
     (359., -323., 34., 20.),
-    (-426., 416., 14., 3.1),
+    (-426., 416., 14., 6.35),
 ];
 
 pub(super) fn distance(r: Road, p: Vec2) -> f32 {
@@ -41,7 +41,12 @@ pub fn islands(mid: Vec2, k: f32) {
     for (x, z, r, inner) in ISLANDS {
         let p = mid + pt(x, z) * k;
         draw_circle(p.x, p.y, k * r, c(0xf6f0df));
-        draw_circle(p.x, p.y, k * inner, c(0x749363));
+        draw_circle(
+            p.x,
+            p.y,
+            k * inner,
+            c(if x == -426. { STONE } else { 0x749363 }),
+        );
     }
 }
 
@@ -463,7 +468,11 @@ pub(super) fn districts(s: &mut Scene) {
     chain(s, 7.4, &[(254., 60.), (382., 60.)]);
     // Turnaround outside the smaller east courtyard. The walk continues
     // through the garden between the two staggered blocks.
-    s.oval(411., 0.029, -97., 6.5, 6.5, TAR);
+    let center = pt(411., -97.);
+    let ring = |i: i32| center + dir(i as f32 * TAU / 32.) * 6.5;
+    for j in (0..32).step_by(2) {
+        terraces::paving(s, [center, ring(j), ring(j + 1), ring(j + 2)], 0.029, TAR);
+    }
     let yan = zhiyuan::PLACES[liyan].approach();
     chain(
         s,
@@ -601,7 +610,9 @@ pub(super) fn districts(s: &mut Scene) {
     ]) {
         s.oval(x, 0.027, z, r, r, TAR);
         s.oval(x, 0.049, z, inner + 0.55, inner + 0.55, STONE);
-        s.oval(x, 0.068, z, inner, inner, GRASS);
+        if !matches!(bed, features::Island::Southwest) {
+            s.oval(x, 0.068, z, inner, inner, GRASS);
+        }
         features::island(s, pt(x, z), inner, bed);
         let p = pt(x, z);
         for j in -4..=4 {

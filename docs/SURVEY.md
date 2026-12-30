@@ -94,3 +94,18 @@ python tools/landscape.py target/landscape
 | rise、civil | [校友会奠基报道](https://alumni.whut.edu.cn/article/12676)明确工科综合实训中心风洞室西侧。[学校揭牌报道及照片](https://news.whut.edu.cn/zhxw/202501/t20250102_1317489.shtml)明确 21 根玻璃扁柱与金属飘带。[土建学院校友活动](https://alumni.whut.edu.cn/article/12463)确认一期对应土建新楼 | “攀升”布置在土建片区南侧实验楼西边空地（164，263）。具体楼间偏距、朝向、扁柱曲线及底座半径待实测。玻璃以反光材质表现，保留题名牌，未加入揭牌红绸或盆花。 |
 
 Windows 运行 `nanhu.exe --survey target/landscapes --landscapes` 导出上述 12 个相同机位。可从理工大道北侧沿中线走到管理学院台阶，再向左右绕行核对车体与景石的接触。沿北门行驶到博学东楼，再到西楼检查三座环岛。小地图沿用对应道路和绿岛边线。景观几何和题字由代码生成，照片仅用于核对，没有打包进游戏。
+
+## 大创园地形与湖岸复核
+
+v1.6.3 修订上节的体育场环岛、题名石和“攀升”位置。下表中的 X、Z 是游戏平面坐标，正 X 向校图右侧，正 Z 向下。影像库列出的是发布批次，各区域的拍摄日期可能不同。透视图只用于辨认外形和相邻关系，没有从单幅影像推算绝对海拔。
+
+| 地点和实机视角 | 能确认的关系 | 模型采用的估计及待核项 |
+| --- | --- | --- |
+| 立心楼、大创路、园名墙（studio、garden、inner） | [校园全景](https://www.720yun.com/vr/084jOptOsw7)选大创园，向园名墙两侧看草坡、横向带窗、柱线和庭院。[校图](https://gis.whut.edu.cn/index.shtml)及[历年俯视影像](https://livingatlas.arcgis.com/wayback/#mapCenter=114.33247,30.51255,19)对照 2022-06-08 批次的楼间绿地与转弯处。 | 采用沿街低、入园升高的连续地形。低区和内侧平台比路面约高 1.26、2.68 个游戏单位。这是用于表现坡向的模型参数，实际标高、坡度、树数与照明布置待测。用弧形绿地和小径替换缺乏依据的装饰。 |
+| 立德、立功、立言、立行（southwing、approach、northwing、row、terraces） | 同一全景可见浅色长墙的错列窄窗、相邻楼深色玻璃和红褐色竖向遮阳构件。对照[校园骑行](https://www.bilibili.com/video/BV1A64y167Uo/?t=253)沿路绿地。 | 按楼翼设地坪，门前坡道与路缘相接。窗格数量、遮阳深度和枝路曲率按比例简化。[基金会项目介绍](https://edf.whut.edu.cn/jjh/category_article/1318/46)不证明艺术设施已经落地，未据此增加作品。 |
+| 南湖体育场、慧园球场（stad、turn） | [校图](https://gis.whut.edu.cn/index.shtml)放大体育场西北角，可见浅底环形分段纹，中央圆盘直径约为外圈的 45%。[俯视影像](https://livingatlas.arcgis.com/wayback/#mapCenter=114.32268,30.509,19)与[经纬网全景校园](https://crazyurus.github.io/street-view/)卫星视图辅助确认路口。 | 保留中心（−426，416）及外半径 14，内半径由 3.1 调至 6.35。按校图近似配色与分圈，未确认每块铺砖。没有添加未经证实的树或雕像。 |
+| 龙韵湖东臂、梅岭公园（tip、lookout、lake、shore） | [全景](https://www.720yun.com/vr/084jOptOsw7)选龙韵湖，题名石两侧均能沿岸通行。对比[历史影像](https://livingatlas.arcgis.com/wayback/#mapCenter=114.331057,30.5146907,19)的 2014-12-03、2016-12-20 批次，靠将军桥的圆台只有一处连接。© [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)的[石刻点](https://www.openstreetmap.org/node/2742035036)名称首字有异，坐标投影约（238，−362），只作交叉核对。 | 调整东岸弯折和坡脚，保留原观景台。将石座移至约（232，−364），东西两端留出步道。对齐校内道路后与地图标记仍有约 6 个游戏单位偏差。石座朝向、沿水台阶和岸线曲率待实测。 |
+| 工科综合实训中心、土建楼（ribbon、lab、rise、civil） | [奠基报道](https://alumni.whut.edu.cn/article/12676)明确“风洞室西侧”。[揭牌现场](https://alumni.whut.edu.cn/article/12947)可见扁柱、飘带和底座。对照[俯视影像](https://livingatlas.arcgis.com/wayback/#mapCenter=114.32902,30.50930,19)的 2026-04-30 批次，短楼西侧可辨小圆形地物，其他批次有施工状态。 | 以短楼西墙与楼心为参照，模型从（164，263）移至（159，257），保留 21 根扁柱。圆形地物仅是候选，单凭俯视图无法确认身份，离墙距离、铭牌朝向和基座尺寸均待核。 |
+| 其他建筑周边 | 对照[校园漫游](https://www.bilibili.com/video/BV1nt411j7iV/?t=884)约 14:44 的图书馆门廊及 17:28 的体育片区。[步行视频](https://www.bilibili.com/video/BV1bh411H7AT/?t=151)约 02:31 的大台阶处可见心至楼标识，和立心楼分开处理。管理学院见上节正面照片。 | 校图复查博学楼群、理化及资环片区的道路关系。现有资料无法逐一确定树下陈设、各栋背面及挡土墙标高，本轮保留已有模型。旧视频不用于确认今天的临时设施。 |
+
+Windows 运行 `nanhu.exe --survey target/terraces --terraces` 可导出 14 个固定视角。另用 `--landscapes` 检查题名石与雕塑近景。实测路线可从大创路沿园名墙两侧上坡，再从体育场西北绕岛一圈，最后沿湖北岸走到梅岭公园。测试同时覆盖五楼快速到达、跨坡路面与接地高度、东岸通路及涉水边界。图片和视频只用来核对，未将原素材编入游戏。

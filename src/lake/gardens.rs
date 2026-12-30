@@ -236,7 +236,22 @@ fn lookout(s: &mut Scene) {
     ] {
         s.oval(center.x, y, center.y, r, r, n);
     }
-    campus::features::lakeside(s, center);
+    campus::features::chain_rail(s, center, 5, 20);
+    // This court sits directly on the through path. Leave both ends
+    // open and the fork towards Meiling Road clear of the plinth.
+    for (r, y, tint) in [(5.19, 0.046, 0xb4a48d), (4.91, 0.054, 0xddd4bc)] {
+        s.oval(STONE_COURT.x, y, STONE_COURT.y, r, r, tint);
+    }
+    campus::features::lakeside(s, STONE_COURT);
+    for (a, b) in [(207., 226.), (238., 251.)] {
+        for j in 0..=((b - a) as i32) {
+            s.floor(a + j as f32, -366.8, 0.032, 3.38, 0.037, 0xb9ae9a);
+        }
+    }
+    row(s, &[(200., -375.), (216., -372.)], 6.6, 0.94);
+    row(s, &[(241., -372.), (252., -375.)], 6.4, 0.90);
+    row(s, &[(191., -313.), (206., -311.), (217., -307.)], 6.1, 1.08);
+    row(s, &[(247., -358.), (250., -340.), (248., -322.)], 7.1, 0.92);
     // Curved orange paving visible on the inner bank, separate from the
     // quieter strip of grass along the water.
     let q = |a: f32, r: f32| xyz(pt(84., -319.) + dir(a) * r, 0.028);
@@ -297,13 +312,13 @@ fn paths(s: &mut Scene) {
             (73., -409.),
             (85., -399.),
             (98., -392.),
-            (104., -381.),
+            (109., -390.),
         ],
     );
     path(
         s,
         2.55,
-        &[(124., -416.), (116., -403.), (110., -391.), (104., -381.)],
+        &[(124., -416.), (116., -403.), (109., -390.), (104., -381.)],
     );
     path(
         s,
@@ -313,10 +328,12 @@ fn paths(s: &mut Scene) {
             (131., -384.),
             (147., -371.),
             (165., -366.),
-            (187., -371.),
-            (217., -378.),
+            (182., -367.),
+            (195., -370.),
+            (206., -366.8),
         ],
     );
+    path(s, 3.4, &[(206., -366.8), (232., -366.8), (251., -366.8)]);
     path(
         s,
         2.3,

@@ -17,9 +17,10 @@ fn relief(p: Vec2) -> f32 {
         peak * weight * weight
     };
     if p.y < -220. {
-        return hill(262., -343., 45., 36., 6.35)
-            + hill(287., -338., 31., 29., 3.30)
-            + hill(236., -327., 18., 26., 1.55)
+        // Leave the east bank and the two exits of the stone court level.
+        let t = ((p.x - 250.) / 17.).clamp(0., 1.);
+        let edge = t * t * (3. - 2. * t);
+        return edge * (hill(262., -343., 45., 36., 6.35) + hill(287., -338., 31., 29., 3.30))
             + hill(234., -260., 31., 30., 3.7)
             + hill(212., -273., 19., 18., 1.42);
     }

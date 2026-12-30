@@ -7,6 +7,9 @@ pub const CENTER: Vec2 = Vec2::new(1., -395.);
 pub const WIDTH: f32 = 15.2;
 pub const HALF_RUN: f32 = 24.;
 pub const ROAD: f32 = 17.6;
+// North bank of the eastern arm, by the fork below Meiling Road.
+// The isolated round lookout nearer Jiangjun Bridge is a separate feature.
+pub(crate) const STONE_COURT: Vec2 = Vec2::new(232., -366.);
 const STONE: u32 = 0xcac7bc;
 const COPING: u32 = 0xebe9df;
 const RAIL: u32 = 0xa9a89f;
@@ -44,14 +47,19 @@ const BANKS: &[(f32, f32, f32)] = &[
     (113., -377., -354.),
     (118., -374., -353.8),
     (127., -365., -329.),
-    (139., -356., -323.),
-    (151., -349., -322.),
-    (167., -343., -325.),
-    (179., -346., -320.),
-    (191., -353., -318.),
-    (200., -355., -316.),
-    (208., -352., -329.),
-    (214., -342., -342.),
+    (139., -358., -323.),
+    (151., -351., -322.),
+    (167., -346., -325.),
+    (179., -344., -320.),
+    (193., -347., -318.),
+    (205., -353., -317.),
+    (214., -362., -314.),
+    (221., -364., -311.),
+    (227., -362., -310.),
+    (232., -361., -309.),
+    (237., -362., -311.),
+    (244., -358., -320.),
+    (247., -347., -347.),
 ];
 fn section(x: f32) -> Vec2 {
     let i = BANKS.partition_point(|p| p.0 < x).clamp(1, BANKS.len() - 1);
@@ -65,18 +73,18 @@ fn shore(p: Vec2) -> f32 {
     (p.y - edges.x)
         .min(edges.y - p.y)
         .min(p.x + 212.)
-        .min(214. - p.x)
+        .min(247. - p.x)
         + ripple * ((p.x - CENTER.x).abs() * 0.05).min(1.)
 }
 pub fn depth(p: Vec2) -> f32 {
-    if p.x.abs() > 215. || !(-412. ..-310.).contains(&p.y) {
+    if !(-213. ..248.).contains(&p.x) || !(-412. ..-307.).contains(&p.y) {
         return 0.;
     }
     let t = (shore(p) / 4.6).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 pub fn reserved(p: Vec2) -> bool {
-    p.x.abs() < 166. && (-440. ..-300.).contains(&p.y)
+    (-166. ..253.).contains(&p.x) && (-440. ..-300.).contains(&p.y)
 }
 fn rise(z: f32) -> f32 {
     0.045 + 2.86 * (1. - (z / HALF_RUN).powi(2)).max(0.)
@@ -175,7 +183,7 @@ fn water(s: &mut Scene) {
     // Signed shore distance packed into the red vertex channel. Interpolate
     // across a single continuous mesh instead of overlapping water planes.
     let row = |j: i32| -> Vec<_> {
-        (-143..=144)
+        (-143..=166)
             .map(|i| {
                 let p = pt(i as f32 * 1.5, -412. + 1.5 * j as f32);
                 (xyz(p, 0.024), shore(p))
@@ -183,7 +191,7 @@ fn water(s: &mut Scene) {
             .collect()
     };
     let mut a = row(0);
-    for j in 1..=69 {
+    for j in 1..=71 {
         let b = row(j);
         for i in 0..a.len() - 1 {
             let vs = [a[i], b[i], b[i + 1], a[i + 1]];
@@ -199,13 +207,13 @@ fn water(s: &mut Scene) {
         a = b;
     }
     // Route planning keeps to the causeway, while movement uses depth directly.
-    for i in -54..54 {
+    for i in -54..63 {
         let x = CENTER.x + 4. * i as f32 + 2.;
         if (x - CENTER.x).abs() < WIDTH {
             continue;
         }
         let mut start = None;
-        for z in -412..=-309 {
+        for z in -412..=-306 {
             if [-2., 0., 2.]
                 .into_iter()
                 .any(|dx| shore(pt(x + dx, z as f32)) > -0.65)
@@ -581,6 +589,27 @@ mod tests {
         swimmer.visit(zhiyuan::BRIDGE, true);
         assert!(swimmer.vehicle_room(&scene, true));
         assert_eq!(swimmer.motion.fx.ring(), Vec4::ZERO);
+    }
+    #[test]
+    fn east_shore_keeps_the_inscription_on_a_dry_through_path() {
+        assert!(depth(STONE_COURT + Vec2::Y * 13.) > 0.9);
+        assert!(depth(pt(104., -371.)) > 0.9);
+        for x in 206..=250 {
+            for z in [-368., -366.8, -365.3] {
+                let p = pt(x as f32, z);
+                assert_eq!(depth(p), 0., "{p:?}");
+                assert_eq!(boxue::grade(p), 0.);
+            }
+        }
+        let s = world();
+        for road in &s.roads {
+            for j in 0..=24 {
+                let q = road.a.lerp(road.b, j as f32 / 24.);
+                if (200. ..255.).contains(&q.x) && (-370. ..-307.).contains(&q.y) {
+                    assert_eq!(depth(q), 0., "{q:?}");
+                }
+            }
+        }
     }
     #[test]
     fn leaving_the_bank_releases_water_and_vehicle_state() {

@@ -1,6 +1,7 @@
 //! Traced wings in campus metres. See docs/SURVEY.md for evidence and uncertainty.
 use super::*;
 pub mod hongshan;
+mod park;
 mod site;
 use zhiyuan::PLACES;
 
@@ -177,7 +178,12 @@ fn academic_entrances(s: &mut Scene) {
     {
         let p = PLACES[i];
         let front = p.center + p.along().perp() * (p.depth * 0.5);
-        s.origin = xyz(front, 0.);
+        let datum = if zhiyuan::PARK.contains(&i) {
+            campus::terraces::height(front)
+        } else {
+            0.
+        };
+        s.origin = xyz(front, datum);
         s.yaw = p.angle;
         let w = if i == zhiyuan::LABS[0] { 17. } else { 12. };
         let blue = if zhiyuan::EAST.contains(&i) {
@@ -198,7 +204,25 @@ fn academic_entrances(s: &mut Scene) {
             p.name
         };
         s.board(sign, vec3(0., 4.72, 2.92), w - 0.12, 1.72, blue);
-        s.floor(0., 3.55, 10., 7., 0.034, 0xd5d7cc);
+        if datum > 0. {
+            let across = p.along() * 5.15;
+            let outer = front + p.along().perp() * 7.08;
+            s.origin = Vec3::ZERO;
+            s.yaw = 0.;
+            campus::terraces::paving(
+                s,
+                [
+                    front - across,
+                    front + across,
+                    outer + across,
+                    outer - across,
+                ],
+                0.034,
+                0xd5d7cc,
+            );
+        } else {
+            s.floor(0., 3.55, 10., 7., 0.034, 0xd5d7cc);
+        }
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
     }
@@ -206,10 +230,23 @@ fn academic_entrances(s: &mut Scene) {
 
 pub fn districts(s: &mut Scene) {
     for (i, b) in ACADEMIC.iter().enumerate() {
-        s.origin = xyz(b.center, 0.);
+        let datum = park::datum(i);
+        s.origin = xyz(b.center, datum);
         s.yaw = b.angle;
+        if datum > 0. {
+            s.cube(
+                0.,
+                -0.5 * datum,
+                0.,
+                b.size.x + 0.08,
+                datum + 0.03,
+                b.size.y + 0.08,
+                0x9c9c96,
+            );
+        }
         landmarks::wing(s, 0., 0., b.size.x, b.size.y, b.floors);
         elevation(s, i, *b);
+        park::facade(s, i, *b);
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
     }
@@ -517,9 +554,6 @@ fn courtyards(s: &mut Scene) {
         (301., -144., 26., 11.),
         (349., -146., 21., 12.),
         (299., -43., 33., 17.),
-        (441., -176., 35., 22.),
-        (401., -123., 22., 26.),
-        (397., -78., 7., 8.),
     ] {
         s.floor(x, z, w + 5., d + 5., 0.027, 0xe9deca);
         s.floor(x, z, w, d, 0.033, 0x94c876);
@@ -533,7 +567,6 @@ fn courtyards(s: &mut Scene) {
     for (i, (x, z)) in [
         (390., -204.),
         (393., -169.),
-        (405., -138.),
         (400., -90.),
         (390., -73.),
         (430., -166.),
@@ -556,21 +589,11 @@ fn courtyards(s: &mut Scene) {
     .into_iter()
     .enumerate()
     {
+        s.origin.y = campus::terraces::height(pt(x, z));
         s.tree(x, z, i as i32 + 2);
+        s.origin.y = 0.;
     }
-    // Sheltered walkway following the northern edge of the arts court.
-    s.cube(441., 3.95, -191., 47., 0.29, 5.1, 0xebe9df);
-    for j in 0..=7 {
-        let x = 418. + j as f32 * 6.56;
-        s.cube(x, 1.95, -189., 0.42, 3.9, 0.42, 0xb37956);
-        s.wall(x, -189., 0.42, 0.42);
-    }
-    s.oval(441., 0.045, -176., 6., 6., 0xe9deca);
-    s.oval(441., 0.055, -176., 4.6, 4.6, 0x709053);
-    for i in 0..6 {
-        let q = pt(441., -176.) + dir(i as f32 * TAU / 6.) * 5.5;
-        s.cube(q.x, 0.22, q.y, 1.48, 0.44, 0.44, 0x795443);
-    }
+    campus::terraces::garden(s);
 }
 
 #[cfg(test)]

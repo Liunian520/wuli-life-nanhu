@@ -7,7 +7,7 @@ const GRANITE: u32 = 0x30303a;
 const BRASS: u32 = 0xffcb23;
 const SCHOOL: Vec2 = Vec2::new(-187., 68.);
 const ARCH: Vec2 = Vec2::new(-157., 68.);
-const RISE: Vec2 = Vec2::new(164., 263.);
+const RISE: Vec2 = Vec2::new(159., 257.);
 
 // An asymmetric sawn face, a chipped shoulder, and a tapering rough back.
 // Keep the centre planar so strokes do not float over the bevels.
@@ -372,7 +372,37 @@ pub(super) fn island(s: &mut Scene, p: Vec2, inner: f32, bed: Island) {
                 }
             }
         }
-        Island::Southwest => {}
+        Island::Southwest => {
+            // The north forecourt is pale paving. The university map marks
+            // its centre with concentric rings of alternating stone sectors.
+            s.oval(0., 0.088, 0., inner, inner, 0xece5d7);
+            for (j, (r0, r1)) in [
+                (0.19, 0.31),
+                (0.34, 0.46),
+                (0.49, 0.61),
+                (0.64, 0.76),
+                (0.79, 0.91),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let n = if j < 2 { 12 } else { 24 };
+                for k in 0..n {
+                    let step = TAU / n as f32;
+                    let a = (k as f32 + 0.5 * (j % 2) as f32) * step;
+                    let tile = |t: f32, r: f32| xyz(dir(a + t * step) * (inner * r), 0.096);
+                    s.face(
+                        [
+                            tile(0.02, r0),
+                            tile(0.98, r0),
+                            tile(0.98, r1),
+                            tile(0.02, r1),
+                        ],
+                        c(if (k + j) % 2 == 0 { 0xae8b82 } else { 0xded2c4 }),
+                    );
+                }
+            }
+        }
     }
     s.origin = Vec3::ZERO;
 }
@@ -384,14 +414,9 @@ pub(super) fn ascent(s: &mut Scene) {
     s.yaw = FRAC_PI_2;
     s.oval(0., 0.042, 0., 5.68, 5.68, 0x758849);
     let silver = 0xc4c9c7;
-    for (r, y, col) in [
-        (3.22, 0.32, 0x83888b),
-        (3.25, 0.39, silver),
-        (3.18, 0.42, 0x9ca6a7),
-    ] {
-        s.rod(Vec3::ZERO, Vec3::Y * y, r, r, col, 40);
-        s.oval(0., y, 0., r, r, col);
-    }
+    s.rod(Vec3::ZERO, Vec3::Y * 0.09, 3.25, 3.25, 0x555c66, 48);
+    s.rod(Vec3::Y * 0.09, Vec3::Y * 0.42, 3.25, 2.91, silver, 48);
+    s.oval(0., 0.42, 0., 2.91, 2.91, 0x9ca6a7);
     let column = |t: f32| {
         let a = 4.63 - t * 5.1;
         let r = 2.05 - 1.16 * t;
@@ -540,16 +565,16 @@ fn lake_script(s: &mut Scene) {
     }
 }
 
-pub(crate) fn lakeside(s: &mut Scene, center: Vec2) {
+pub(crate) fn chain_rail(s: &mut Scene, center: Vec2, start: i32, end: i32) {
     let p = |i: i32, h: f32| xyz(center + dir(i as f32 * PI / 12.) * 5.07, h);
     // Blue-grey square posts with two chains. Use the actual spans for the
     // walking bounds, leaving the approaches to the circular paving open.
-    for i in 7..=21 {
+    for i in start..=end {
         let a = p(i, 0.);
         s.wall(a.x, a.z, 0.205, 0.205);
         s.cube(a.x, 0.493, a.z, 0.204, 0.984, 0.204, 0x435585);
         s.cube(a.x, 0.99, a.z, 0.212, 0.024, 0.212, 0x95a6bd);
-        if i == 21 {
+        if i == end {
             break;
         }
         let b = p(i + 1, 0.);
@@ -571,6 +596,9 @@ pub(crate) fn lakeside(s: &mut Scene, center: Vec2) {
             }
         }
     }
+}
+pub(crate) fn lakeside(s: &mut Scene, center: Vec2) {
+    chain_rail(s, center, 8, 16);
     // Pebble inlays flare outward on both sides of the black plinth.
     for side in [-1., 1.] {
         let q = |a: f32, r: f32| xyz(center + pt(side * a.cos(), a.sin()) * r, 0.067);
@@ -691,7 +719,7 @@ mod tests {
     #[test]
     fn plinths_match_the_walking_and_driving_bounds() {
         let mut s = Scene::stage();
-        let p = pt(104., -380.4);
+        let p = lake::STONE_COURT;
         lakeside(&mut s, p);
         ascent(&mut s);
         for q in [p + pt(0., 1.94), RISE] {

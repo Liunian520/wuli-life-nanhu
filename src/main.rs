@@ -4315,8 +4315,9 @@ mod tests {
                     }
                 }
             }
-            g.dorm = Some(i);
             g.p = to;
+            g.h = traversal::vehicle_ground(to);
+            g.dorm = Some(i);
             g.check_in();
             assert_eq!(g.dorm, None);
             assert_eq!(g.visited, 0);
