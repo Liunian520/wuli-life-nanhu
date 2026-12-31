@@ -3,7 +3,7 @@ use super::*;
 
 const SHELL: u32 = 0xe7e5de;
 const REVEAL: u32 = 0x858887;
-const GLASS: u32 = 0x3e6174;
+const GLASS: u32 = 0x36637a;
 const BRONZE: u32 = 0xad6743;
 const DARK: u32 = 0x3c4143;
 const H: f32 = 23.4;
@@ -37,6 +37,166 @@ fn ribbon(s: &mut Scene, span: f32, bays: i32, side: f32) {
     }
 }
 
+// On the completed northern block the glass turns the corner, framed on
+// two sides. The red fins occupy the far end of each face, not the corner.
+fn teaching_corner(s: &mut Scene, w: f32, d: f32) {
+    for front in [true, false] {
+        let (span, edge, sign) = if front {
+            (w, d * 0.5, 1.)
+        } else {
+            (d, w * 0.5, -1.)
+        };
+        s.yaw = if front { 0. } else { PI * 0.5 };
+        let half = span * 0.5;
+        let end = if front { 0. } else { 12. };
+        let pane = span - end;
+        s.cube(
+            sign * -end * 0.5,
+            2.38,
+            edge + 0.08,
+            pane,
+            4.76,
+            0.21,
+            GLASS,
+        );
+        for i in 0..=(pane * 0.5) as i32 {
+            s.cube(
+                sign * (-half + i as f32 * 2.),
+                2.38,
+                edge + 0.2,
+                0.09,
+                4.76,
+                0.12,
+                DARK,
+            );
+        }
+        for y in [0.42, 1.82, 3.32] {
+            s.cube(-sign * end * 0.5, y, edge + 0.2, pane, 0.095, 0.14, DARK);
+        }
+        s.cube(0., 13.63, edge + 0.25, span, 16.8, 0.54, 0x244860);
+        for j in 1..(span / 1.5) as i32 {
+            s.cube(
+                j as f32 * 1.5 - half,
+                13.64,
+                edge + 0.57,
+                0.055,
+                16.8,
+                0.12,
+                DARK,
+            );
+        }
+        for j in 0..=10 {
+            s.cube(
+                0.,
+                5.62 + j as f32 * 1.61,
+                edge + 0.59,
+                span,
+                0.075,
+                0.16,
+                DARK,
+            );
+        }
+        for (y, height) in [(5.05, 1.24), (22.98, 2.66)] {
+            s.cube(
+                -sign * 0.84,
+                y,
+                edge + 0.85,
+                span + 1.68,
+                height,
+                1.76,
+                SHELL,
+            );
+        }
+        s.cube(
+            sign * (half - 0.58),
+            13.68,
+            edge + 0.88,
+            1.16,
+            16.1,
+            1.78,
+            SHELL,
+        );
+        let n = if front { 13 } else { 26 };
+        let pitch = if front { 0.73 } else { 0.59 };
+        for j in 0..n {
+            for row in 0..5 {
+                let depth = if !front && (row * 2 + j) % 9 < 4 {
+                    1.48
+                } else {
+                    1.19
+                };
+                s.cube(
+                    sign * (half - 1.57 - j as f32 * pitch),
+                    7.27 + 3.2 * row as f32,
+                    edge + depth,
+                    0.21,
+                    3.2,
+                    0.85,
+                    0x823f30,
+                );
+            }
+        }
+    }
+    s.yaw = 0.;
+    for j in 0..5 {
+        for level in 0..4 {
+            s.cube(
+                -w * 0.5 - 0.06,
+                level as f32 * 1.01 + 0.76,
+                -d * 0.5 + 2.4 + j as f32 * 1.46,
+                0.14,
+                0.48,
+                0.52,
+                DARK,
+            );
+        }
+    }
+}
+
+// Graduated openings and low rails on the south gallery, visible behind
+// the glazed corner. The two upper rows span multiple lower bays.
+fn teaching_gallery(s: &mut Scene, w: f32, d: f32) {
+    let edge = d * 0.5;
+    for level in 0..6 {
+        let y = 1.99 + level as f32 * 3.9;
+        let n = [18, 18, 12, 12, 6, 6][level];
+        let pitch = (w - 1.66) / n as f32;
+        for j in 0..n {
+            let x = (j as f32 + 0.5 - n as f32 * 0.5) * pitch;
+            s.cube(x, y, edge + 0.34, pitch - 0.44, 3., 0.62, REVEAL);
+            s.cube(x, y + 0.05, edge + 0.67, pitch - 0.7, 2.67, 0.06, GLASS);
+            for k in 1..=level / 2 + 1 {
+                let offset = k as f32 / (level / 2 + 2) as f32 - 0.5;
+                s.cube(
+                    x + (pitch - 0.7) * offset,
+                    y,
+                    edge + 0.73,
+                    0.075,
+                    2.68,
+                    0.08,
+                    DARK,
+                );
+            }
+            for k in 0..3 {
+                s.cube(
+                    x,
+                    y - 1.26 + k as f32 * 0.22,
+                    edge + 1.06,
+                    pitch - 0.38,
+                    0.066,
+                    0.092,
+                    0x694738,
+                );
+            }
+        }
+        for j in 0..=n {
+            let x = (j as f32 - n as f32 * 0.5) * pitch;
+            s.cube(x, y, edge + 0.58, 0.55, 3.9, 1.26, SHELL);
+        }
+        s.cube(0., y - 1.87, edge + 0.58, w, 0.79, 1.25, SHELL);
+    }
+}
+
 // Facing the central lawn. The projecting screen stops above a glazed lobby.
 fn west(s: &mut Scene, i: usize, b: Wing) {
     s.yaw = PI * 0.5;
@@ -60,64 +220,103 @@ fn west(s: &mut Scene, i: usize, b: Wing) {
     for y in [4.85, 22.45] {
         s.cube(0., y, z + 0.78, w - 0.7, 1.15, 2.04, SHELL);
     }
-    if i == 16 {
-        s.cube(-w * 0.5 + 1., 13.57, z + 0.82, 1.14, 17.8, 2.08, SHELL);
-        // Two depths break the vertical screen into stepped bands.
-        for j in 0..30 {
-            let x = -w * 0.5 + 1.9 + j as f32 * 0.54;
-            for row in 0..5 {
-                let depth = if (j + row * 2) % 9 < 4 { 1.17 } else { 0.76 };
-                s.cube(
-                    x,
-                    7.06 + 3.29 * row as f32,
-                    z + depth,
-                    0.27,
-                    3.31,
-                    0.53,
-                    BRONZE,
-                );
-            }
-        }
-        for k in 0..3 {
-            for j in 0..5 {
-                s.cube(
-                    -12.3 + j as f32 * 1.34,
-                    0.89 + k as f32 * 1.29,
-                    z + 0.33,
-                    1.02,
-                    1.,
-                    0.21,
-                    SHELL,
-                );
-            }
-        }
-    } else {
-        for j in 0..(w as i32) {
-            s.cube(
-                -w * 0.5 + 0.6 + j as f32,
-                21.05,
-                z + 1.,
-                0.27,
-                1.83,
-                0.7,
-                BRONZE,
+    for j in 0..(w as i32) {
+        s.cube(
+            -w * 0.5 + 0.6 + j as f32,
+            21.05,
+            z + 1.,
+            0.27,
+            1.83,
+            0.7,
+            BRONZE,
+        );
+    }
+    // Deep inclined border on the courtyard wing.
+    if i == 17 {
+        for x in [-10., 8.] {
+            s.rod(
+                vec3(x + 3., 5.35, z + 0.86),
+                vec3(x - 1., 21.8, z + 0.86),
+                0.74,
+                0.74,
+                REVEAL,
+                4,
             );
-        }
-        // Deep inclined border on the courtyard wing.
-        if i == 17 {
-            for x in [-10., 8.] {
-                s.rod(
-                    vec3(x + 3., 5.35, z + 0.86),
-                    vec3(x - 1., 21.8, z + 0.86),
-                    0.74,
-                    0.74,
-                    REVEAL,
-                    4,
-                );
-            }
         }
     }
     s.yaw = 0.;
+}
+
+// The outer wall of a hall is a solid collider. Keep the fine reveals and
+// steelwork visual only. The two lights are separated by a band of masonry.
+fn west_light(s: &mut Scene, x: f32, z: f32, low: f32, high: f32, width: f32) {
+    let y = (low + high) * 0.5;
+    let h = high - low;
+    s.cube(x - 0.05, y, z, 0.12, h, width, DARK);
+    s.cube(x - 0.12, y, z, 0.04, h - 0.15, width - 0.14, 0x36637a);
+    for side in [-1., 1.] {
+        s.cube(
+            x - 0.14,
+            y,
+            z + side * (width + 0.1) * 0.5,
+            0.3,
+            h,
+            0.12,
+            SHELL,
+        );
+    }
+    s.cube(x - 0.16, low, z, 0.34, 0.12, width + 0.24, REVEAL);
+    if width > 1.24 {
+        s.cube(x - 0.16, y, z, 0.06, h, 0.066, DARK);
+    }
+    let panes = if h > 5. { 8 } else { 4 };
+    for j in 1..panes {
+        s.cube(
+            x - 0.16,
+            low + h * j as f32 / panes as f32,
+            z,
+            0.06,
+            0.065,
+            width,
+            DARK,
+        );
+    }
+}
+
+fn west_hall(s: &mut Scene, long: bool, w: f32, d: f32, h: f32) {
+    let x = -0.5 * w;
+    if long {
+        // Only the first pair beyond the blind north return is in the
+        // exterior photograph. The red-brown field is not a verified door.
+        let z = -29. + 1.14;
+        for (u, width) in [(z, 1.07), (z + 2.29, 1.51)] {
+            west_light(s, x, u, 5.96, 15.22, width);
+            west_light(s, x, u, 16.36, 20.48, width);
+        }
+        s.cube(x - 0.055, 2.44, z + 0.43, 0.13, 4.88, 2.61, 0x854335);
+        s.cube(x - 0.19, 4.94, z + 0.43, 0.43, 0.17, 2.84, SHELL);
+        // Retain the earlier high windows only on the obscured stretch.
+        let pitch = d / 15.;
+        for j in 5..15 {
+            let z = (j as f32 + 0.5) * pitch - d * 0.5;
+            s.cube(x - 0.08, h - 3.37, z, 0.22, 2.64, pitch - 0.81, GLASS);
+            s.cube(x - 0.08, h - 3.37, z, 0.32, 2.64, 0.12, DARK);
+        }
+    } else {
+        // Both long sides in the wind tunnel panorama have alternating
+        // groups of narrow and wide lights. Register against the roof ends.
+        for i in 0..17 {
+            let z = -21.5 + (i as f32 + 0.5) * (38.5 / 17.);
+            let bottom = if matches!(i, 3..=9 | 14..=16) {
+                1.46
+            } else {
+                0.86
+            };
+            let top = if i >= 8 { 1.38 } else { 0.86 };
+            west_light(s, x, z, 5.92, 15.62, bottom);
+            west_light(s, x, z, 16.56, 20.55, top);
+        }
+    }
 }
 
 fn hall(s: &mut Scene, long: bool, w: f32, d: f32, h: f32) {
@@ -145,14 +344,7 @@ fn hall(s: &mut Scene, long: bool, w: f32, d: f32, h: f32) {
             );
         }
     }
-    // Keep the less visible west elevation independent of the east-facing hall.
-    let x = -w * 0.5 - 0.08;
-    let n = if long { 15 } else { 8 };
-    for j in 0..n {
-        let z = ((j as f32 + 0.5) / n as f32 - 0.5) * d;
-        s.cube(x, h - 3.37, z, 0.22, 2.64, d / n as f32 - 0.81, GLASS);
-        s.cube(x, h - 3.37, z, 0.32, 2.64, 0.12, DARK);
-    }
+    west_hall(s, long, w, d, h);
     for side in [-1., 1.] {
         s.cube(side * (w * 0.5 + 0.08), h - 0.81, 0., 0.31, 0.23, d, REVEAL);
     }
@@ -248,6 +440,16 @@ fn teaching_rear(s: &mut Scene, w: f32, elbow: bool) {
     }
 }
 
+// A return continues the slab across the shared edge. Only the exposed
+// part of the courtyard wall carries a parapet and an opening grid.
+fn return_span(i: usize, sign: f32) -> f32 {
+    match (i, sign > 0.) {
+        (17, true) => ACADEMIC[19].size.x,
+        (18, false) => ACADEMIC[20].size.x,
+        _ => 0.,
+    }
+}
+
 pub(super) fn build(s: &mut Scene, i: usize, b: Wing) {
     let (w, d) = (b.size.x, b.size.y);
     let workshop = matches!(i, 21 | 22);
@@ -260,7 +462,18 @@ pub(super) fn build(s: &mut Scene, i: usize, b: Wing) {
     let solids = s.solids.take();
     s.floor(0., 0., w - 0.66, d - 0.64, h + 0.026, 0xaba9a0);
     for sign in [-1., 1.] {
-        s.cube(0., h + 0.5, sign * (d * 0.5 - 0.12), w, 1., 0.24, SHELL);
+        if !((i == 19 && sign < 0.) || (i == 20 && sign > 0.)) {
+            let cut = return_span(i, sign);
+            s.cube(
+                sign * cut * 0.5,
+                h + 0.5,
+                sign * (d * 0.5 - 0.12),
+                w - cut,
+                1.,
+                0.24,
+                SHELL,
+            );
+        }
         s.cube(
             sign * (w * 0.5 - 0.12),
             h + 0.5,
@@ -274,17 +487,36 @@ pub(super) fn build(s: &mut Scene, i: usize, b: Wing) {
     if workshop {
         hall(s, i == 21, w, d, h);
     } else {
+        if i == 16 {
+            teaching_corner(s, w, d);
+        } else if i == 32 {
+            teaching_gallery(s, w, d);
+        }
         if matches!(i, 16..=18 | 32) {
             for side in [0., PI] {
+                if side == 0. && matches!(i, 16 | 32) {
+                    continue;
+                }
                 s.yaw = side;
-                ribbon(s, w, (w / 5.).round() as i32, d * 0.5 + 0.08);
+                // Keep the window grids off the two shared return walls.
+                let sign = side.cos();
+                let clip = return_span(i, sign);
+                let prior = s.origin;
+                s.origin.x += sign * clip * 0.5;
+                ribbon(
+                    s,
+                    w - clip,
+                    ((w - clip) / 5.).round() as i32,
+                    d * 0.5 + 0.08,
+                );
+                s.origin = prior;
             }
             s.yaw = 0.;
         }
         if matches!(i, 16 | 32) {
             teaching_rear(s, w, i == 16);
         }
-        if matches!(i, 16..=19) {
+        if matches!(i, 17..=19) {
             west(s, i, b);
         }
         if i == 18 {
@@ -345,9 +577,23 @@ pub(super) fn build(s: &mut Scene, i: usize, b: Wing) {
 
 pub(super) fn approaches(s: &mut Scene) {
     // Phase II's upper gallery spans the west return, leaving daylight below.
-    s.cube(110., 13.82, 201., 15.2, 17.7, 6.3, GLASS);
+    let west = ACADEMIC[19];
+    let south = ACADEMIC[18];
+    let start = west.center.y + west.size.y * 0.5;
+    let end = south.center.y - south.size.y * 0.5;
+    let z = (start + end) * 0.5;
+    let w = west.size.x;
+    s.cube(west.center.x, 13.82, z, w - 0.8, 17.7, end - start, GLASS);
     for j in 0..=5 {
-        s.cube(110., 5. + 3.56 * j as f32, 201., 15.64, 0.38, 6.6, SHELL);
+        s.cube(
+            west.center.x,
+            5. + 3.56 * j as f32,
+            z,
+            w - 0.36,
+            0.38,
+            end - start,
+            SHELL,
+        );
     }
     for id in zhiyuan::LABS.into_iter().chain([zhiyuan::CIVIL_SOUTH]) {
         let p = PLACES[id];
@@ -373,6 +619,54 @@ pub(super) fn approaches(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn west_elevations_leave_a_blind_return_and_clear_ground() {
+        for i in [21, 22] {
+            let mut scene = Scene::default();
+            build(&mut scene, i, ACADEMIC[i]);
+            let has = |z: f32, y: f32| {
+                scene.parts.iter().flat_map(|m| &m.vertices).any(|v| {
+                    let p = v.position;
+                    p.x < -20.6 && (p.z - z).abs() < 1. && (p.y - y).abs() < 0.55
+                })
+            };
+            let (blank, lights): (f32, &[f32]) = if i == 21 {
+                (-40., &[-27.86, -25.57])
+            } else {
+                (-24., &[-20.37, -2.25, 15.87])
+            };
+            assert!(!has(blank, 9.));
+            for &z in lights {
+                assert!(has(z, 6.) && has(z, 16.3), "hall {i}, z={z}");
+            }
+        }
+    }
+
+    #[test]
+    fn courtyard_returns_join_the_right_bar_without_sealing_the_yard() {
+        let scene = world();
+        for (bar, end, sign) in [(17, 19, 1.), (18, 20, -1.)] {
+            let (a, b) = (ACADEMIC[bar], ACADEMIC[end]);
+            assert_eq!(
+                a.center.y + sign * a.size.y * 0.5,
+                b.center.y - sign * b.size.y * 0.5
+            );
+            assert_eq!(
+                a.center.x - sign * a.size.x * 0.5,
+                b.center.x - sign * b.size.x * 0.5
+            );
+            assert_eq!(return_span(bar, sign), b.size.x);
+            assert_eq!(return_span(bar, -sign), 0.);
+            assert!(!clear(&scene.walls, b.center, 0.1));
+        }
+        for z in [187., 188.5, 190.] {
+            assert!(clear_segment(&scene.walls, pt(125., z), pt(189., z), 1.));
+        }
+        for x in [108., 110., 112.] {
+            assert!(clear_segment(&scene.walls, pt(x, 199.), pt(x, 201.5), 1.));
+        }
+    }
+
     #[test]
     fn east_hall_roofs_include_the_parapet_in_the_height() {
         for i in [21, 22] {

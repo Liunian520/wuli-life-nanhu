@@ -90,10 +90,12 @@ pub const ACADEMIC: &[Wing] = &[
     // Phase I north elbow, then phase II's two courtyard wings. The
     // projecting ends face inward. Keep the alley south of phase I.
     wing(116., 129., 24., 30., 0., 6),
-    wing(142., 170., 81., 24., 0., 6),
-    wing(142., 216., 81., 24., 0., 6),
-    wing(110., 190., 17., 16., 0., 6),
-    wing(176., 199., 13., 10., 0., 6),
+    // Fit the two slabs and the inward returns together. The west return
+    // meets the north slab, the east one meets the south slab.
+    wing(142., 169., 80., 24., 0., 6),
+    wing(142., 215.75, 80., 24.5, 0., 6),
+    wing(110., 189., 16., 16., 0., 6),
+    wing(176., 198.5, 12., 10., 0., 6),
     // Phase I: large-span experimental halls. No implied room numbering.
     wing(216., 173., 41., 107., 0., 4),
     wing(216., 263., 41., 55., 0., 4),

@@ -1363,7 +1363,7 @@ dependencies = [
 
 [[package]]
 name = "wuli-life-nanhu"
-version = "1.7.5"
+version = "1.7.6"
 dependencies = [
  "macroquad",
  "rodio",

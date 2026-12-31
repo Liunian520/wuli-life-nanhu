@@ -19,7 +19,7 @@ pub(crate) mod wenxi;
 pub(crate) use roads::crosswalks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use roads::export_markings;
-pub(crate) use roads::{DACHUANG, LAB_DRIVE, LINK_WIDTH, SOUTH_LANE, SOUTH_OFFSET};
+pub(crate) use roads::{BOXUE_DRIVE, DACHUANG, LAB_DRIVE, LINK_WIDTH, SOUTH_LANE, SOUTH_OFFSET};
 pub use roads::{islands, on_road};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use verges::export_verges;
@@ -155,7 +155,7 @@ fn network(s: &mut Scene) {
     chain(s, 11., &[(254., 87.), (337., 87.), (380., 94.)]);
     chain(
         s,
-        12.,
+        BOXUE_DRIVE,
         &[(-250., -217.), (-80., -217.), (84., -217.), (254., -213.)],
     );
     // The teaching wings are separated by lawns and footpaths.
