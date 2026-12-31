@@ -1,5 +1,4 @@
-//! Scenic sky dome, seasonal garden & lake flora, hero art sculptures, campus
-//! street props, and animated wildlife rendered with WebGL1-safe `#version 100`
+//! Scenic sky dome, seasonal garden & lake flora, campus furniture, and animated wildlife rendered with WebGL1-safe `#version 100`
 //! shaders that match `campus.frag` lighting and atmospheric fog.
 use crate::{boxue, campus, lake, landmarks, library, pt, xyz};
 use macroquad::miniquad::{
@@ -41,12 +40,6 @@ const UV_LOTUS: [f32; 4] = quad_uv(0, 0);
 const UV_REED: [f32; 4] = quad_uv(1, 0);
 const UV_WILLOW: [f32; 4] = quad_uv(0, 1);
 const UV_PETAL: [f32; 4] = quad_uv(1, 1);
-
-// `campus_props_atlas.png` (2x2 atlas)
-const UV_BANNER: [f32; 4] = quad_uv(0, 0);
-const UV_WHALE: [f32; 4] = quad_uv(1, 0);
-const UV_SUNBOOK: [f32; 4] = quad_uv(0, 1);
-const UV_BOARD: [f32; 4] = quad_uv(1, 1);
 
 // `wildlife_atlas.png` (2x2 atlas)
 // TL: egret facing +u; TR: top-down koi facing -v;
@@ -550,23 +543,7 @@ struct WillowSpot {
     yaw: f32,
 }
 
-#[derive(Clone, Copy)]
-struct SculptureSpot {
-    pos: Vec3,
-    yaw: f32,
-    scale: f32,
-    whale: bool,
-}
-
-#[derive(Clone, Copy)]
-struct BannerSpot {
-    pole: Vec3,
-    arm_dir: Vec2,
-    w: f32,
-    h: f32,
-    has_pole: bool,
-    pole_top: f32,
-}
+const WALK_LAMP_HEIGHT: f32 = 5.55;
 
 #[derive(Clone, Copy)]
 struct HaloSpot {
@@ -574,12 +551,6 @@ struct HaloSpot {
     size: f32,
     alpha: f32,
     color: u32,
-}
-
-#[derive(Clone, Copy)]
-struct BoardSpot {
-    pos: Vec3,
-    yaw: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -645,10 +616,8 @@ struct SceneryData {
     lotuses: Vec<LotusSpot>,
     reeds: Vec<ReedSpot>,
     willows: Vec<WillowSpot>,
-    sculptures: Vec<SculptureSpot>,
-    banners: Vec<BannerSpot>,
+    walk_lamps: Vec<Vec3>,
     halos: Vec<HaloSpot>,
-    boards: Vec<BoardSpot>,
     canopies: Vec<CanopySpot>,
     benches: Vec<BenchSpot>,
     egrets: Vec<EgretTrack>,
@@ -1026,37 +995,15 @@ impl SceneryData {
             }
         }
 
-        // 9. Iconic hero sculptures on tiered stone plinths.
-        let square_art = |side| {
-            let p = library::sculpture_pos(side);
-            SculptureSpot {
-                pos: xyz(p, ground(p)),
-                yaw: 0.,
-                scale: library::SCULPTURE_SCALE,
-                whale: side < 0.,
-            }
-        };
-        // Only the library pair uses cutouts. The lake inscription and its
-        // plinth are solid geometry in lake::gardens, in every detail mode.
-        let sculptures = vec![square_art(-1.), square_art(1.)];
-
-        // 10. WHUT blue-gold vertical banners & warm lantern halos.
-        let mut banners = Vec::new();
+        // 9. The outer walk has its own short lamps. Other luminaires
+        // are part of the building, square or bridge meshes.
+        let mut walk_lamps = Vec::with_capacity(8);
         let mut halos = Vec::new();
 
         // Houde Square lampposts (`x = -3.25 ± (12.6, 36.6, 60.6), z = 79.8`).
         for k in [-1.0_f32, 1.0] {
             for off in [12.6_f32, 36.6, 60.6] {
                 let x = lib_x + k * off;
-                let z = library::STREET_Z;
-                banners.push(BannerSpot {
-                    pole: vec3(x, 2.7, z),
-                    arm_dir: pt(k, 0.0),
-                    w: 1.15,
-                    h: 2.25,
-                    has_pole: false,
-                    pole_top: 5.64,
-                });
                 for side in [-1., 1.] {
                     halos.push(HaloSpot {
                         pos: library::lamp_glow(x, side),
@@ -1066,7 +1013,7 @@ impl SceneryData {
                     });
                 }
             }
-            // South stair lamps. No banners suspended in the gaps between posts.
+            // South stair lamps.
             for post in library::stair_posts(k) {
                 halos.push(HaloSpot {
                     pos: xyz(library::CENTER, 5.1) + post + Vec3::Z * 0.14,
@@ -1075,19 +1022,12 @@ impl SceneryData {
                     color: 0xffe4aa,
                 });
             }
-            // Set the short campus banners and lamps on the outer path.
-            for z in [-180.0_f32, -147.0, -110.0, -86.0] {
-                let x = k * 58.85;
-                banners.push(BannerSpot {
-                    pole: vec3(x, 2.75, z),
-                    arm_dir: pt(k, 0.0),
-                    w: 1.12,
-                    h: 2.2,
-                    has_pole: true,
-                    pole_top: 5.55,
-                });
+            for z in [-180.0, -147.0, -110.0, -86.0] {
+                let p = pt(k * 58.85, z);
+                let base = xyz(p, ground(p));
+                walk_lamps.push(base);
                 halos.push(HaloSpot {
-                    pos: vec3(x, 5.65, z),
+                    pos: base + Vec3::Y * (WALK_LAMP_HEIGHT + 0.1),
                     size: 1.85,
                     alpha: 0.40,
                     color: 0xffe2a0,
@@ -1106,14 +1046,6 @@ impl SceneryData {
             // Longyun Bridge approach lamps (`lake::CENTER + (±15.75, ±24.56)`).
             for j in [-1.0_f32, 1.0] {
                 let p = lake::CENTER + pt(k * (lake::WIDTH + 0.55), j * 24.56);
-                banners.push(BannerSpot {
-                    pole: vec3(p.x, 3.25, p.y),
-                    arm_dir: pt(k, 0.0),
-                    w: 1.18,
-                    h: 2.35,
-                    has_pole: false,
-                    pole_top: 7.4,
-                });
                 for arm in [-1.0_f32, 1.0] {
                     halos.push(HaloSpot {
                         pos: vec3(p.x + arm * 2.14, 8.18, p.y),
@@ -1125,23 +1057,7 @@ impl SceneryData {
             }
         }
 
-        // 11. Six double-sided wooden student club bulletin boards.
-        let boards = [
-            (pt(lib_x - 23.9, 78.1), 0.22),
-            (pt(lib_x + 23.9, 78.1), -0.22),
-            (pt(-43.65, -138.0), FRAC_PI_2),
-            (pt(43.65, -138.0), -FRAC_PI_2),
-            (pt(-386.5, 69.5), 0.25),
-            (pt(95.5, -334.0), -0.35),
-        ]
-        .into_iter()
-        .map(|(p, yaw)| BoardSpot {
-            pos: xyz(p, ground(p)),
-            yaw,
-        })
-        .collect();
-
-        // 12. Four blue-roofed campus bicycle parking canopies on open outer aprons.
+        // 10. Four blue-roofed campus bicycle parking canopies on open outer aprons.
         let canopies = [
             (pt(-68.0, 98.5), 0.0, 8.0, 3.6),
             (pt(69.5, 98.5), 0.0, 8.0, 3.6),
@@ -1157,7 +1073,7 @@ impl SceneryData {
         })
         .collect();
 
-        // 13. Slatted redwood park benches beside Boxue terraces and Longyun Lake walks.
+        // 11. Slatted redwood park benches beside Boxue terraces and Longyun Lake walks.
         let benches = [
             (pt(-39.4, -162.0), FRAC_PI_2),
             (pt(-39.4, -140.0), FRAC_PI_2),
@@ -1179,7 +1095,7 @@ impl SceneryData {
         })
         .collect();
 
-        // 14. Six gliding white egrets over the 5 Longyun Lake coves.
+        // 12. Six gliding white egrets over the 5 Longyun Lake coves.
         let egrets = (0..6)
             .map(|i| {
                 let (side, j) = match i {
@@ -1208,7 +1124,7 @@ impl SceneryData {
             })
             .collect();
 
-        // 15. Eighteen swimming golden koi fish near Arch Bridge & East Lookout.
+        // 13. Eighteen swimming golden koi fish near Arch Bridge & East Lookout.
         let mut koi = Vec::new();
         let koi_zones = [
             (pt(49.0, -390.5), 6.5, 3.6, 5),
@@ -1239,7 +1155,7 @@ impl SceneryData {
             }
         }
 
-        // 16. Twenty-four flapping swallowtail butterflies over campus flowerbeds.
+        // 14. Twenty-four flapping swallowtail butterflies over campus flowerbeds.
         let bf_centers = [
             pt(-38.0, 70.0),
             pt(-48.0, 68.5),
@@ -1292,7 +1208,7 @@ impl SceneryData {
             })
             .collect();
 
-        // 17. Ten white campus doves circling above Houde Square, Boxue Plaza, and Longyun Lake.
+        // 15. Ten white campus doves circling above Houde Square, Boxue Plaza, and Longyun Lake.
         let doves = (0..10)
             .map(|i| {
                 let (center, alt, rx, rz) = match i {
@@ -1322,10 +1238,8 @@ impl SceneryData {
             lotuses,
             reeds,
             willows,
-            sculptures,
-            banners,
+            walk_lamps,
             halos,
-            boards,
             canopies,
             benches,
             egrets,
@@ -1396,7 +1310,6 @@ fn build_glow_texture() -> Texture2D {
 pub(crate) struct SceneryAssets {
     flora_garden: Texture2D,
     flora_lake: Texture2D,
-    props: Texture2D,
     wildlife: Texture2D,
     white: Texture2D,
     glow: Texture2D,
@@ -1418,7 +1331,6 @@ impl SceneryAssets {
         let sky = load(include_bytes!("../assets/sky_panorama.png"));
         let flora_garden = load(include_bytes!("../assets/flora_garden.png"));
         let flora_lake = load(include_bytes!("../assets/flora_lake.png"));
-        let props = load(include_bytes!("../assets/campus_props_atlas.png"));
         let wildlife = load(include_bytes!("../assets/wildlife_atlas.png"));
 
         let white = Texture2D::from_rgba8(2, 2, &[255; 16]);
@@ -1507,7 +1419,6 @@ impl SceneryAssets {
         Self {
             flora_garden,
             flora_lake,
-            props,
             wildlife,
             white,
             glow,
@@ -1553,7 +1464,7 @@ impl SceneryAssets {
         let planes = frustum_planes(cam);
         let mut scratch = self.scratch.borrow_mut();
 
-        // Pass 1: Cutout flora, props, sculptures, wildlife, and solid 3D furniture.
+        // Pass 1: Cutout flora, wildlife, and solid 3D furniture.
         gl_use_material(&self.cutout_mat);
         self.cutout_mat.set_uniform("Time", time);
         self.cutout_mat.set_uniform("Mood", mood);
@@ -1573,10 +1484,6 @@ impl SceneryAssets {
         emit_lake_flora(&self.data, cam_pos, &planes, cull_sq, &mut lake_b);
         lake_b.flush();
 
-        let mut prop_b = SceneryBatch::new(Some(&self.props), &mut scratch);
-        emit_props(&self.data, cam_pos, &planes, cull_sq, &mut prop_b);
-        prop_b.flush();
-
         // Living birds and butterflies read warm in IR thermal scope.
         self.cutout_mat.set_uniform("Heat", 0.72_f32);
         let mut wild_b = SceneryBatch::new(Some(&self.wildlife), &mut scratch);
@@ -1593,7 +1500,7 @@ impl SceneryAssets {
         );
         wild_b.flush();
 
-        // Pass 2: Soft alpha-blended koi, sculpture shimmers, sakura petals, and lantern halos
+        // Pass 2: Soft alpha-blended koi, sakura petals, and lantern halos
         // (halos emit last so depth-writing blend quads never occlude petals behind them).
         gl_use_material(&self.blend_mat);
         self.blend_mat.set_uniform("Time", time);
@@ -1609,10 +1516,6 @@ impl SceneryAssets {
         koi_b.flush();
 
         self.blend_mat.set_uniform("Heat", 0.0_f32);
-        let mut shimmer_b = SceneryBatch::new(Some(&self.props), &mut scratch);
-        emit_sculpture_shimmer(&self.data, cam_pos, &planes, time, cull_sq, &mut shimmer_b);
-        shimmer_b.flush();
-
         let mut petal_b = SceneryBatch::new(Some(&self.flora_lake), &mut scratch);
         emit_petals(
             cam_pos,
@@ -1679,64 +1582,19 @@ fn emit_solids(
     cull_sq: f32,
     b: &mut SceneryBatch,
 ) {
-    // Tiered stone monument plinths beneath hero sculptures.
-    for sc in &data.sculptures {
-        if !in_view(cam_pos, planes, sc.pos, 3.6 * sc.scale, cull_sq) {
-            continue;
-        }
-        let s = sc.scale;
-        b.box_solid(
-            sc.pos + Vec3::Y * (0.18 * s),
-            vec3(2.85 * s, 0.36 * s, 2.85 * s),
-            sc.yaw,
-            0x9f998e,
-        );
-        b.box_solid(
-            sc.pos + Vec3::Y * (0.56 * s),
-            vec3(2.25 * s, 0.40 * s, 2.25 * s),
-            sc.yaw,
-            0xd8d1c2,
-        );
-        b.box_solid(
-            sc.pos + Vec3::Y * (0.83 * s),
-            vec3(1.92 * s, 0.14 * s, 1.92 * s),
-            sc.yaw,
-            0xb89652,
-        );
-    }
-    // Slender lamp posts on the outer walk by the double tree rows.
-    for bn in &data.banners {
-        if bn.has_pole
-            && in_view(
-                cam_pos,
-                planes,
-                bn.pole,
-                bn.pole_top.max(bn.h) + 0.8,
-                cull_sq,
-            )
-        {
-            let base = vec3(bn.pole.x, ground(bn.pole.xz()), bn.pole.z);
-            b.post_solid(base, bn.pole_top, 0.085, 0x455056);
+    for &base in &data.walk_lamps {
+        let top = base + Vec3::Y * WALK_LAMP_HEIGHT;
+        if in_view(
+            cam_pos,
+            planes,
+            (base + top) * 0.5,
+            WALK_LAMP_HEIGHT * 0.5 + 0.3,
+            cull_sq,
+        ) {
+            b.post_solid(base, WALK_LAMP_HEIGHT, 0.085, 0x455056);
             b.box_solid(base + Vec3::Y * 0.22, vec3(0.32, 0.44, 0.32), 0.0, 0x77736a);
-            b.box_solid(
-                base + Vec3::Y * bn.pole_top,
-                vec3(0.30, 0.22, 0.30),
-                0.0,
-                0xfff0be,
-            );
+            b.box_solid(top, vec3(0.30, 0.22, 0.30), 0.0, 0xfff0be);
         }
-    }
-    // Thin solid wooden cores inside double-sided club bulletin boards.
-    for bd in &data.boards {
-        if !in_view(cam_pos, planes, bd.pos + Vec3::Y * 1.4, 2.5, cull_sq) {
-            continue;
-        }
-        b.box_solid(
-            bd.pos + Vec3::Y * 1.48,
-            vec3(2.15, 1.52, 0.09),
-            bd.yaw,
-            0x7d583c,
-        );
     }
     // 4 iconic blue-roofed campus bicycle parking canopies.
     for c in &data.canopies {
@@ -1966,183 +1824,6 @@ fn emit_lake_flora(
             ];
             b.quad_sway(p, uv, WHITE, n);
         }
-    }
-}
-
-fn emit_props(
-    data: &SceneryData,
-    cam_pos: Vec3,
-    planes: &[Vec4; 6],
-    cull_sq: f32,
-    b: &mut SceneryBatch,
-) {
-    // Hero monument parallax cutout cards.
-    for sc in &data.sculptures {
-        if !in_view(
-            cam_pos,
-            planes,
-            sc.pos + Vec3::Y * (2.5 * sc.scale),
-            4.2 * sc.scale,
-            cull_sq,
-        ) {
-            continue;
-        }
-        let s = sc.scale;
-        let uv = if sc.whale { UV_WHALE } else { UV_SUNBOOK };
-        let base = sc.pos + Vec3::Y * (0.86 * s);
-        let rot = Quat::from_rotation_y(-sc.yaw);
-        let right = rot * Vec3::X;
-        let fwd = rot * Vec3::Z;
-        let w = 3.25 * s;
-        let h = 3.85 * s;
-        b.upright_card(
-            base + fwd * (0.14 * s),
-            right,
-            w,
-            h,
-            uv,
-            WHITE,
-            fwd,
-            0.0,
-            0.0,
-        );
-        b.upright_card(
-            base - fwd * (0.14 * s),
-            right,
-            w * 0.98,
-            h * 0.98,
-            uv,
-            shade_hex(0xf2f4f8, 0.96),
-            -fwd,
-            0.0,
-            0.0,
-        );
-        b.upright_card(
-            base,
-            fwd,
-            w * 0.72,
-            h * 0.94,
-            uv,
-            shade_hex(0xeef5fb, 0.94),
-            right,
-            0.0,
-            0.0,
-        );
-    }
-    // WHUT blue-gold vertical banners (iron bracket on left edge pinned onto the lamppost).
-    let [bu0, bv0, bu1, bv1] = UV_BANNER;
-    for bn in &data.banners {
-        if !in_view(
-            cam_pos,
-            planes,
-            bn.pole + Vec3::Y * (bn.h * 0.5),
-            bn.w.max(bn.h) + 0.8,
-            cull_sq,
-        ) {
-            continue;
-        }
-        let arm = vec3(bn.arm_dir.x, 0.0, bn.arm_dir.y).normalize_or_zero();
-        let face_n = vec3(-arm.z, 0.0, arm.x).normalize_or_zero();
-        // Offset inward slightly so the bracket drawn at u~0.14 clamps straight onto the pole.
-        let p_in = bn.pole - arm * (bn.w * 0.24);
-        let p_out = p_in + arm * bn.w;
-        let bot_in = p_in;
-        let bot_out = p_out;
-        let top_in = p_in + Vec3::Y * bn.h;
-        let top_out = p_out + Vec3::Y * bn.h;
-        let n = [
-            face_n.extend(0.11),
-            face_n.extend(0.11),
-            face_n.extend(0.0),
-            face_n.extend(0.0),
-        ];
-        b.quad_sway(
-            [bot_in, bot_out, top_out, top_in],
-            [
-                vec2(bu0, bv1),
-                vec2(bu1, bv1),
-                vec2(bu1, bv0),
-                vec2(bu0, bv0),
-            ],
-            WHITE,
-            n,
-        );
-    }
-    // Double-sided wooden student club bulletin boards.
-    for bd in &data.boards {
-        if !in_view(cam_pos, planes, bd.pos + Vec3::Y * 1.4, 2.5, cull_sq) {
-            continue;
-        }
-        let rot = Quat::from_rotation_y(-bd.yaw);
-        let right = rot * Vec3::X;
-        let fwd = rot * Vec3::Z;
-        let base = bd.pos - Vec3::Y * 0.08;
-        b.upright_card(
-            base + fwd * 0.055,
-            right,
-            2.75,
-            2.75,
-            UV_BOARD,
-            WHITE,
-            fwd,
-            0.0,
-            0.0,
-        );
-        b.upright_card(
-            base - fwd * 0.055,
-            -right,
-            2.75,
-            2.75,
-            UV_BOARD,
-            shade_hex(0xf6f3ee, 0.96),
-            -fwd,
-            0.0,
-            0.0,
-        );
-    }
-}
-
-fn emit_sculpture_shimmer(
-    data: &SceneryData,
-    cam_pos: Vec3,
-    planes: &[Vec4; 6],
-    time: f32,
-    cull_sq: f32,
-    b: &mut SceneryBatch,
-) {
-    for (i, sc) in data.sculptures.iter().enumerate() {
-        if !in_view(
-            cam_pos,
-            planes,
-            sc.pos + Vec3::Y * (2.5 * sc.scale),
-            4.4 * sc.scale,
-            cull_sq,
-        ) {
-            continue;
-        }
-        let s = sc.scale;
-        let pulse = 0.20 + 0.09 * (time * 1.9 + i as f32 * 1.7).sin();
-        let tint = if sc.whale {
-            rgba_hex(0x9ceeff, pulse)
-        } else {
-            rgba_hex(0xffe69c, pulse)
-        };
-        let uv = if sc.whale { UV_WHALE } else { UV_SUNBOOK };
-        let rot = Quat::from_rotation_y(-sc.yaw);
-        let right = rot * Vec3::X;
-        let fwd = rot * Vec3::Z;
-        let base = sc.pos + Vec3::Y * (0.82 * s);
-        b.upright_card(
-            base + fwd * (0.28 * s),
-            right,
-            3.55 * s,
-            4.18 * s,
-            uv,
-            tint,
-            fwd,
-            0.04,
-            0.0,
-        );
     }
 }
 
@@ -2507,6 +2188,33 @@ mod tests {
     }
 
     #[test]
+    fn square_and_walks_have_no_hidden_display_obstacles() {
+        let scene = campus::world();
+        let x = library::CENTER.x;
+        // The old Houde pedestals had independent map and physical colliders.
+        // Also check the former poster positions along the campus paths.
+        for p in [
+            pt(x - 32.4, 78.5),
+            pt(x + 32.4, 78.5),
+            pt(x - 23.9, 78.1),
+            pt(x + 23.9, 78.1),
+            pt(-43.65, -138.),
+            pt(43.65, -138.),
+            pt(-386.5, 69.5),
+            pt(95.5, -334.),
+        ] {
+            let h = ground(p);
+            assert!(crate::clear(&scene.walls, p, 0.42), "map blocked at {p:?}");
+            assert!(
+                !scene
+                    .contact_candidates(p)
+                    .any(|b| b.overlaps(p, 0.32, h + 0.12, h + 1.75)),
+                "invisible obstacle at {p:?}"
+            );
+        }
+    }
+
+    #[test]
     fn static_placements_are_finite_clear_and_dry() {
         let data = SceneryData::bake();
         let scene = campus::world();
@@ -2515,12 +2223,7 @@ mod tests {
         assert!(!data.lotuses.is_empty());
         assert!(!data.reeds.is_empty());
         assert!(!data.willows.is_empty());
-        assert_eq!(data.sculptures.len(), 2);
-        for (spot, side) in data.sculptures.iter().zip([-1., 1.]) {
-            assert_eq!(spot.pos.xz(), library::sculpture_pos(side));
-            assert!(spot.pos.xz().distance(EAST_LOOKOUT) > 6.);
-        }
-        assert_eq!(data.boards.len(), 6);
+        assert_eq!(data.walk_lamps.len(), 8);
         assert_eq!(data.canopies.len(), 4);
         assert_eq!(data.egrets.len(), 6);
         assert_eq!(data.koi.len(), 18);
@@ -2545,19 +2248,18 @@ mod tests {
             check_dry_clear(f.pos, "flora");
             assert!(f.w > 0.0 && f.h > 0.0 && f.yaw.is_finite());
         }
-        for s in &data.sculptures {
-            check_dry_clear(s.pos, "sculpture");
+        for &base in &data.walk_lamps {
+            check_dry_clear(base, "walk lamp");
+            let light = base + Vec3::Y * (WALK_LAMP_HEIGHT + 0.1);
+            assert_eq!(
+                data.halos
+                    .iter()
+                    .filter(|h| h.pos.distance(light) < 0.01)
+                    .count(),
+                1
+            );
         }
         let mut issues = Vec::new();
-        for bd in &data.boards {
-            check_dry_clear(bd.pos, "board");
-            if !crate::clear(&scene.walls, bd.pos.xz(), 0.9) {
-                issues.push(format!("board hits wall at {:?}", bd.pos.xz()));
-            }
-            if campus::on_road(&scene, bd.pos.xz()) {
-                issues.push(format!("board sits on road at {:?}", bd.pos.xz()));
-            }
-        }
         for b in &data.benches {
             check_dry_clear(b.pos, "bench");
             if !crate::clear(&scene.walls, b.pos.xz(), 0.7) {
@@ -2581,10 +2283,6 @@ mod tests {
             "placement issues:\n{}",
             issues.join("\n")
         );
-        for bn in &data.banners {
-            assert_vec3_finite(bn.pole, "banner");
-            assert!(!on_central_promenade(bn.pole.xz(), 6.0));
-        }
         for r in &data.reeds {
             let d = lake::depth(r.pos);
             assert!(
@@ -2622,11 +2320,6 @@ mod tests {
         emit_lake_flora(&data, cam_pos, &open_planes, cull_sq, &mut b);
         b.flush();
         assert_batch_valid(&b, "lake_flora");
-
-        let mut b = SceneryBatch::new(None, &mut scratch);
-        emit_props(&data, cam_pos, &open_planes, cull_sq, &mut b);
-        b.flush();
-        assert_batch_valid(&b, "props");
 
         let sky = build_sky_mesh(None);
         assert!(sky.indices.len() <= MAX_INDICES && sky.vertices.len() <= MAX_VERTS);
@@ -2668,11 +2361,6 @@ mod tests {
                 emit_koi(&data, cam_pos, &open_planes, 4.2, calm, cull_sq, &mut koi);
                 koi.flush();
                 assert_batch_valid(&koi, "koi");
-
-                let mut shim = SceneryBatch::new(None, &mut scratch);
-                emit_sculpture_shimmer(&data, cam_pos, &open_planes, 4.2, cull_sq, &mut shim);
-                shim.flush();
-                assert_batch_valid(&shim, "shimmer");
 
                 let mut halos = SceneryBatch::new(None, &mut scratch);
                 emit_halos(

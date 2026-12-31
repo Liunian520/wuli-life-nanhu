@@ -792,8 +792,42 @@ pub fn east_library_complex(s: &mut Scene) {
     science_bar(s, 0);
     science_bar(s, 1);
     let (_, x0, x1, z0, z1) = TEACHING[8];
-    teaching_section(s, pt(x0, x1), pt(z0, z1), h, 7, false);
-    end_portal_frame(s, x1 + 0.4, pt(z0, z1), h, 1.4, 5, fh);
+    // Stop the classroom windows at the recessed maths stair. The
+    // east wall and balcony returns meet campus::courts::corner here.
+    wing_shell_inset(
+        s,
+        pt((x0 + x1) * 0.5, (z0 + z1) * 0.5),
+        pt(x1 - x0, z1 - z0),
+        h,
+        WHITE_WALL,
+        [0., 0., 0.75, 0.75],
+    );
+    wing_facade_z(s, x0 + 0.3, 214.3, z1, 1., 5, fh, 6, false, GLASS_TEAL);
+    wing_facade_z(s, x0 + 0.3, x1 - 0.3, z0, -1., 5, fh, 7, false, GLASS);
+    for f in 1..5 {
+        for j in 0..4 {
+            s.cube(
+                192.3,
+                f as f32 * fh + 0.43 + j as f32 * 0.186,
+                z1 + 0.04,
+                43.9,
+                0.053,
+                0.06,
+                0x84999b,
+            );
+        }
+    }
+    s.cube(
+        x1 + 0.38,
+        h + 0.38,
+        (z0 + z1) * 0.5,
+        1.54,
+        0.76,
+        z1 - z0 + 0.2,
+        WHITE_WALL,
+    );
+    s.cube(x1 + 0.38, h * 0.5, z0 + 2.38, 1.04, h, 4.76, WHITE_WALL);
+    s.wall(x1 + 0.38, (z0 + z1) * 0.5, 1.04, z1 - z0);
     for x in [x0 + 1.5, x1 - 1.5] {
         for j in -2..=2 {
             s.cube(

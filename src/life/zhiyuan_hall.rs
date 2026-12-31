@@ -79,6 +79,67 @@ fn guard(s: &mut Scene, a: Vec3, b: Vec3) {
     }
 }
 
+// The street photo shows the grey spandrel wrapping around the stair,
+// with a high divided window over the sign. Keep the decoration on the
+// existing wall and glazing contacts, clear of the stair and upper doorway.
+fn stair_corner(s: &mut Scene, outer: f32, lane: f32) {
+    let saved = s.solids.take();
+    let cladding = 0xabaeb1;
+    let joint = 0x777f87;
+    let center = (BACK + FOOT) * 0.5;
+    let depth = FOOT - BACK;
+    // Two continuous rows of side windows separated by the opaque band.
+    s.cube(outer, 4.58, center, 0.23, 1.34, depth, cladding);
+    s.cube(outer, 8.43, center, 0.24, 0.42, depth, cladding);
+    for y in [3.93, 4.58, 5.23] {
+        s.cube(outer - 0.12, y, center, 0.021, 0.025, depth, joint);
+    }
+    for j in 0..=5 {
+        let z = BACK + depth * j as f32 / 5.;
+        s.cube(outer - 0.12, 4.58, z, 0.021, 1.34, 0.026, joint);
+    }
+    for z in [BACK + 0.32, FOOT - 0.32] {
+        s.cube(outer, 4.34, z, 0.29, 8.55, 0.64, cladding);
+        for j in 1..=12 {
+            let y = 0.03 + j as f32 * 0.65;
+            s.cube(outer - 0.151, y, z, 0.02, 0.019, 0.64, joint);
+        }
+    }
+    // Upper transom faces down the colonnade, above the old sign.
+    s.cube(lane, 4.1, FOOT + 0.102, WIDTH, 2.30, 0.051, cladding);
+    for y in [3.93, 4.58, 5.23] {
+        s.cube(lane, y, FOOT + 0.134, WIDTH, 0.022, 0.019, joint);
+    }
+    s.cube(lane, 6.73, FOOT + 0.12, WIDTH, 2.96, 0.056, 0x66848a);
+    for x in [
+        lane - WIDTH * 0.5 + 0.065,
+        lane + 0.37,
+        lane + WIDTH * 0.5 - 0.065,
+    ] {
+        s.cube(x, 6.73, FOOT + 0.178, 0.09, 2.97, 0.093, METAL);
+    }
+    for y in [5.29, 8.17] {
+        s.cube(lane, y, FOOT + 0.178, WIDTH, 0.089, 0.095, METAL);
+    }
+    s.cube(lane, 8.43, FOOT + 0.1, WIDTH, 0.42, 0.12, cladding);
+    // Glazing turns the corner toward the first column. The existing wall
+    // behind it still closes this side of the upper landing.
+    let side = lane + WIDTH * 0.5;
+    let z = (FOOT + EXIT) * 0.5;
+    let span = EXIT - FOOT;
+    s.cube(side - 0.09, 4.62, z, 0.095, 1.26, span, cladding);
+    s.cube(side - 0.09, 6.73, z, 0.095, 2.96, span, 0x587880);
+    for i in 0..=3 {
+        let v = FOOT + span * i as f32 / 3.;
+        s.cube(side - 0.159, 6.73, v, 0.078, 2.96, 0.076, METAL);
+        s.cube(side - 0.145, 4.62, v, 0.02, 1.26, 0.022, joint);
+    }
+    for y in [5.29, 8.17] {
+        s.cube(side - 0.159, y, z, 0.078, 0.085, span, METAL);
+    }
+    s.solids = saved;
+}
+
 // From the portico, take the lane beside the outside windows towards the
 // courts. Turn across the shared landing and come back beside the hall.
 // Both runs stay outside the main floor slab so there is no low ceiling.
@@ -188,7 +249,7 @@ fn stair(s: &mut Scene, west: f32) {
         let z = BACK + (FOOT - BACK) * i as f32 / 5.;
         s.cube(outer, 4.27, z, 0.19, 8.54, 0.126, METAL);
     }
-    for y in [0.42, 2.48, 4.52, 6.55, 8.45] {
+    for y in [0.42, 2.48, 3.88, 5.28, 6.55, 8.19] {
         s.cube(outer, y, (BACK + FOOT) * 0.5, 0.17, 0.1, FOOT - BACK, METAL);
     }
     s.cube(
@@ -201,6 +262,7 @@ fn stair(s: &mut Scene, west: f32) {
         CREAM,
     );
     s.cube(bottom_lane, 5.85, FOOT, WIDTH, 5.8, 0.17, CREAM);
+    stair_corner(s, outer, bottom_lane);
     s.cube(bottom_lane, 3.58, FOOT + 0.13, 2.68, 0.87, 0.13, 0xe7e5dd);
     for side in [-1., 1.] {
         s.cube(

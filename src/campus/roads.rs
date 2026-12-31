@@ -559,7 +559,7 @@ pub(super) fn districts(s: &mut Scene) {
     let hub = pt(359., -323.);
     let aim = (GATE - hub).normalize();
     road(s, pt(254., -213.), hub, 19.);
-    // The entrance avenue splits around a long planted island before the arch.
+    // The entrance avenue splits around a long planted island before the checkpoint.
     for side in [-1., 1.] {
         let v = aim.perp() * side;
         let lane = [

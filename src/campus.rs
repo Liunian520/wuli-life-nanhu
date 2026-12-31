@@ -459,8 +459,8 @@ pub(crate) fn world_stage_landmarks(s: &mut Scene) {
     landmarks::north(s);
     library::build(s);
     landmarks::stadium(s);
-    landmarks::gate(s, GATE);
-    landmarks::gate(s, landmarks::SOUTH);
+    landmarks::gates::build(s);
+    landmarks::south_gate(s);
 }
 pub(crate) fn world_stage_details(s: &mut Scene) {
     street::build(s);

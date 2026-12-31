@@ -45,6 +45,14 @@ impl Raid {
         }
         let grid = mini_walls::Grid::bake(scene, self.defending());
         self.footing = footing::Footing::bake(scene);
+        if self.frog_pos == CENTER
+            && let Some(start) = self.footing.forecourt_spawn()
+        {
+            self.frog_pos = start;
+            self.frog_walk_target = start;
+            self.mobility_from = start;
+            self.mobility_to = start;
+        }
         let mut posts = std::array::from_fn::<_, { street::POSTS.len() }, _>(|i| i);
         posts.sort_by(|&a, &b| {
             street::door(a)

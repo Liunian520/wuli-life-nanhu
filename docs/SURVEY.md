@@ -129,3 +129,13 @@ v1.6.8 的 `--survey <目录> --courts` 共 139 个机位。新增 `east-traces`
 ### 慧园场边门与智苑梯侧
 
 v1.6.9 的 `--survey <目录> --courts` 共 146 个机位。[本次核对记录](WENXI.md)说明历史门位、当前游戏通路和仍需连续镜头的部分。用 `hui-piers`、`hui-bars`、`hui-north-link` 分别从门外、场内和上方核对通道，`hui-drain` 查看相邻围网脚的排水带。`hall-entry-wall`、`hall-backlook` 和 `hall-second` 对照楼梯入口、回望和折返后的上行段。
+
+基于 v1.7.0 的[后续复核](WENXI.md)将球场机位增至 152 个。用 `arc-trace` 观察东弧上的浅斑和细带，`zhi-lights`、`zhi-drains` 看智园场间灯杆和格栅，`hui-return`、`hui-cross` 检查慧园南侧围网错台和横穿路线，`hall-corner` 检查智苑外梯街角窗带。
+
+### 博学楼群与数统楼转角
+
+在 `--survey <目录> --boxue` 后加 `--details` 可单独输出 33 个机位，不影响原有全景。[楼群复核记录](BOXUE.md)列出照片、视频时间点、影像估值和未证实部分。用 `wut-front`、`wut-square`、`wut-return` 复查主楼前草坪的 I ♥ WUT，`main-arc` 核对遮阳片，`north-steps` 查看平台高差，`east-entry` 检查门柱与路桩，`west-end` 看柱后折返梯，`math-corner` 看数统楼转角。
+
+## 南湖校门复核
+
+[三座校门的实景与测量边界](GATES.md)记录雄楚门、文荟东门和文荟西门的不同结构。运行 `nanhu --survey <目录> --boxue --gates` 输出 18 个机位。重点检查 `north-wall` 的低墙字面、`north-walk` 的闸机净空、`east-stone` 的竖排校名及 `west-cut` 的地面道路与市政下沉段。西门正面尚未核实，沿街浅色窄顶只按影像轮廓估算。

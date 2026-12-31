@@ -16,7 +16,7 @@ fn pave(s: &mut Scene, x: f32, z: f32, w: f32, d: f32, y: f32, col: u32) {
     );
 }
 
-fn shrub(s: &mut Scene, p: Vec2, r: f32, seed: i32) {
+pub(super) fn shrub(s: &mut Scene, p: Vec2, r: f32, seed: i32) {
     // Multiple small dense crowns give the four clipped groups a solid
     // silhouette without turning the open forecourt into a tree avenue.
     let mut rng = light::Seed(p.x.to_bits() ^ p.y.to_bits() ^ seed as u32);
@@ -190,6 +190,7 @@ fn terraces(s: &mut Scene) {
 fn forecourt(s: &mut Scene) {
     pave(s, 0., -258., 150., 69., 0.019, PALE);
     round_lawn(s);
+    letters::build(s);
     terraces(s);
     for k in [-1., 1.] {
         for (x, z) in [(19.6, -267.5), (29.7, -250.5)] {

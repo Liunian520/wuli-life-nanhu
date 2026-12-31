@@ -201,6 +201,59 @@ fn panel(s: &mut Scene, a: Vec2, b: Vec2, style: Fence) {
     s.yaw = 0.;
 }
 
+// The two tournament views show flush slotted channels in the blue
+// aprons and green poles with paired rectangular lights beside them.
+// Only repeat along the dividers shared by the three long columns.
+fn zhi_aisles(s: &mut Scene) {
+    let grating = |s: &mut Scene, a: Vec2, b: Vec2, y: f32| {
+        let n = ((b - a).length() / 0.23).round() as i32;
+        let step = (b - a) / n as f32;
+        let side = step.normalize().perp();
+        let strip = |s: &mut Scene, p: Vec2, q: Vec2, w: f32, h: f32, col: u32| {
+            let u = side * w;
+            s.face([p - u, q - u, q + u, p + u].map(|v| xyz(v, h)), c(col));
+        };
+        strip(s, a, b, 0.125, y, 0x374450);
+        for i in 0..n {
+            let p = a + step * i as f32;
+            strip(s, p, p + step * 0.24, 0.119, y + 0.001, 0x829095);
+        }
+    };
+    let (cx, cz, _) = ZHI[1];
+    for z in [cz - 16., cz + 16.] {
+        grating(s, pt(cx - 27., z), pt(cx + 27., z), 0.026);
+    }
+    for x in [cx - 9., cx + 9.] {
+        grating(s, pt(x, cz - 48.), pt(x, cz + 48.), 0.03);
+        for z in [cz - 16., cz + 16.] {
+            for side in [-1., 1.] {
+                let p = vec3(x + side * 0.48, 0., z + side * 2.4);
+                s.wall(p.x, p.z, 0.21, 0.21);
+                let top = p + Vec3::Y * 7.55;
+                s.rod(p, top, 0.102, 0.061, NET, 8);
+                s.cube(p.x, 7.51, p.z, 1.04, 0.067, 0.086, FRAME);
+                for sign in [-1., 1.] {
+                    let d = vec3(sign * 0.8, -0.6, 0.);
+                    let head = top + Vec3::X * (sign * 0.46);
+                    let u = vec3(sign * 0.12, 0.16, 0.);
+                    let v = Vec3::Z * 0.29;
+                    let face =
+                        |o: Vec3, u: Vec3, v: Vec3| [o - u - v, o + u - v, o + u + v, o - u + v];
+                    let front = face(head, u, v);
+                    let back = face(head - d * 0.095, u, v);
+                    for j in 0..4 {
+                        let k = (j + 1) % 4;
+                        s.face([front[j], front[k], back[k], back[j]], c(FRAME));
+                    }
+                    s.face(back, c(0x374151));
+                    s.face(front, c(0x242e37));
+                    s.face(face(head + d * 0.008, u * 0.79, v * 0.86), c(0xe2e6db));
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn hoop(s: &mut Scene, x: f32, z: f32, side: f32) {
     let board = z + side * 12.8;
     // Paint the two arcs on the playing side of the baseline.
@@ -296,6 +349,7 @@ pub(super) fn stadium_rail(s: &mut Scene) {
 }
 pub(crate) fn build(s: &mut Scene) {
     hui::build(s);
+    zhi_aisles(s);
     zhi(|a, b| panel(s, a, b, Fence::Basketball));
     hui::south_fence(|a, b| panel(s, a, b, Fence::Basketball));
     hui::tennis_fence(|a, b| panel(s, a, b, Fence::Tennis));
@@ -365,6 +419,31 @@ mod tests {
         }
     }
     #[test]
+    fn zhi_light_poles_leave_space_for_the_crossing() {
+        let s = world();
+        for x in [-324., -306.] {
+            for z in [-186., -154.] {
+                for sign in [-1., 1.] {
+                    let p = pt(x + sign * 0.48, z + sign * 2.4);
+                    assert!(!clear(&s.walls, p, 0.15));
+                    assert!(
+                        s.solids
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .any(|b| b.gap(p) < 0.11 && b.top > 7. && b.base < 0.12)
+                    );
+                }
+                for j in -12..=12 {
+                    assert!(clear(&s.walls, pt(x + j as f32 * 0.25, z), 0.6));
+                }
+            }
+        }
+        for i in 0..=232 {
+            assert!(clear(&s.walls, pt(-344. + i as f32 * 0.25, -170.), 0.55));
+        }
+    }
+    #[test]
     fn court_openings_are_clear_on_both_sides() {
         let s = world();
         let check = |p: Vec2, d: Vec2| {
@@ -385,10 +464,10 @@ mod tests {
         for p in [
             pt(-315., -218.),
             pt(-324., -122.),
-            pt(-398.5, 331.),
-            pt(-398.5, 391.),
-            pt(-316.5, 331.),
-            pt(-316.5, 391.),
+            pt(-398.5, hui::NORTH),
+            pt(-398.5, hui::SHORT_END),
+            pt(-316.5, hui::NORTH),
+            pt(-316.5, hui::LONG_END),
         ] {
             check(p, Vec2::Y);
         }
@@ -433,10 +512,10 @@ mod tests {
             pt(-324., -122.),
             pt(-288., -170.),
             pt(-342., -170.),
-            pt(-316.5, 331.),
-            pt(-316.5, 391.),
-            pt(-398.5, 331.),
-            pt(-398.5, 391.),
+            pt(-316.5, hui::NORTH),
+            pt(-316.5, hui::LONG_END),
+            pt(-398.5, hui::NORTH),
+            pt(-398.5, hui::SHORT_END),
             pt(-316.5, 343.),
             pt(-316.5, 385.),
             pt(-372., 364.),

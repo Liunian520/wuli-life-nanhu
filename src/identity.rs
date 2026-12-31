@@ -10,7 +10,6 @@ const DARK: u32 = 0x12314a;
 const METAL: u32 = 0x69777b;
 const STONE: u32 = 0x9d9a90;
 const GATE_NAME: Rect = Rect::new(0., 0., 1536., 176.);
-const NORTH: Rect = Rect::new(1536., 0., 256., 176.);
 const SOUTH: Rect = Rect::new(1792., 0., 256., 176.);
 const SCREEN: Rect = Rect::new(0., 176., 1024., 568.);
 const LIB: Rect = Rect::new(1024., 176., 1024., 128.);
@@ -28,7 +27,6 @@ const GUIDE: [Rect; 2] = [
 ];
 const CREST: Rect = Rect::new(1536., 760., 512., 512.);
 const DORM: Rect = Rect::new(1536., 1280., 512., 240.);
-const SIDE: Rect = Rect::new(0., 1536., 1024., 128.);
 const STUDY: Rect = Rect::new(1024., 1536., 1024., 128.);
 const CAMPUS: Rect = Rect::new(0., 1664., 1504., 160.);
 const POST: Rect = Rect::new(1504., 1664., 544., 160.);
@@ -138,11 +136,9 @@ fn atlas() -> RenderTarget {
     draw_rectangle(920., 36., 3., 104., c(0xbcab7f));
     print("南 湖 校 区", 1198., 101., 65., 0xffedc5);
     print("N A N H U    C A M P U S", 1198., 139., 20., 0xf2e6d0);
-    for (r, s) in [(NORTH, "雄楚门"), (SOUTH, "卓越门")] {
-        fill(r, 0x384754);
-        rule(r, 0xa99c79);
-        print(s, r.center().x, 110., 61., 0xf9dca0);
-    }
+    fill(SOUTH, 0x384754);
+    rule(SOUTH, 0xa99c79);
+    print("卓越门", SOUTH.center().x, 110., 61., 0xf9dca0);
     // LED screen over the open passage of the teaching building.
     for i in 0..71 {
         let t = i as f32 / 70.;
@@ -176,12 +172,7 @@ fn atlas() -> RenderTarget {
         }
     }
     print("厚德博学  追求卓越", 512., 548., 98., 0xffe6a9);
-    for (r, n) in [
-        (LIB, 0x203d4c),
-        (SIDE, 0x163e56),
-        (FIELD, BLUE),
-        (CAMPUS, 0x0c437a),
-    ] {
+    for (r, n) in [(LIB, 0x203d4c), (FIELD, BLUE), (CAMPUS, 0x0c437a)] {
         fill(r, n);
         rule(r, 0xdda94a);
     }
@@ -189,7 +180,6 @@ fn atlas() -> RenderTarget {
     draw_rectangle(1540., 205., 3., 70., c(AMBER));
     print("南湖图书馆", 1772., 249., 60., 0xffe6b8);
     print("N A N H U    L I B R A R Y", 1772., 281., 20., 0xfff4de);
-    signature(512., 1600., 100.);
     signature(518., 1744., 120.);
     print("南 湖 校 区", 1126., 1763., 57., 0xffdf9f);
     signature(1316., 664., 104.);
@@ -362,7 +352,6 @@ const FLAG_HEIGHT: f32 = 4.76;
 const POLE_REACH: f32 = 0.52;
 const DROP: f32 = 2.85;
 const SIDEWAYS: f32 = std::f32::consts::FRAC_PI_2;
-const GATES: [(Vec2, f32, Rect); 2] = [(landmarks::SOUTH, 0., SOUTH), (GATE, PI * 0.25, NORTH)];
 
 pub fn fixtures(s: &mut Scene) {
     debug_assert_eq!(s.origin, Vec3::ZERO);
@@ -445,16 +434,12 @@ pub fn fixtures(s: &mut Scene) {
             );
             s.origin = Vec3::ZERO;
         }
-        // The sign on the rear of the guard shelter sits above the window.
-        for (p, angle, _) in GATES {
-            s.origin = xyz(p, 0.);
-            s.yaw = angle;
-            for x in [-21., 21.] {
-                s.cube(x, 4.63, 2.54 * k, 3.29, 2.01, 0.165, METAL);
-            }
-            s.yaw = 0.;
-            s.origin = Vec3::ZERO;
+        // Only Zhuoyue has the old sign panels over the two shelters.
+        s.origin = xyz(landmarks::SOUTH, 0.);
+        for x in [-21., 21.] {
+            s.cube(x, 4.63, 2.54 * k, 3.29, 2.01, 0.165, METAL);
         }
+        s.origin = Vec3::ZERO;
         // Rails along the front of each stadium stand.
         s.origin = xyz(STADIUM, 0.);
         s.yaw = landmarks::TRACK_ANGLE;
@@ -623,27 +608,20 @@ impl Signs {
             flags: vec![],
             _atlas: None,
         };
-        for (location, yaw, panel) in GATES {
-            let base = xyz(location, 0.);
-            for front in [yaw, yaw + PI] {
-                let normal = axis(front).cross(Vec3::Y);
-                out.panel(
-                    GATE_NAME,
-                    base + normal * 1.91 + Vec3::Y * 7.,
-                    front,
-                    18.74,
-                    2.12,
-                );
-                for side in [-1., 1.] {
-                    let q = base + axis(front) * (21. * side) + normal * 2.66 + Vec3::Y * 4.63;
-                    out.panel(panel, q, front, 3.23, 1.94);
-                }
+        let base = xyz(landmarks::SOUTH, 0.);
+        for front in [0., PI] {
+            let normal = axis(front).cross(Vec3::Y);
+            out.panel(
+                GATE_NAME,
+                base + normal * 1.91 + Vec3::Y * 7.,
+                front,
+                18.74,
+                2.12,
+            );
+            for side in [-1., 1.] {
+                let q = base + axis(front) * (21. * side) + normal * 2.66 + Vec3::Y * 4.63;
+                out.panel(SOUTH, q, front, 3.23, 1.94);
             }
-        }
-        // Outer faces of Wenhui's two gates, only the inner faces have the gate name.
-        for (idx, yaw) in [(36, -SIDEWAYS), (38, SIDEWAYS)] {
-            let pos = xyz(PLACES[idx].center, 5.26) + axis(yaw).cross(Vec3::Y) * 1.055;
-            out.panel(SIDE, pos, yaw, 7.94, 0.97);
         }
         for (x, z) in PYLONS {
             out.panel(GUIDE[0], vec3(x, 1.86, z + 0.17), 0., 1.57, 3.21);

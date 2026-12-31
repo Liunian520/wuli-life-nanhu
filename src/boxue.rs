@@ -3,15 +3,19 @@
 //! See docs/SURVEY.md for scale and limits of the oblique views.
 use super::*;
 mod access;
+mod elevations;
+mod letters;
 mod main_hall;
 mod north;
 mod park;
 pub(crate) use park::east_garden;
 
-/// All three sites are disjoint. Never clamp the underground ramp to street level.
+/// These sites are disjoint. Never clamp the underground ramp to street level.
 pub fn grade(p: Vec2) -> f32 {
     if p.x >= 98. {
         park::height(p)
+    } else if p.y < NORTH_FRONT {
+        north::landing_height(p)
     } else if p.y <= -223. {
         plaza::court_height(p)
     } else {
@@ -96,10 +100,17 @@ fn glass(s: &mut Scene, verts: [Vec3; 4], color: u32, panes: f32) {
     }
 }
 #[derive(Clone, Copy)]
+enum Front {
+    EastPorch,
+    EastWing,
+    West,
+}
+
+#[derive(Clone, Copy)]
 enum Bays {
     Regular,
-    // Number of ground-floor double doors and first teal upper gallery.
-    Stepped(i32, i32),
+    // Street fronts with 4/3/2/1 subdivisions from bottom to top.
+    Stepped(Front),
     Narrow,
     WestCourt,
     Gallery,
@@ -145,29 +156,53 @@ fn facade(s: &mut Scene, a: Vec2, b: Vec2, levels: i32, h: f32, bays: i32, style
             Bays::Stair => 0.39,
             _ => 0.84,
         };
+        // The west curtain wall spans the upper two floors. Terminate
+        // both the lintel below and the sill above at its first jamb.
+        let west = matches!(style, Bays::Stepped(Front::West));
+        let porch = matches!(style, Bays::Stepped(Front::EastPorch)) && f == 0;
+        let header = if west && f == 3 { 4. * pitch } else { len };
         s.cube(
-            len * 0.5,
+            header * 0.5,
             y + rise - band * 0.5,
             0.29,
-            len,
+            header,
             band,
             0.64,
             WHITE,
         );
-        s.cube(len * 0.5, y + rise - band, 0.19, len, 0.15, 0.40, 0x858173);
-        let sill = if f == 0 { 0.16 } else { 0.44 };
         s.cube(
-            len * 0.5,
+            header * 0.5,
+            y + rise - band,
+            0.19,
+            header,
+            0.15,
+            0.40,
+            0x858173,
+        );
+        let sill = if f == 0 { 0.16 } else { 0.44 };
+        let start = if porch { 2. * pitch } else { 0. };
+        let end = if west && f == 4 { 4. * pitch } else { len };
+        s.cube(
+            (end + start) * 0.5,
             y + sill * 0.5,
             0.2,
-            len,
+            end - start,
             sill,
             0.45,
             if f == 0 { BASE } else { TRIM },
         );
         for j in 0..bays {
             let left = j as f32 * pitch;
-            let wide = matches!(style, Bays::Stepped(n, _) if f == 0 && j < n);
+            if porch && j < 2 {
+                continue;
+            }
+            if west && j >= 4 && f >= 3 {
+                if f == 3 {
+                    elevations::curtain(s, left, pitch, y, h - 0.84);
+                }
+                continue;
+            }
+            let wide = west && f == 0 && j == 0;
             let divisions = match style {
                 Bays::Stepped(..) if !wide => (4 - f).max(1),
                 Bays::Narrow if (1..levels - 1).contains(&f) => 2,
@@ -178,7 +213,6 @@ fn facade(s: &mut Scene, a: Vec2, b: Vec2, levels: i32, h: f32, bays: i32, style
                 _ => 1,
             };
             let tint = match style {
-                Bays::Stepped(_, start) if j >= start && f >= 3 => TEAL,
                 Bays::Stair => 0x364b4c,
                 Bays::Gallery => 0x233944,
                 _ => GLASS,
@@ -223,7 +257,8 @@ fn facade(s: &mut Scene, a: Vec2, b: Vec2, levels: i32, h: f32, bays: i32, style
             }
         }
         if matches!(style, Bays::Stepped(..)) && f >= 3 {
-            s.cube(len * 0.5, y + 0.75, 0.43, len, 0.61, 0.19, 0xd4bca4);
+            let len = if west { 4. * pitch } else { len };
+            s.cube(len * 0.5, y + 0.75, 0.43, len, 0.61, 0.19, 0xd9cdbe);
             s.cube(len * 0.5, y + 1.11, 0.47, len, 0.07, 0.24, FRAME);
         }
         if matches!(style, Bays::Gallery) && f > 0 {
@@ -345,8 +380,10 @@ pub fn east_building(s: &mut Scene) {
     let h = 20.4;
     let front = -244.7;
     let back = -292.3;
-    block(s, [100., 180.5, -251.65, front], h);
-    block(s, [163., 180.5, -269., -251.65], h);
+    elevations::east_front(s, front, h);
+    block(s, [163., 177.5, -269., -251.65], h);
+    block(s, [177.5, 180.5, -269., -259.], h);
+    block(s, [177.5, 180.5, -255., -251.65], h);
     block(s, [158., 177.5, -276., -269.], h);
     block(s, [102., 177.5, back, -276.], h);
     block(s, [100., 117., -276., -259.], h);
@@ -368,7 +405,6 @@ pub fn east_building(s: &mut Scene) {
         s.wall(x, -257.94, 0.51, 0.51);
         s.cube(x, 2.1, -257.94, 0.51, 4.2, 0.51, WHITE);
     }
-    facade(s, pt(100.55, front), pt(104.6, front), 5, h, 1, Bays::Stair);
     facade(
         s,
         pt(104.6, front),
@@ -376,13 +412,8 @@ pub fn east_building(s: &mut Scene) {
         5,
         h,
         6,
-        Bays::Stepped(2, 6),
+        Bays::Stepped(Front::EastPorch),
     );
-    facade(s, pt(144., front), pt(150.4, front), 5, h, 1, Bays::Stair);
-    s.cube(147.2, h * 0.8, front + 0.43, 6.4, 1.2, 0.55, WHITE);
-    for k in [-1., 1.] {
-        s.cube(147.2 + k * 2.49, 1.67, front + 0.36, 1.04, 3.34, 0.54, TRIM);
-    }
     facade(
         s,
         pt(150.4, front),
@@ -390,7 +421,7 @@ pub fn east_building(s: &mut Scene) {
         5,
         h,
         2,
-        Bays::Stepped(0, 2),
+        Bays::Stepped(Front::EastWing),
     );
     facade(s, pt(163.6, front), pt(167., front), 5, h, 1, Bays::Gallery);
     stair_slits(s, 172., front, 9.7, h, 4);
@@ -407,9 +438,8 @@ pub fn east_building(s: &mut Scene) {
         2,
         Bays::Gallery,
     );
-    facade(s, pt(180.5, -255.), pt(180.5, -259.), 5, h, 1, Bays::Stair);
+    elevations::east_end(s, front, h);
     facade(s, pt(100., -278.), pt(100., -259.4), 5, h, 3, Bays::Gallery);
-    facade(s, pt(100., -251.3), pt(100., -246.), 5, h, 1, Bays::Stair);
     facade(
         s,
         pt(117.4, -276.),
@@ -475,7 +505,8 @@ pub fn east_building(s: &mut Scene) {
     s.floor(138., -267., 27.3, 8.3, 0.042, GRASS);
     s.floor(113., -255.25, 40., 5., 0.029, 0xcac1ac);
     entry_walk(s, 147.2, -244., 6.4);
-    entry_walk(s, 111.2, -244., 8.);
+    // Keep the bollards outside both door axes.
+    entry_walk(s, 111.2, -244., 12.6);
     plaza::border(s, 117.9, 143.7, -241.8);
     plaza::border(s, 150.8, 163.2, -241.8);
     plaza::border(s, 167.2, 176.7, -241.8);
@@ -495,20 +526,25 @@ pub fn west_building(s: &mut Scene) {
     let z = -246.8;
     let outer = [-164., -102., -282., -246.];
     block(s, [-164., -102., -257., z], h);
-    block(s, [-164., -102., -281.3, -265.5], h);
+    block(s, [-164., -106., -281.3, -265.5], h);
+    block(s, [-106., -102., -281.3, -273.5], h);
     block(s, [-164., -155., -265.5, -257.], h);
-    block(s, [-110., -102., -265.5, -257.], h);
+    block(s, [-110., -106., -265.5, -257.], h);
     stair_slits(s, -159.3, z, 7.6, h, 8);
-    facade(s, pt(-155., z), pt(-102.4, z), 5, h, 8, Bays::Stepped(1, 4));
     facade(
         s,
-        pt(-102., -256.5),
-        pt(-102., -273.5),
+        pt(-155., z),
+        pt(-102.4, z),
         5,
         h,
-        3,
-        Bays::Gallery,
+        8,
+        Bays::Stepped(Front::West),
     );
+    elevations::west_end(s, z, h);
+    // The nameplate beside the west entrance is illegible in the oblique view.
+    s.cube(-149.74, 1.99, z + 0.18, 1.45, 3.18, 0.31, WHITE);
+    s.cube(-149.74, 2.04, z + 0.36, 0.88, 0.46, 0.082, FRAME);
+    s.cube(-151.72, 3.42, z + 0.96, 6.35, 0.23, 1.96, WHITE);
     facade(
         s,
         pt(-103., -281.3),

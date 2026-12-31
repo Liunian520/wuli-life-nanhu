@@ -42,6 +42,15 @@ impl Footing {
         }
     }
 
+    // Use the same padded walls as the boss sweep. Keep the intro on
+    // the plaza axis without planting the body through the lawn letters.
+    pub(super) fn forecourt_spawn(&self) -> Option<Vec2> {
+        let grid = self.grid.as_ref()?;
+        (0..=32)
+            .map(|step| CENTER + Vec2::Y * (step as f32 * 0.5))
+            .find(|&p| clear(grid.near(p), p, FROG_PUSH_RADIUS + 0.2))
+    }
+
     pub(super) fn visible(&self, a: Vec2, b: Vec2) -> bool {
         self.grid.as_ref().is_none_or(|grid| grid.line(a, b, 0.04))
     }

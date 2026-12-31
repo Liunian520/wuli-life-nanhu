@@ -75,40 +75,80 @@ pub(crate) fn corner(s: &mut Scene) {
             0xd9d6c9,
         );
     }
-    s.cube(-0.3, 2.04, 2.59, 5., 2.96, 0.25, 0x244860);
-    for j in -2..=2 {
+    // The entrance is set back under the first balcony. A light
+    // perforated screen stands to the left of the door (walk 07:57).
+    s.cube(-0.44, 2.04, 1.83, 4.97, 2.96, 0.14, 0xe4d9bf);
+    s.cube(0.23, 2.05, 1.94, 2.56, 2.96, 0.09, 0x243843);
+    for j in -1..=1 {
         s.cube(
-            j as f32 * 1.15 - 0.3,
-            2.04,
-            2.73,
-            0.09,
+            0.23 + j as f32 * 1.23,
+            2.05,
+            2.02,
+            0.074,
             2.96,
-            0.12,
-            0xbec2ba,
+            0.093,
+            0xaaa89b,
         );
+    }
+    s.cube(0.23, 2.94, 2.03, 2.56, 0.068, 0.094, 0xaaa89b);
+    s.cube(-2.1, 1.94, 1.98, 1.43, 2.4, 0.07, 0x675d50);
+    for j in -3..=3 {
+        s.cube(
+            -2.1 + j as f32 * 0.232,
+            1.94,
+            2.043,
+            0.11,
+            2.43,
+            0.076,
+            0xe9e7da,
+        );
+    }
+    for j in 0..=10 {
+        s.cube(
+            -2.1,
+            0.76 + j as f32 * 0.235,
+            2.046,
+            1.48,
+            0.127,
+            0.082,
+            0xe9e7da,
+        );
+    }
+
+    // Side landings and the warm-coloured corner return seen from the court.
+    // The metal rails leave the recessed glazing visible between the slabs.
+    s.cube(3.85, 9.94, 0.52, 0.92, 19.88, 4.54, 0xe5c694);
+    s.cube(3.53, 9.73, -6.71, 0.13, 19.38, 9.88, 0x2c4351);
+    for z in [-11.64, -7.06, -1.84] {
+        s.cube(3.93, 9.86, z, 0.94, 19.72, 0.54, 0xe9e6db);
     }
     for level in 1..5 {
         let y = level as f32 * 3.9;
-        s.cube(-0.4, y + 1.49, 2.6, 5.8, 3.1, 0.26, 0x36637a);
-        s.cube(-0.4, y, 3.02, 6., 0.32, 1.3, 0xe9dfcc);
+        s.cube(-0.4, y + 1.58, 1.83, 5.68, 3.31, 0.12, 0x2c4147);
+        s.cube(-0.4, y, 2.71, 6., 0.32, 2.07, 0xe9dfcc);
+        s.cube(3.97, y, -6.71, 1.16, 0.29, 9.81, 0xe9dfcc);
         for j in 0..4 {
+            let rail = y + 0.41 + j as f32 * 0.21;
+            s.cube(-0.4, rail, 3.54, 5.62, 0.052, 0.075, 0x354443);
+            s.cube(4.48, rail, -6.71, 0.064, 0.053, 9.77, 0x354443);
+        }
+        for j in 0..=8 {
             s.cube(
-                -0.4,
-                y + 0.41 + j as f32 * 0.21,
-                3.54,
-                5.62,
-                0.052,
-                0.075,
-                0x445259,
+                4.48,
+                y + 0.62,
+                -11.53 + j as f32 * 1.21,
+                0.068,
+                1.,
+                0.064,
+                0x354443,
             );
         }
         for x in [-2.9, -1.65, -0.4, 0.85, 2.1] {
-            s.cube(x, y + 0.62, 3.54, 0.065, 1., 0.068, 0x445259);
+            s.cube(x, y + 0.62, 3.54, 0.065, 1., 0.068, 0x354443);
         }
     }
-    s.cube(-3.17, 10., 3., 0.73, 20., 1.3, 0xece7da);
-    s.cube(2.71, 10., 3.03, 1.73, 20., 1.37, 0xe9e6db);
-    s.cube(3.75, 9.94, 0.65, 0.64, 19.88, 4.32, 0xe1bd89);
+    s.cube(-3.17, 10., 2.73, 0.73, 20., 1.98, 0xece7da);
+    s.cube(2.71, 10., 2.73, 1.73, 20., 1.98, 0xe9e6db);
     for (j, ch) in ["数", "学", "与", "统", "计", "楼"].iter().enumerate() {
         s.lettering(
             ch,

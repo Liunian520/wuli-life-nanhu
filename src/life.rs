@@ -959,23 +959,6 @@ fn shop(s: &mut Scene, i: usize) {
         s.cube(x - 3.7, 0.45, z + side * 2., 1.81, 0.10, 0.73, 0xd2a36b);
     }
 }
-fn gate(s: &mut Scene, idx: usize) {
-    let p = PLACES[idx];
-    s.yaw = if idx == 36 { PI * 0.5 } else { -PI * 0.5 };
-    s.origin = xyz(p.center, 0.);
-    let offset = if idx == 38 { 6.66 } else { 8.6 };
-    for side in [-1., 1.] {
-        s.cube(offset * side, 2.5, 0., 1.48, 5., 2.25, 0x8a827b);
-        s.cube(offset * side, 4.84, 0., 1.66, 0.24, 2.53, CREAM);
-        s.cube(offset * side, 2.61, 1.17, 0.15, 3.58, 0.13, LAMP);
-        s.wall(p.center.x, p.center.y + side * offset, 2.25, 1.48);
-    }
-    s.cube(0., 5.25, 0., offset * 2. + 3.3, 1., 2., 0x565e5b);
-    s.cube(0., 5.86, 0., offset * 2. + 4.3, 0.21, 2.36, 0xb0a391);
-    s.board(p.name, vec3(0., 5.26, 1.03), 7.4, 0.96, JADE);
-    s.yaw = 0.;
-    s.origin = Vec3::ZERO;
-}
 fn avenue(s: &mut Scene) {
     for (a, b, w) in [(380., 419., 16.), (419., 610., 11.)] {
         campus::road(s, pt(a, 94.), pt(b, 94.), w);
@@ -1002,8 +985,6 @@ fn avenue(s: &mut Scene) {
     for i in 0..SHOPS.len() {
         shop(s, i);
     }
-    gate(s, 36);
-    gate(s, 38);
 }
 pub fn build(s: &mut Scene) {
     residence::build(s);

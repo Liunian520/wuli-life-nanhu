@@ -42,9 +42,7 @@ pub const SIGN_Z: f32 = 34.68;
 pub const SQUARE_Z: f32 = 76.;
 pub const ARRIVAL: f32 = STAIR_END + 4.;
 pub use houde::square;
-pub(crate) use houde::{
-    LANTERN_LEVELS, SCULPTURE_SCALE, STREET_Z, beds, lamp_glow, sculpture_pos, stair_posts,
-};
+pub(crate) use houde::{LANTERN_LEVELS, beds, lamp_glow, stair_posts};
 
 pub fn map_footprint(mid: Vec2, k: f32) {
     let origin = mid + CENTER * k;

@@ -2501,6 +2501,160 @@ mod tests {
         }
     }
     #[test]
+    fn campus_gates_have_separate_open_lanes_and_solid_landmarks() {
+        let scene = world();
+        let out = (GATE - pt(359., -323.)).normalize();
+        let right = -out.perp();
+        let east = zhiyuan::PLACES[36].center;
+        let west = zhiyuan::PLACES[38].center;
+        for p in [
+            GATE + right * 15.7,
+            GATE + right * 16. + out * 3.68,
+            GATE - right * 12.75,
+            GATE + right * 7.65,
+            east - Vec2::Y * 9.72,
+            east - Vec2::Y * 17.6,
+            west + pt(-10.3, -10.05),
+            pt(-484., 93.56),
+        ] {
+            assert!(!clear(&scene.walls, p, 0.18), "missing map footprint {p:?}");
+            assert!(
+                scene
+                    .contact_candidates(p)
+                    .any(|b| b.overlaps(p, 0.18, 0.35, 1.66)),
+                "missing solid {p:?}"
+            );
+        }
+        for center in [GATE, east, west] {
+            assert!(
+                !scene
+                    .contact_candidates(center)
+                    .any(|b| b.overlaps(center, 1., 4., 9.)),
+                "old lintel over {center:?}"
+            );
+        }
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            for (center, normal) in [
+                (GATE, out),
+                (GATE - right * 12.04, out),
+                (GATE - right * 13.46, out),
+                (east, Vec2::X),
+                (east - Vec2::Y * 7.08, Vec2::X),
+                (west, -Vec2::X),
+                (west + pt(-10.3, -8.4), -Vec2::X),
+            ] {
+                for sign in [-1., 1.] {
+                    let step = normal * sign;
+                    let mut g = Game {
+                        mode,
+                        p: center - step * 6.,
+                        face: step.x.atan2(-step.y),
+                        ..Default::default()
+                    };
+                    for _ in 0..18 {
+                        g.nearby_solids(&scene);
+                        advance(&mut g, 10, 4.2, false);
+                    }
+                    assert!(
+                        (g.p - center).dot(step) > 6.
+                            && (g.p - center).dot(step.perp()).abs() < 0.2,
+                        "lane {center:?} to {step:?} blocked at {:?}",
+                        g.p
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn boxue_lawn_letters_block_their_footprint_but_leave_two_walks() {
+        let scene = world();
+        let z = boxue::COURT + 3.95;
+        for x in [-3.35, -1.92, 0.02, 1.74, 3.125] {
+            let p = pt(x, z);
+            assert!(!clear(&scene.walls, p, 0.22));
+            assert!(
+                scene
+                    .contact_candidates(p)
+                    .any(|b| b.overlaps(p, 0.22, 1., 1.7))
+            );
+        }
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            for x in [-5., 0., 5.] {
+                let p = pt(x, z + 3.);
+                let mut g = Game {
+                    mode,
+                    p,
+                    h: boxue::grade(p),
+                    face: 0.,
+                    ..Default::default()
+                };
+                for _ in 0..10 {
+                    g.nearby_solids(&scene);
+                    advance(&mut g, 10, 4.2, false);
+                }
+                if x == 0. {
+                    assert!((z + 0.2..z + 0.85).contains(&g.p.y), "front {:?}", g.p);
+                } else {
+                    assert!(clear(&scene.walls, pt(x, z), 0.65));
+                    assert!(g.p.y < z - 3.5, "side {:?}", g.p);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn boxue_steps_and_recessed_doors_match_the_walking_map() {
+        let scene = world();
+        let obstacles = scene.solids.as_ref().unwrap();
+        for (x, z) in [
+            (0., -344.29),
+            (107.88, -247.7),
+            (114.45, -247.7),
+            (111.17, -244.42),
+            (-102.22, -264.),
+        ] {
+            let p = pt(x, z);
+            assert!(!clear(&scene.walls, p, 0.22), "missing wall {p:?}");
+            assert!(
+                obstacles.iter().any(|b| b.overlaps(p, 0.22, 0.2, 2.)),
+                "missing solid {p:?}"
+            );
+        }
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            for (x, start, end, height) in [
+                (0., -355., -345.42, 1.66),
+                (-1.7, -355., -345.42, 1.66),
+                (107.88, -240., -246.8, 0.),
+                (114.45, -240., -246.8, 0.),
+                (147.2, -240., -246.8, 0.),
+            ] {
+                let mut g = Game {
+                    mode,
+                    p: pt(x, start),
+                    ..Default::default()
+                };
+                for (z, y) in [(end, height), (start, 0.)] {
+                    let target = pt(x, z);
+                    assert!(clear(&scene.walls, target, 0.36));
+                    g.face = if g.p.y < z { PI } else { 0. };
+                    let n = (g.p.distance(target) * 60. / 4.2).round() as usize;
+                    for i in (0..n).step_by(12) {
+                        g.nearby_solids(&scene);
+                        advance(&mut g, (n - i).min(12), 4.2, false);
+                    }
+                    assert!(
+                        g.p.distance(target) < 0.14 && (g.h - y).abs() < 0.04,
+                        "to {target:?} y={y}, reached {:?} y={}",
+                        g.p,
+                        g.h
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn boxue_portal_bridge_and_portico_have_clear_spans() {
         let scene = world();
         let solids = scene.solids.as_deref().unwrap();

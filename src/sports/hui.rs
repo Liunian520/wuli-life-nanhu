@@ -11,7 +11,14 @@ const BLUE: u32 = 0x345891;
 const PAINT: u32 = 0xf1f2e8;
 const BEAM: u32 = 0x315450;
 const WALK: u32 = 0xb1a998;
-const COURT_ROWS: [f32; 2] = [346., 376.];
+// Shared north edge, shorter west block. Fit the measured depth ratio
+// between the two walks. Allow for the existing cycle rack at z=326.7,
+// the 14.9 m hoop-base offset and a clear aisle between the backboards.
+pub(super) const NORTH: f32 = 329.;
+pub(super) const SHORT_END: f32 = 380.;
+pub(super) const LONG_END: f32 = 391.;
+const SEAM: f32 = -372.;
+const COURT_ROWS: [f32; 2] = [NORTH + 15.12, LONG_END - 15.12];
 const BASKET: [f32; 6] = [-362.75, -344.25, -325.75, -307.25, -288.75, -270.25];
 
 // Offset the gate and approach from each net post.
@@ -59,20 +66,50 @@ pub(super) fn tennis_fence(mut draw: impl FnMut(Vec2, Vec2)) {
     });
 }
 pub(super) fn south_fence(mut edge: impl FnMut(Vec2, Vec2)) {
-    // The smaller courts share a boundary with the basketball enclosure.
-    for z in [331., 391.] {
-        for (lo, hi) in [
-            (-424., -401.),
-            (-396., -372.),
-            (-372., -319.15),
-            (-313.85, -261.),
-        ] {
-            edge(pt(lo, z), pt(hi, z));
+    // The dividing fence becomes an exterior edge past the last small court.
+    // Retain the playable gaps. The aerial footprint does not locate the gates.
+    for (left, right, gate, half, end) in [
+        (-424., SEAM, -398.5, 2.5, SHORT_END),
+        (SEAM, -261., -316.5, 2.65, LONG_END),
+    ] {
+        for z in [NORTH, end] {
+            edge(pt(left, z), pt(gate - half, z));
+            edge(pt(gate + half, z), pt(right, z));
         }
     }
-    for x in [-424., -372., -261.] {
-        edge(pt(x, 331.), pt(x, 358.));
-        edge(pt(x, 367.), pt(x, 391.));
+    for (x, end) in [(-424., SHORT_END), (SEAM, LONG_END), (-261., LONG_END)] {
+        edge(pt(x, NORTH), pt(x, 358.));
+        edge(pt(x, 367.), pt(x, end));
+    }
+}
+
+// Map and scene must agree on both floor extents and all ten sets of lines.
+fn surfaces(mut draw: impl FnMut(f32, f32, f32, f32, u32)) {
+    for (left, right, end, color) in [
+        (-424., SEAM, SHORT_END, 0x365682),
+        (SEAM, -261., LONG_END, 0x397866),
+    ] {
+        draw(
+            (left + right) * 0.5,
+            (NORTH + end) * 0.5,
+            right - left,
+            end - NORTH,
+            color,
+        );
+    }
+}
+
+fn small_courts(mut draw: impl FnMut(f32, f32, f32, f32, f32, f32, f32)) {
+    for (start, n, pitch, w, d, rise, drop, attack) in [
+        (-418., 3, 10.1, 6.1, 13.4, 1.55, 0.76, 1.98),
+        (-396., 2, 15., 9., 18., 2.32, 1., 3.),
+    ] {
+        for x in [start, start + pitch] {
+            for j in 0..n {
+                let z = NORTH + (j as f32 + 0.5) * (SHORT_END - NORTH) / n as f32;
+                draw(x, z, w, d, rise, drop, attack);
+            }
+        }
     }
 }
 
@@ -365,7 +402,7 @@ fn tennis(s: &mut Scene) {
 }
 pub(super) fn build(s: &mut Scene) {
     tennis(s);
-    s.floor(-316.5, 361., 111., 60., 0.014, 0x397866);
+    surfaces(|x, z, w, d, color| s.floor(x, z, w, d, 0.014, color));
     for z in COURT_ROWS {
         for x in BASKET {
             s.floor(x, z, 15., 28., 0.019, BLUE);
@@ -380,30 +417,20 @@ pub(super) fn build(s: &mut Scene) {
             }
         }
     }
-    s.floor(-398., 361., 52., 60., 0.014, 0x365682);
-    for (start, n, w, d, rise, drop) in [
-        (-418., 3, 6.1, 13.4, 1.55, 0.76),
-        (-396., 2, 9., 18., 2.32, 1.),
-    ] {
-        for i in 0..2 {
-            let x = start + i as f32 * (w + if n == 3 { 4. } else { 6. });
-            for j in 0..n {
-                let z = 331. + (j as f32 + 0.5) * 60. / n as f32;
-                s.floor(x, z, w, d, 0.02, 0x448369);
-                rectangle(s, x, z, w, d, 0.025);
-                for sign in [-1., 1.] {
-                    s.floor(
-                        x,
-                        z + sign * (if n == 3 { 1.98 } else { 3. }),
-                        w,
-                        0.08,
-                        0.025,
-                        PAINT,
-                    );
-                }
-                net(s, x, z, w + 1., rise, drop);
-            }
+    small_courts(|x, z, w, d, rise, drop, attack| {
+        s.floor(x, z, w, d, 0.02, 0x448369);
+        rectangle(s, x, z, w, d, 0.025);
+        for sign in [-1., 1.] {
+            s.floor(x, z + sign * attack, w, 0.08, 0.025, PAINT);
         }
+        net(s, x, z, w + 1., rise, drop);
+    });
+    // Tree crowns line the recessed side. Leave the approach to the south gap open.
+    for (i, x) in [-420., -413., -406., -391., -384., -377.]
+        .into_iter()
+        .enumerate()
+    {
+        s.scaled_tree(x, SHORT_END + 3., i as i32, 0.88);
     }
 }
 pub(super) fn map(mid: Vec2, k: f32) {
@@ -440,22 +467,15 @@ pub(super) fn map(mid: Vec2, k: f32) {
         );
     }
     rows(|x, z, n| stripe(x - approach_length(n), west_entry(z, n), x, 4.24, WALK));
-    let p = mid + pt(-424., 331.) * k;
-    draw_rectangle(p.x, p.y, 163. * k, 60. * k, c(0x397866));
-    for (start, n, w, d) in [(-418., 3, 6.1, 13.4), (-396., 2, 9., 18.)] {
-        for i in 0..2 {
-            let x = start + i as f32 * (w + if n == 3 { 4. } else { 6. });
-            for j in 0..n {
-                let z = 331. + (j as f32 + 0.5) * 60. / n as f32;
-                let a = mid + pt(x - w * 0.5, z - d * 0.5) * k;
-                draw_rectangle(a.x, a.y, w * k, d * k, c(0x365682));
-            }
-        }
-    }
+    let surface = |x, z, w, d, color| {
+        let p = mid + pt(x - w * 0.5, z - d * 0.5) * k;
+        draw_rectangle(p.x, p.y, w * k, d * k, c(color));
+    };
+    surfaces(surface);
+    small_courts(|x, z, w, d, _, _, _| surface(x, z, w, d, 0x448369));
     for z in COURT_ROWS {
         for x in BASKET {
-            let q = mid + pt(x - 7.5, z - 14.) * k;
-            draw_rectangle(q.x, q.y, 15. * k, 28. * k, c(BLUE));
+            surface(x, z, 15., 28., BLUE);
         }
     }
     rows(|west, z, n| {
@@ -522,6 +542,41 @@ pub(crate) fn pitch(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn south_block_has_a_recess_and_an_unbroken_cross_aisle() {
+        let s = world();
+        let solids = s.solids.as_ref().unwrap();
+        // Check both collision systems at the two returns of the step.
+        for p in [pt(-405., 380.), pt(-372., 385.), pt(-345., 391.)] {
+            assert!(!clear(&s.walls, p, 0.25), "missing fence at {p:?}");
+            assert!(
+                solids
+                    .iter()
+                    .any(|b| b.gap(p) < 0.15 && b.top >= 3.95 && b.base <= 0.1)
+            );
+        }
+        // No invisible extension of the west enclosure down to the road.
+        for p in [pt(-405., 391.), pt(-424., 386.), pt(-375., 383.)] {
+            assert!(clear(&s.walls, p, 0.54), "old return at {p:?}");
+        }
+        // Follow the aisle between the back-to-back hoop bases and both nets.
+        let crossing: Vec<_> = solids
+            .iter()
+            .filter(|b| b.top > 0.2 && b.base < 1.9 && b.gap(pt(-342.5, 360.)) < 85.)
+            .collect();
+        for i in 0..=668 {
+            let p = pt(-426. + i as f32 * 0.25, 360.);
+            assert!(clear(&s.walls, p, 0.48), "crossing fence at {p:?}");
+            assert!(
+                !crossing.iter().any(|b| b.gap(p) < 0.48),
+                "blocked at {p:?}"
+            );
+        }
+        for i in 0..=148 {
+            let p = pt(-398.5, 379. + i as f32 * 0.125);
+            assert!(clear(&s.walls, p, 0.7), "south approach at {p:?}");
+        }
+    }
     #[test]
     fn north_walk_and_l_shaped_roof_are_separate() {
         let s = world();

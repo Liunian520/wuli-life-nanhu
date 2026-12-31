@@ -69,10 +69,25 @@ fn arcade(s: &mut Scene, k: f32) {
                     if i < 3 { 5. } else { 3. },
                 );
             }
-            // Deep horizontal brise-soleil on the two upper middle rows.
-            if f == 3 || f == 4 {
-                for y in [lo + 1.12, lo + 2.24] {
-                    band(s, a, b, R + 0.35, R + 1.6, [y, y + 0.124], 0x8b9c99);
+            // Individual blades on the courtyard side only. Their
+            // brackets follow the chord of each bay, not the rear wall.
+            if (2..=4).contains(&f) {
+                let count = [7, 6, 5][f - 2];
+                for j in 0..count {
+                    let y = lo + (hi - lo) * (j as f32 + 0.5) / count as f32;
+                    band(s, a, b, R + 0.22, R + 0.92, [y, y + 0.094], 0xcdcfc8);
+                }
+                let edge = |u| arc_point(u, R + 0.32, 0.);
+                for t in [0.32, 0.68] {
+                    let p = edge(a).lerp(edge(b), t);
+                    s.rod(
+                        p + lo * Vec3::Y,
+                        p + hi * Vec3::Y,
+                        0.038,
+                        0.038,
+                        0xb6bdbb,
+                        4,
+                    );
                 }
             }
             if f == 0 {
@@ -187,6 +202,13 @@ fn pier(s: &mut Scene, k: f32) {
     // window sits above a full-width stone panel, as on the aerial image.
     for side in [-1., 1.] {
         s.cube(x + side * 3.49, 14., front - 0.4, 5.02, 28., 0.8, SAND);
+        elevations::joints(
+            s,
+            vec3(x + side * 3.49, 14., front + 0.018),
+            Vec3::X * 5.0,
+            28.,
+            0xb89d86,
+        );
         s.cube(x + side * 3.49, 0.31, front - 0.38, 5.04, 0.62, 0.88, BASE);
     }
     let slot = |u, y| vec3(x + u, y, front - 0.52);
@@ -207,6 +229,25 @@ fn pier(s: &mut Scene, k: f32) {
     }
     for y in [4.21, 16.96, 20.44] {
         s.cube(x, y, front - 0.19, 2.07, 0.115, 0.68, EDGE);
+    }
+    for (i, glyph) in ["博", "学", "楼"].iter().enumerate() {
+        s.lettering(
+            glyph,
+            vec3(x - k * 4.35, 24.85 - i as f32 * 2.35, front + 0.085),
+            2.1,
+            2.24,
+            0x403c39,
+        );
+    }
+    for dx in [-4.7, 4.7] {
+        s.rod(
+            vec3(x + dx, 28.45, front - 0.54),
+            vec3(x + dx, 31.64, front - 0.54),
+            0.059,
+            0.026,
+            FRAME,
+            5,
+        );
     }
     s.cube(x, 28.09, z, 12.2, 0.22, 15.2, SAND);
     s.floor(x, z, 11.65, 14.5, 28.23, 0xb69b80);
@@ -308,7 +349,41 @@ fn wing(s: &mut Scene, k: f32) {
     block(s, rect(46.8, 49.25, -257., -252.), DECK);
     let (a, b) = span(49.6, 69.2);
     facade(s, pt(a, -241.5), pt(b, -241.5), 5, DECK, 6, Bays::Narrow);
-    stair_slits(s, 71.4 * k, -241.5, 3.18, DECK, 9);
+    // The narrow outer return has a stack of exposed half landings,
+    // distinct from the four ribbon windows of Boxue East.
+    let x = 71.4 * k;
+    s.cube(x, DECK * 0.5, -241.44, 3.38, DECK, 0.12, 0x4c5a5d);
+    s.cube(73.69 * k, DECK * 0.5, -241.11, 1.62, DECK, 0.78, WHITE);
+    s.cube(69.86 * k, DECK * 0.5, -241.12, 0.42, DECK, 0.8, WHITE);
+    for n in 0..10 {
+        let y = n as f32 * DECK / 10.;
+        s.cube(x, y + 0.13, -241.04, 3.09, 0.26, 0.93, WHITE);
+        s.cube(x, y + 0.44, -240.8, 2.88, 0.49, 0.21, TRIM);
+        for dy in [0.82, 1.05] {
+            s.cube(x, y + dy, -240.77, 2.84, 0.056, 0.078, FRAME);
+        }
+        for dx in [-1.15, 0., 1.15] {
+            s.cube(x + dx, y + 0.86, -240.77, 0.064, 0.43, 0.072, FRAME);
+        }
+    }
+    // Thin rails inside the three paired top lights.
+    for j in 0..3 {
+        let cx = k * (49.6 + (j as f32 + 0.5) * (69.2 - 49.6) / 3.);
+        for dy in [0.76, 1.1] {
+            s.cube(cx, DECK * 0.8 + dy, -240.96, 6.05, 0.052, 0.08, 0x819295);
+        }
+        for i in -2..=2 {
+            s.cube(
+                cx + i as f32 * 1.14,
+                DECK * 0.8 + 0.76,
+                -240.96,
+                0.054,
+                0.72,
+                0.067,
+                0x819295,
+            );
+        }
+    }
     let (a, b) = span(26., 71.5);
     facade(s, pt(b, -291.), pt(a, -291.), 5, DECK, 7, Bays::Regular);
     facade(

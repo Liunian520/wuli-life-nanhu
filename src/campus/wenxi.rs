@@ -151,27 +151,34 @@ pub(super) fn build(s: &mut Scene) {
             s.floor(x, z, 4., 0.114, 0.044, LINE);
         }
     }
-    // Transverse gantry visible from the south approach.
+    // Two transverse frames span only the municipal cut. The western
+    // one is about 34 m from the one opposite the supermarket.
+    for x in [-484., -450.] {
+        gantry(s, x);
+    }
+}
+
+fn gantry(s: &mut Scene, x: f32) {
     for z in [NORTH - 0.44, SOUTH + 0.44] {
-        s.cube(-450., 1.69, z, 0.24, 3.36, 0.24, 0xa6adae);
-        s.wall(-450., z, 0.24, 0.24);
+        s.cube(x, 1.69, z, 0.24, 3.36, 0.24, 0xa6adae);
+        s.wall(x, z, 0.24, 0.24);
     }
     for y in [2.98, 3.42] {
-        s.cube(-450., y, Z, 0.24, 0.11, 14.72, 0xb9bebd);
+        s.cube(x, y, Z, 0.24, 0.11, 14.72, 0xb9bebd);
     }
     for j in 0..16 {
         let z = NORTH - 0.31 + j as f32 * 0.89;
         s.rod(
-            vec3(-450., 2.98, z),
-            vec3(-450., 3.42, z + 0.44),
+            vec3(x, 2.98, z),
+            vec3(x, 3.42, z + 0.44),
             0.048,
             0.048,
             0xb6bcbb,
             5,
         );
         s.rod(
-            vec3(-450., 3.42, z + 0.44),
-            vec3(-450., 2.98, z + 0.89),
+            vec3(x, 3.42, z + 0.44),
+            vec3(x, 2.98, z + 0.89),
             0.048,
             0.048,
             0xb6bcbb,

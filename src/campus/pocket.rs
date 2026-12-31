@@ -14,6 +14,13 @@ const RINGS: [(f32, f32); 9] = [
     (-366.8, -142.3),
     (-366.8, -133.9),
 ];
+// A light patch and a fine trace to the east walk are visible before and
+// after resurfacing. They lie north of both colours. No inferred height or use.
+const PATCH: Vec2 = Vec2::new(-268.9, -180.8);
+const RADIUS: f32 = 1.35;
+const TO_BEND: Vec2 = Vec2::new(-261.9, -179.6);
+const TRACE: u32 = 0xb2a482;
+const PALE: u32 = 0xd6c5a6;
 const LINKS: &[&[(f32, f32)]] = &[
     &[
         (-380., -204.),
@@ -151,6 +158,13 @@ fn baseline(s: &mut Scene) {
 }
 pub(super) fn build(s: &mut Scene) {
     baseline(s);
+    let side = (TO_BEND - PATCH).normalize().perp() * 0.32;
+    s.quad(
+        [PATCH - side, TO_BEND - side, TO_BEND + side, PATCH + side].map(|p| xyz(p, 0.019)),
+        c(TRACE),
+        geometry::surface(STONE),
+    );
+    s.oval(PATCH.x, 0.024, PATCH.y, RADIUS, RADIUS, PALE);
     spans(|a, b| {
         let d = (b - a).normalize();
         let offset = d.perp();
@@ -262,6 +276,10 @@ pub(super) const EAST: &[(f32, f32)] = &[
     (-279., -216.),
 ];
 pub(super) fn map(mid: Vec2, k: f32) {
+    let a = mid + PATCH * k;
+    let b = mid + TO_BEND * k;
+    draw_line(a.x, a.y, b.x, b.y, 0.64 * k, c(TRACE));
+    draw_circle(a.x, a.y, RADIUS * k, c(PALE));
     bands(|p, q, _, _| {
         let (a, b) = (mid + p * k, mid + q * k);
         draw_line(a.x, a.y, b.x, b.y, (1.1 * k).max(0.6), c(0xe2d2b5));
@@ -284,14 +302,30 @@ mod tests {
     #[test]
     fn east_lawn_stays_between_the_approach_and_the_bend() {
         let s = world();
+        for j in 0..=30 {
+            let p = PATCH.lerp(TO_BEND, j as f32 / 30.);
+            assert!(clear(&s.walls, p, 0.6));
+            assert!(grade(p) < 0.015);
+        }
+        assert!(EAST.windows(2).any(|pair| {
+            let (a, b) = (Vec2::from(pair[0]), Vec2::from(pair[1]));
+            a.distance(TO_BEND) + b.distance(TO_BEND) - a.distance(b) < 0.01
+        }));
         // Approximate image tie points, not surveyed objects.
-        for p in [pt(-270., -174.), pt(-269., -170.)] {
+        for p in [
+            pt(-270., -174.),
+            pt(-269., -170.),
+            pt(-270.8, -171.2),
+            pt(-269.8, -167.3),
+        ] {
+            assert!(PATCH.distance(p) > RADIUS + 3.);
             assert!(clear(&s.walls, p, 1.5));
             let check = |a: Vec2, b: Vec2| {
                 let d = b - a;
                 let t = ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
                 assert!(p.distance(a + d * t) > 3.);
             };
+            check(PATCH, TO_BEND);
             spans(check);
             bands(|a, b, _, _| check(a, b));
         }

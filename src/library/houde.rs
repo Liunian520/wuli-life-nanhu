@@ -13,12 +13,7 @@ pub(super) const PLANTER: f32 = 14.1;
 pub(super) const COURT: f32 = 20.65;
 const SCRIM: u32 = 0x4b652f;
 const STEP_COUNT: usize = 36;
-pub(crate) const STREET_Z: f32 = 79.8;
-pub(crate) const SCULPTURE_SCALE: f32 = 0.72;
-
-pub(crate) fn sculpture_pos(side: f32) -> Vec2 {
-    pt(CENTER.x + side * 32.4, 78.5)
-}
+const STREET_Z: f32 = 79.8;
 
 pub(crate) const LANTERN_LEVELS: std::ops::RangeInclusive<usize> = 1..=3;
 
@@ -402,13 +397,6 @@ pub fn square(s: &mut Scene) {
             let x = axis + k * (12.6 + j as f32 * 24.);
             details::street_lamp(s, x);
         }
-        // Scenery draws the campus art props. Their pedestals now sit by the
-        // benches instead of obstructing both recessed south entrances.
-        let p = sculpture_pos(k);
-        let w = 2.85 * SCULPTURE_SCALE;
-        let h = 0.9 * SCULPTURE_SCALE;
-        s.wall(p.x, p.y, w, w);
-        s.collider(xyz(p, campus::grade(p) + h * 0.5), vec3(w, h, w));
         // Opposite verge along Ligong Avenue, with a break on the axis for
         // players approaching from the lawn.
         for i in 0..8 {

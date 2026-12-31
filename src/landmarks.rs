@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod gates;
 
 pub const STADIUM: Vec2 = Vec2::new(-374., 541.75);
 pub const TRACK_ANGLE: f32 = -0.212;
@@ -65,12 +66,9 @@ pub fn library_neighbors(s: &mut Scene) {
     central::management_school(s);
     central::east_library_complex(s);
 }
-pub fn gate(s: &mut Scene, p: Vec2) {
+pub fn south_gate(s: &mut Scene) {
+    let p = SOUTH;
     s.origin = xyz(p, 0.);
-    let north = p == GATE;
-    if north {
-        s.yaw = PI * 0.25;
-    }
     let axis = pt(s.yaw.cos(), s.yaw.sin());
     s.floor(0., 0., 58., 29., 0.019, 0xe9deca);
     s.cube(0., 7., 0., 51., 2.31, 3.65, 0xa7a499);
@@ -84,12 +82,9 @@ pub fn gate(s: &mut Scene, p: Vec2) {
         s.wall(col.x, col.y, 5.4, 5.4);
         s.cube(16. * k, 3., 0., 1.6, 6., 4., WHITE_STONE);
         let post = p + axis * 16. * k;
-        s.wall(post.x, post.y, if north { 3.5 } else { 1.7 }, 4.);
+        s.wall(post.x, post.y, 1.7, 4.);
     }
     s.yaw = 0.;
-    if north {
-        s.floor(0., 0., 26., 26., 0.018, 0xe9deca);
-    }
     s.origin = Vec3::ZERO;
 }
 pub(crate) fn transform(world: &mut Scene, mut part: Scene, p: Vec2, scale: Vec3, angle: f32) {
