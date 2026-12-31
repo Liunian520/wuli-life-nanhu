@@ -145,7 +145,9 @@ mod tests {
         let (v, i) = drops(&mut seed, true, FAR);
         assert!(v.len() + NEAR * 4 < 10000 && i.len() + NEAR * 6 < 15000);
         assert!(i.iter().all(|&j| (j as usize) < v.len()));
-        for quad in v.chunks_exact(4) {
+        let (quads, remainder) = v.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        for quad in quads {
             assert!(
                 quad.iter()
                     .all(|x| x.position == quad[0].position && x.color == quad[0].color)
