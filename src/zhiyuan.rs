@@ -8,6 +8,8 @@ pub struct Place {
     pub depth: f32,
     pub angle: f32,
     pub residence: Option<usize>,
+    // Local metres along the facade and out to a walkable destination.
+    forecourt: Vec2,
 }
 const fn place(name: &'static str, x: f32, z: f32, w: f32, d: f32, angle: f32) -> Place {
     Place {
@@ -17,6 +19,7 @@ const fn place(name: &'static str, x: f32, z: f32, w: f32, d: f32, angle: f32) -
         depth: d,
         angle,
         residence: None,
+        forecourt: Vec2::new(0., 6.),
     }
 }
 // A1 has a single footprint, with separate destinations on either side.
@@ -115,8 +118,15 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     a1_half("智园餐厅", -1.),
     place("智园14舍", -354., 27., 51., 18., 0.),
     academic("土建楼西侧", buildings::ACADEMIC[16], WEST),
-    academic(LAB_NAME, buildings::ACADEMIC[21], EAST_END),
-    academic(LAB_NAME, buildings::ACADEMIC[22], SOUTH),
+    // Only the approach moves. The footprint, its map hitbox and yaw stay fixed.
+    Place {
+        forecourt: Vec2::new(18., 6.),
+        ..academic(LAB_NAME, buildings::ACADEMIC[21], EAST_END)
+    },
+    Place {
+        forecourt: Vec2::new(8., 3.4),
+        ..academic(LAB_NAME, buildings::ACADEMIC[22], SOUTH)
+    },
     academic("资环学院", buildings::ACADEMIC[4], SOUTH),
     academic("化工学院", buildings::ACADEMIC[2], SOUTH),
     academic("物力学院", buildings::ACADEMIC[0], SOUTH),
@@ -194,6 +204,10 @@ impl Place {
         self.residence
             .map_or(self.angle, |i| residence::entry(i).yaw)
     }
+    pub fn frontage(self) -> Vec2 {
+        let axis = self.along();
+        self.center + axis * self.forecourt.x + axis.perp() * (self.depth * 0.5)
+    }
     pub fn approach(self) -> Vec2 {
         if let Some(i) = self.residence {
             return residence::entry(i).approach();
@@ -201,7 +215,7 @@ impl Place {
         if self.depth == 0. {
             return self.center;
         }
-        self.center + self.along().perp() * (self.depth * 0.5 + 6.)
+        self.frontage() + self.along().perp() * self.forecourt.y
     }
     pub fn build(self, s: &mut Scene, levels: i32, color: u32) {
         s.origin = xyz(self.center, 0.);

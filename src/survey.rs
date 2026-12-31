@@ -628,6 +628,51 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
                 vec3(211., 8., 289.),
                 0.94,
             ),
+            (
+                "east_slots",
+                vec3(251., 12., 231.),
+                vec3(234., 11., 186.),
+                1.06,
+            ),
+            (
+                "east_apron",
+                vec3(251., 2.1, 145.),
+                vec3(236., 8.1, 156.),
+                1.06,
+            ),
+            (
+                "south_apron",
+                vec3(229., 2.1, 313.),
+                vec3(218., 9.6, 290.),
+                1.09,
+            ),
+            (
+                "short_east",
+                vec3(252., 11., 233.),
+                vec3(236., 9., 258.),
+                1.1,
+            ),
+            (
+                "rear_notch",
+                vec3(177., 7., 151.),
+                vec3(135., 9., 136.),
+                1.04,
+            ),
+            (
+                "rear_end",
+                vec3(192., 6., 137.),
+                vec3(182., 10., 125.),
+                1.21,
+            ),
+            ("drive", vec3(252., 1.65, 200.), vec3(254., 1., 152.), 1.05),
+            ("link", vec3(316., 65., -207.), vec3(298., 0., -267.), 1.07),
+            ("gym_box", vec3(-7., 53., 595.), vec3(-7., 0., 562.), 1.1),
+            (
+                "south_arm",
+                vec3(256., 14., -193.),
+                vec3(254., 0., -157.),
+                1.0,
+            ),
             ("fork", vec3(257., 48., 87.), vec3(213., 0., 87.), 0.99),
             (
                 "rider_turn",
@@ -3111,7 +3156,18 @@ fn roads(folder: &str, scene: &Scene) -> Vec<(String, Camera3D)> {
     commute_routes(folder, scene);
     let mut csv = String::from("kind,x,z,end_x,end_z,width\n");
     for r in &scene.roads {
-        writeln!(csv, "R,{},{},{},{},{}", r.a.x, r.a.y, r.b.x, r.b.y, r.width).unwrap();
+        // Preserve the six-column format. A narrow asphalt drive is not a path.
+        let kind = if r.carriageway && r.width < 7. {
+            "S"
+        } else {
+            "R"
+        };
+        writeln!(
+            csv,
+            "{kind},{},{},{},{},{}",
+            r.a.x, r.a.y, r.b.x, r.b.y, r.width
+        )
+        .unwrap();
     }
     for h in street::HUMPS {
         let half = dir(h.angle).perp() * h.span * 0.5;

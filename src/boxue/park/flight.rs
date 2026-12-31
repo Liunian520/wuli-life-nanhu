@@ -238,7 +238,12 @@ pub(super) fn build(s: &mut Scene) {
         let mut a = world_at(0., -4.);
         for (x, z) in [(2.67, 0.), (2.67, 7.5), (0., 14.)] {
             let b = world_at(x * side, z);
-            s.roads.push(Road { a, b, width: 2.36 });
+            s.roads.push(Road {
+                a,
+                b,
+                width: 2.36,
+                carriageway: false,
+            });
             a = b;
         }
     }
@@ -246,6 +251,7 @@ pub(super) fn build(s: &mut Scene) {
         a: world_at(0., 14.),
         b: world_at(0., END),
         width: 2.36,
+        carriageway: false,
     });
     // Duplicate a station on either side of each rise. The vertical faces
     // and the sloping grass shoulders terminate on the same edge.
