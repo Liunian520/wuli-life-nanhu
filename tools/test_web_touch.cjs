@@ -183,7 +183,7 @@ async function run(browser,origin,host){
       await backMenu();
     };
     await checkGuide(465);
-    await menu(517);
+    await menu(361);
     const dims=await size(),w=Math.max(...dims),h=Math.min(...dims);
     const scale=Math.min((w-28)/846,(h-26)/534,1.28);
     const bookTap=async(x,y)=>{
@@ -191,6 +191,14 @@ async function run(browser,origin,host){
       await page.touchscreen.tap(pt.x,pt.y);await wait(360);
     };
     const guide=game.locator('canvas[data-workshop-guide]');
+    const workshop=game.locator('canvas[data-menu-page="workshop"]');
+    await workshop.waitFor();
+    await bookTap(592,35); // Campus challenges
+    await bookTap(132,272); // Timed campus tour
+    await bookTap(570,430); // Choose mode
+    await game.locator('canvas[data-menu-page="panel"]').waitFor();
+    await backMenu();await workshop.waitFor();
+    await backMenu();await workshop.waitFor(); // Back to packs, not the title.
     await bookTap(226,33);await guide.waitFor();
     await bookTap(304,32);
     // Check both destinations without contacting GitHub or submitting anything.
@@ -215,7 +223,7 @@ async function run(browser,origin,host){
     await backMenu();assert.equal(await guide.count(),0);
     await bookTap(700,35);
     assert(await game.locator('#pad.title').count());
-    await menu(517);await bookTap(430,35);await bookTap(570,430);
+    await menu(361);await bookTap(430,35);await bookTap(570,430);
     await mode('playing');await wait(360);
     await tap('#play [data-code="F2"]');await mode('journal');
     await bookTap(226,33);await guide.waitFor();

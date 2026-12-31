@@ -27,6 +27,60 @@ class BoardTest(unittest.TestCase):
         return self.request("submit", run_uid=uid, idempotency_key=uid, duration_ms=5000,
                             score_value=score)
 
+    def defense(self, waves, kills, flawless, score, duration=12000):
+        uid = self.request("runs")["run_uid"]
+        return self.request("submit", run_uid=uid, idempotency_key=uid, duration_ms=duration,
+                            score_value=score, metadata={"edition": "standard", "cleared": waves,
+                                                         "wave_kills": kills, "flawless": flawless})
+
+    def test_defense_best_rank_and_isolation(self):
+        self.play(1000)
+        self.board = "library_defense"
+        self.assertEqual(self.request("")["total"], 0)
+        self.assertEqual(self.defense(1, 0, 0, 10000)["decision"], "accepted")
+        self.defense(3, 5, 1, 30549)
+        self.assertEqual(self.defense(3, 4, 2, 30499)["decision"], "ignored_not_better")
+        mine = self.request("me")["my_entry"]
+        self.assertEqual(mine["metadata"]["flawless"], 1)
+        self.subject = lb.guest("b"*64)
+        self.defense(3, 5, 2, 30599)
+        self.assertEqual(self.request("me")["rank"], 1)
+        self.assertEqual([r["score_value"] for r in self.request("")["entries"]], [30599, 30549])
+        self.board = "invasion_score"
+        self.assertEqual(self.request("")["total"], 1)
+        self.board = "campus_trial"
+        self.assertEqual(self.request("")["total"], 0)
+
+    def test_defense_requires_realistic_matching_integer_fields_and_one_receipt(self):
+        self.board = "library_defense"
+        for fields in [(0, 0, 0, 0), (1, 13, 0, 11300), (1, 0, 1, 10099),
+                       (2, 0, 1, 20098), (3, True, 0, 30100), (3, -1, 0, 29900),
+                       (20, 85, 0, 208500), (20, 1, 0, 200100), (3, 5, 1, 30549, 5)]:
+            with self.subTest(fields=fields), self.assertRaises(lb.Denied):
+                self.defense(*fields)
+        with self.assertRaises(lb.Denied):
+            self.play(10000)
+        self.assertEqual(self.request("")["total"], 0)
+        uid = self.request("runs")["run_uid"]
+        body = dict(run_uid=uid, idempotency_key=uid, duration_ms=5000, score_value=10000,
+                    metadata=dict(cleared=1, wave_kills=0, flawless=0))
+        once = self.request("submit", **body)
+        self.assertEqual(self.request("submit", **body), once)
+        self.assertEqual(self.request("")["total"], 1)
+        self.board = "invasion_score"
+        with self.assertRaises(lb.Denied):
+            self.request("submit", **body)
+
+    def test_defense_max_wave_and_equal_score_keep_first_result(self):
+        self.board = "library_defense"
+        for elapsed in (601000, 501000):
+            with patch("leaderboard.time.time", return_value=1000):
+                uid = self.request("runs")["run_uid"]
+            with patch("leaderboard.time.time", return_value=1700):
+                self.request("submit", run_uid=uid, idempotency_key=uid, score_value=208499,
+                             duration_ms=elapsed, metadata=dict(cleared=20, wave_kills=84, flawless=19))
+        self.assertEqual(self.request("me")["my_entry"]["duration_ms"], 601000)
+
     def test_identity_best_and_rename_existing_rows(self):
         self.play(1600)
         self.assertEqual(self.play(1200)["decision"], "ignored_not_better")

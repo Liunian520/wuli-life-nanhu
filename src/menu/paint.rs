@@ -607,7 +607,6 @@ impl Menu {
         let name = match self.page {
             About => "关于项目",
             Settings => "游戏设置",
-            Routes => "校园挑战",
             Modes(_) => "选择模式",
             Notice(_, mode) => mode.label(),
             Extraction => LIBRARY_TITLE,
@@ -634,7 +633,6 @@ impl Menu {
                 Extraction => 9,
                 Settings => 2,
                 Guide | Notice(..) => 3,
-                Routes => 1,
                 Leaderboard => 6,
                 Majors => 7,
                 Exit => 4,
@@ -828,8 +826,10 @@ impl Menu {
                 5 => "轻柔模式只减弱镜头晃动，保留车轮和悬挂反馈",
                 6 => "流畅模式关闭动态阴影、水面倒影和实时后视镜",
                 7 => "左右切换 91 / 78 / 67 / 13 FPS，不改变画质",
-                8 => "查看操作说明",
-                9 => "恢复初始设置，保留校园徽章和挑战纪录",
+                8 | 9 if touch => "点按切换时段或天气，本次游戏有效",
+                8 | 9 => "Shift+F4 切换时段    F8 切换天气    本次游戏有效",
+                10 => "查看操作说明",
+                11 => "恢复初始设置，保留校园徽章和挑战纪录",
                 _ => "设置自动保存到本机",
             }
         };
@@ -838,71 +838,16 @@ impl Menu {
         } else {
             c(PALE)
         };
-        l.plate(Rect::new(0., 536., 480., 34.), accent);
-        l.fit(font, hint, pt(14., 560.), l.body() - 1., 454., accent);
-        self.button(l, font, 8, "操作指南", None);
-        self.button(l, font, 9, "恢复默认", None);
-        self.button(l, font, 10, "返回", None);
-    }
-    fn routes(&self, l: &Layout, font: &Font) {
-        l.text(
-            font,
-            "选好路线，再选择游玩模式",
-            2.,
-            183.,
-            l.body(),
-            c(PALE),
-        );
-        for (i, (name, detail)) in [
-            (
-                "图书馆自习",
-                "卓园 1 舍  →  南湖图书馆     /     5 条减速带",
-            ),
-            ("博学楼早八", "卓园 1 舍  →  博学主楼     /     8 条减速带"),
-            ("环校打卡", "博学广场出发     /     计时打卡 7 处地标"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let r = Routes.row(i);
-            let focus = i == self.selected;
-            let col = if focus { c(NAVY) } else { WHITE };
-            l.option(r, focus);
-            let accent = if focus { col } else { c(SUN) };
-            l.text(font, &format!("{:02}", i + 1), 26., r.y + 54., 28., accent);
-            l.line(
-                pt(75., r.y + 18.),
-                pt(75., r.y + 70.),
-                1.5,
-                Color { a: 0.4, ..accent },
-            );
-            l.text(font, name, 96., r.y + 36., 26., col);
-            l.fit(
-                font,
-                detail,
-                pt(96., r.y + 67.),
-                l.body(),
-                444.,
-                if focus { col } else { c(PALE) },
-            );
-            l.chevron(r.w - 34., r.y + 44., 1., accent);
-        }
-        let hint = match self.selected {
-            2 if controls::touch_screen() => "沿金色箭头打卡，点地图改选目标，在更多中结束计时。",
-            2 => "沿金色箭头打卡，按 M 改选目标，按 T 退出计时。",
-            _ => "过带时速不超过 12 km/h，终点金圈内停稳 1 秒。",
-        };
-        l.plate(Rect::new(0., 510., 600., 46.), c(0x79f1c6));
-        l.fit(font, hint, pt(19., 540.), l.body(), 564., c(PALE));
-        self.button(l, font, 3, "返回", None);
+        l.plate(Rect::new(0., 628., 480., 26.), accent);
+        l.fit(font, hint, pt(14., 647.), l.body() - 1., 454., accent);
+        self.button(l, font, 8, &format!("时段    {}", g.hour_label()), None);
+        self.button(l, font, 9, &format!("天气    {}", g.weather.label()), None);
+        self.button(l, font, 10, "操作指南", None);
+        self.button(l, font, 11, "恢复默认", None);
+        self.button(l, font, 12, "返回", None);
     }
     fn modes(&self, l: &Layout, font: &Font, route: Option<usize>) {
-        let activity = match route {
-            Some(0) => "图书馆自习",
-            Some(1) => "博学楼早八",
-            Some(_) => "环校打卡",
-            None => "南湖校区",
-        };
+        let activity = route.map_or("南湖校区", |i| workshop::CAMPUS[i].0);
         l.text(
             font,
             &format!("{activity}    /    本轮游玩规则"),
@@ -982,7 +927,7 @@ impl Menu {
             );
         }
         let hint = if route.is_some() {
-            "两种模式都能完成校园挑战。返回主菜单可重新选择。"
+            "两种模式都能完成校园挑战。返回工坊可重新选择路线。"
         } else {
             "守卫图书馆不损失装备，搜打撤需安全撤离才能带回装备。"
         };
@@ -1030,7 +975,7 @@ impl Menu {
         let orders = match mission {
             Mission::Defend => [
                 ("空降夺馆", "第一波先攻入图书馆，清除馆内奶蛙。"),
-                ("守住入口", "无限波次，每五波迎战首领。"),
+                ("守住入口", "无限波次，每五波有首领，过首波可上榜。"),
                 (
                     "整备阶段",
                     if touch {
@@ -1426,7 +1371,7 @@ impl Menu {
             c(PALE),
         );
         self.button(l, font, 9, "加入守卫队", None);
-        self.button(l, font, 10, "返回", None);
+        self.button(l, font, 12, "返回", None);
     }
     fn update_badge(&self, l: &Layout, font: &Font) {
         let r = update_badge_rect(l);
@@ -1801,7 +1746,7 @@ impl Menu {
         self.button(l, font, 1, "刷新", None);
         let editing = lb.draft.is_some();
         let hint = if lb.next_change.is_empty() {
-            "两榜共用昵称 · 每月可改一次".to_owned()
+            "三榜共用昵称 · 每月可改一次".to_owned()
         } else {
             format!(
                 "可改名时间 {}",
@@ -1862,7 +1807,15 @@ impl Menu {
                 }
                 (lb.error.as_str(), c(0xffb89f), cloud_font)
             } else {
-                ("暂无上榜记录，快来拿下榜首！", c(PALE), font)
+                (
+                    if lb.board == leaderboard::BoardKey::LibraryDefense {
+                        "守住第一波后，主动结算或失败都可上榜"
+                    } else {
+                        "暂无上榜记录，快来拿下榜首！"
+                    },
+                    c(PALE),
+                    font,
+                )
             };
             l.rect(
                 Rect::new(16., 280., 628., 233.),
@@ -1931,6 +1884,9 @@ impl Menu {
                         parts.join(" · ")
                     }
                     leaderboard::BoardKey::CampusTrial => row.vehicle.clone(),
+                    leaderboard::BoardKey::LibraryDefense => {
+                        leaderboard::DefenseScore::detail(row.score_value)
+                    }
                 };
                 if has_cloud_font {
                     flush_cloud_glyphs(&format!("{who}{detail}"));
@@ -1974,7 +1930,7 @@ impl Menu {
             (s, 0x79f1c6)
         } else if lb.has_submit_auth() {
             (
-                format!("当前共 {} 人上榜 · 开局与通关自动同步", lb.total),
+                format!("当前共 {} 人上榜 · 完成对局自动上传", lb.total),
                 0xdcecf1,
             )
         } else {
@@ -2019,7 +1975,17 @@ impl Menu {
                 l.text(font, "Ctrl + V 粘贴", 265., 607., 16., c(PALE));
             }
         } else {
-            self.button(l, font, 3, "本机游客说明", None);
+            self.button(
+                l,
+                font,
+                3,
+                if lb.board == leaderboard::BoardKey::LibraryDefense {
+                    "计分说明"
+                } else {
+                    "本机游客说明"
+                },
+                None,
+            );
         }
         self.button(l, font, 4, if editing { "取消" } else { "返回" }, None);
     }
@@ -2058,35 +2024,21 @@ impl Menu {
         self.heading(&l, font, g, controls.paused_for_focus);
         match self.page {
             Workshop(_) => unreachable!(),
-            Title | Pause => {
-                let items = if self.page == Title {
-                    [
-                        ("开始漫游", 0),
-                        ("校园挑战", 1),
-                        ("云端排行榜", 6),
-                        ("游戏设置", 2),
-                        ("创意工坊", 7),
-                        ("关于项目", 10),
-                        ("退出游戏", 4),
-                    ]
-                } else {
-                    [
-                        ("继续游戏", 0),
-                        ("游戏设置", 2),
-                        ("返回主菜单", 5),
-                        ("", 0),
-                        ("", 0),
-                        ("", 0),
-                        ("", 0),
-                    ]
-                };
-                for (i, (s, id)) in items.iter().take(self.page.count()).enumerate() {
-                    self.button(&l, font, i, s, Some(*id));
+            Title => {
+                for (i, &(_, name, icon)) in TITLE_ROWS[..Title.count()].iter().enumerate() {
+                    self.button(&l, font, i, name, Some(icon));
+                }
+            }
+            Pause => {
+                for (i, (name, icon)) in [("继续游戏", 0), ("游戏设置", 2), ("返回主菜单", 5)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    self.button(&l, font, i, name, Some(icon));
                 }
             }
             About => self.about(&l, font),
             Settings => self.settings(&l, font, g, controls, music),
-            Routes => self.routes(&l, font),
             Modes(route) => self.modes(&l, font, route),
             Notice(_, mode) => self.notice(&l, font, mode),
             Extraction => self.extraction(&l, font, g),

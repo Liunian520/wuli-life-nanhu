@@ -10,7 +10,6 @@ enum Page {
     About,
     Workshop(PlayMode),
     Pause,
-    Routes,
     Modes(Option<usize>),
     Notice(Option<usize>, PlayMode),
     Extraction,
@@ -23,6 +22,18 @@ enum Page {
     Exit,
 }
 use Page::*;
+
+// The final row is native-only. Drawing, hit testing and activation use
+// the same order, including when returning from a nested workshop screen.
+const TITLE_ROWS: [(Page, &str, usize); 6] = [
+    (Modes(None), "开始漫游", 0),
+    (Workshop(PlayMode::Sightseeing), "创意工坊", 7),
+    (Leaderboard, "云端排行榜", 6),
+    (Settings, "游戏设置", 2),
+    (About, "关于项目", 10),
+    (Exit, "退出游戏", 4),
+];
+const WORKSHOP_ROW: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mission {
@@ -45,14 +56,12 @@ fn drop_rect(i: usize) -> Rect {
 impl Page {
     fn count(self) -> usize {
         match self {
-            Title if !cfg!(target_arch = "wasm32") => 7,
-            Title => 6,
+            Title => TITLE_ROWS.len() - usize::from(cfg!(target_arch = "wasm32")),
             About => 3,
             Workshop(_) => 0, // The shared workshop picker handles its own focus and hits.
             Pause => 3,
-            Routes => 4,
             Leaderboard => 5,
-            Settings => 11,
+            Settings => 13,
             Guide => 1,
             Modes(None) => 5,
             Modes(Some(_)) => 3,
@@ -66,7 +75,7 @@ impl Page {
         match self {
             About => 920.,
             Leaderboard => 660.,
-            Modes(_) | Notice(..) | Routes | Guide => 600.,
+            Modes(_) | Notice(..) | Guide => 600.,
             Majors => 504.,
             Update | Extraction => 486.,
             _ => 480.,
@@ -112,9 +121,9 @@ impl Page {
             Update if i == 0 => Rect::new(0., 522., 234., 48.),
             Update if i == 1 => Rect::new(252., 522., 234., 48.),
             Update => Rect::new(0., 582., 234., 48.),
-            Routes if i < 3 => Rect::new(0., 205. + i as f32 * 100., self.width(), 88.),
             Settings if i < 8 => Rect::new(0., 165. + i as f32 * 46., 480., 44.),
-            Settings => Rect::new((i - 8) as f32 * 164., 577., 152., 48.),
+            Settings if i < 10 => Rect::new((i - 8) as f32 * 244., 532., 236., 44.),
+            Settings => Rect::new((i - 10) as f32 * 164., 577., 152., 48.),
             Return | Exit => Rect::new(i as f32 * 224., 411., 212., 54.),
             _ => Rect::new(0., 577., 218., 48.),
         }
@@ -258,9 +267,10 @@ impl Menu {
     fn back(&mut self) {
         match self.page {
             // The guide is nested. Keep the original title/pause caller for Settings.
-            Guide => self.change(Settings, 8),
+            Guide => self.change(Settings, 10),
             Modes(None) => self.change(Title, 0),
-            Modes(Some(route)) => self.change(Routes, route),
+            Modes(Some(_)) => self.change(self.from, 0),
+            Workshop(_) => self.change(Title, WORKSHOP_ROW),
             Extraction => self.change(Modes(None), 3),
             Notice(route, mode) => self.change(
                 Modes(route),
@@ -306,7 +316,7 @@ impl Menu {
         let esc = is_key_pressed(Escape);
         if matches!(self.page, Workshop(_))
             && (esc || is_key_pressed(Backspace))
-            && g.journal.workshop.close_guide()
+            && g.journal.workshop.back_in_picker()
         {
             return Action::Stay;
         }
@@ -373,6 +383,10 @@ impl Menu {
                     };
                     self.change(Workshop(next), 0);
                 }
+                PickerAction::Challenge(i) => {
+                    self.open(Modes(Some(i)));
+                    self.selected = usize::from(mode == PlayMode::Daily);
+                }
                 PickerAction::Start => {
                     g.mode = mode;
                     g.start_workshop();
@@ -384,8 +398,8 @@ impl Menu {
             return Action::Stay;
         }
         if self.page == Title && is_key_pressed(KeyCode::Key7) {
-            self.selected = 4;
-            self.open(Workshop(PlayMode::Sightseeing));
+            self.selected = WORKSHOP_ROW;
+            self.open(TITLE_ROWS[WORKSHOP_ROW].0);
             return Action::Stay;
         }
         if matches!(self.page, Title | Pause) && is_key_pressed(KeyCode::U) {
@@ -598,6 +612,10 @@ impl Menu {
         }
         self.glow = (self.glow + get_frame_time() * 6.).min(1.);
         let confirm = is_key_pressed(Enter) || is_key_pressed(Space) || click && hit.is_some();
+        if self.page == Settings && (8..=9).contains(&self.selected) && (left || right || confirm) {
+            g.change_sky(self.selected == 9, left);
+            return Action::Stay;
+        }
         if self.page == Settings && self.selected < 8 && (left || right || confirm) {
             let delta = if left || (click && pos.x < 350.) {
                 -1
@@ -612,20 +630,17 @@ impl Menu {
         }
         match (self.page, self.selected) {
             (Pause, 0) => return Action::Play,
-            (Title, 0) => self.change(Modes(None), 0),
-            (Title, 1) => self.open(Routes),
-            (Title, 2) => {
-                g.lb.refresh();
-                self.open(Leaderboard);
+            (Title, i) => {
+                let page = TITLE_ROWS[i].0;
+                if page == Leaderboard {
+                    g.lb.refresh();
+                }
+                self.open(page);
             }
-            (Title, 3) | (Pause, 1) => self.open(Settings),
-            (Title, 4) => self.open(Workshop(PlayMode::Sightseeing)),
-            (Title, 5) => self.open(About),
-            (Title, 6) => self.open(Exit),
+            (Pause, 1) => self.open(Settings),
             (About, 0) => update::AboutLink::Profile.open(),
             (About, 1) => update::AboutLink::Repository.open(),
             (Pause, 2) => self.open(Return),
-            (Routes, i @ 0..=2) => self.change(Modes(Some(i)), 0),
             (Modes(None), 2) => {
                 #[cfg(target_arch = "wasm32")]
                 invasion::web_pack::prefetch();
@@ -663,18 +678,13 @@ impl Menu {
                 }
                 g.mode = mode;
                 if let Some(i) = route {
-                    if i == 2 {
-                        g.reset_round(true);
-                        g.say("环校计时   /   集齐七处地标".into());
-                    } else {
-                        g.start_ride(&scene.walls, if i == 0 { 1 } else { 3 });
-                    }
+                    g.start_campus_route(&scene.walls, i);
                 }
                 *hide = false;
                 return Action::Play;
             }
-            (Settings, 8) => self.change(Guide, 0),
-            (Settings, 9) => self.adjust(8, 0, None, g, controls, music),
+            (Settings, 10) => self.change(Guide, 0),
+            (Settings, 11) => self.adjust(8, 0, None, g, controls, music),
             (Update, 0) => match (self.updater.state(), self.updater.download_state()) {
                 (_, update::DownloadState::ReadyToInstall { .. }) => {
                     if self.updater.install_and_restart() {
@@ -716,7 +726,7 @@ impl Menu {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn preview(&mut self, index: usize) -> Option<&'static str> {
+    pub(crate) fn preview(&mut self, index: usize, g: &mut Game) -> Option<&'static str> {
         let (page, file) = *[
             (Title, "title.png"),
             (Modes(None), "modes.png"),
@@ -727,7 +737,7 @@ impl Menu {
             (Majors, "majors.png"),
             (Update, "update.png"),
             (Settings, "settings.png"),
-            (Routes, "routes.png"),
+            (Workshop(PlayMode::Sightseeing), "routes.png"),
             (Guide, "guide.png"),
             (Pause, "pause.png"),
             (Return, "return.png"),
@@ -745,8 +755,10 @@ impl Menu {
             (Extraction, "blade-fit.png"),
             (Extraction, "original.png"),
             (About, "about.png"),
+            (Workshop(PlayMode::Sightseeing), "workshop.png"),
         ]
         .get(index)?;
+        g.journal.workshop.campus = (file == "routes.png").then_some(0);
         self.change(page, 0);
         self.mission = if file == "extraction-loot.png" {
             Mission::Extract
@@ -773,10 +785,36 @@ mod tests {
             update::AboutLink::Profile.url(),
             repo.rsplit_once('/').unwrap().0
         );
-        assert_eq!(Title.at(pt(115., 569.)), Some(5));
+        assert_eq!(Title.at(pt(115., 517.)), Some(4));
+        assert_eq!(TITLE_ROWS[4].0, About);
         assert_eq!(About.at(pt(65., 415.)), Some(0));
         assert_eq!(About.at(pt(480., 580.)), Some(1));
         assert_eq!(About.at(pt(80., 580.)), Some(2));
+    }
+
+    #[test]
+    fn title_has_one_workshop_entry_and_no_challenge_row() {
+        assert_eq!(Title.at(pt(115., 361.)), Some(WORKSHOP_ROW));
+        assert_eq!(TITLE_ROWS[WORKSHOP_ROW].0, Workshop(PlayMode::Sightseeing));
+        assert_eq!(
+            TITLE_ROWS
+                .iter()
+                .filter(|(p, _, _)| matches!(p, Workshop(_)))
+                .count(),
+            1
+        );
+        assert!(TITLE_ROWS.iter().all(|(_, name, _)| *name != "校园挑战"));
+        assert_eq!(TITLE_ROWS[2].0, Leaderboard);
+        assert_eq!(TITLE_ROWS[3].0, Settings);
+        assert_eq!(
+            TITLE_ROWS[Title.count() - 1].0,
+            if cfg!(target_arch = "wasm32") {
+                About
+            } else {
+                Exit
+            }
+        );
+        assert_eq!(Title.at(pt(115., 621.)), None);
     }
 
     #[test]
@@ -789,7 +827,6 @@ mod tests {
             Modes(None),
             Modes(Some(0)),
             Notice(None, PlayMode::Daily),
-            Routes,
             Guide,
             Majors,
             Update,
@@ -864,7 +901,6 @@ mod tests {
             About,
             Pause,
             Guide,
-            Routes,
             Modes(None),
             Modes(Some(1)),
             Notice(None, PlayMode::Invasion),

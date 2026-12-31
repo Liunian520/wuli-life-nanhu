@@ -148,7 +148,7 @@ pub(super) fn hud(r: &Raid, ui: &Hud<'_>, run: &Sortie, d: &Defense) {
     ui.meter(72., 71., 99., 7., hp / 100., color);
     ui.center(&format!("{:.0}%", hp.ceil()), 200., 82., 16., color, 50.);
     let right = l.w - 198.;
-    ui.surface(right, 18., 180., 75.);
+    ui.surface(right, 18., 180., if wave > 1 { 101. } else { 75. });
     ui.icon(Mark::Star, right + 13., 30., 19., SUN);
     ui.line(
         &format!("本局  +{}", run.value),
@@ -158,6 +158,16 @@ pub(super) fn hud(r: &Raid, ui: &Hud<'_>, run: &Sortie, d: &Defense) {
         128.,
         false,
     );
+    if wave > 1 {
+        ui.line(
+            &format!("守馆  {} 分", d.score(r.mini_frogs_defeated).points()),
+            pt(right + 16., 103.),
+            16.,
+            MINT,
+            154.,
+            false,
+        );
+    }
     let count = if preparing {
         format!("击败 {}", r.mini_frogs_defeated)
     } else {

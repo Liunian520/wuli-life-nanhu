@@ -105,7 +105,12 @@ pub(super) fn build(s: &mut Scene) {
     for (x, z, yaw) in DECALS {
         for side in [-1., 1.] {
             let d = dir(yaw) * side;
-            symbol(s, pt(x, z) + d.perp() * 3.32, d);
+            let offset = if (x, z) == (161., 87.) {
+                dividers::CYCLE
+            } else {
+                3.32
+            };
+            symbol(s, pt(x, z) + d.perp() * offset, d);
         }
     }
 }

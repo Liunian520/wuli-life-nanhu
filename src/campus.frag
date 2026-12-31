@@ -26,6 +26,7 @@ uniform vec4 Player;
 uniform vec4 FootL;
 uniform vec4 FootR;
 uniform float Mood;
+uniform float Weather; // 0 clear, 1 overcast, 2 rain
 uniform vec4 Sun; // xyz points to the sun, y=1. w enables close surface detail.
 uniform float Thermal;
 vec3 thermal_ramp(float h){
@@ -162,7 +163,19 @@ float visibility(vec2 texel,float offset){
  vec2 h=texture2D(Shadow,(texel+.5)/2048.).rg;
  return smoothstep(-.21,.07,P.y+offset-dot(h,vec2(100.,100./255.))+.087);
 }
+// When raining, Shadow holds vertical world heights, not sun projections.
+float uncovered(vec2 texel){
+ float h=dot(texture2D(Shadow,(texel+.5)/2048.).rg,vec2(100.,100./255.));
+ return 1.-step(.12,h)*smoothstep(.15,.55,h-P.y);
+}
+float rainAccess(){
+ vec2 st=(P.xz/1600.+.5)*2048.-.5;
+ vec2 p=floor(st),f=smoothstep(vec2(0.),vec2(1.),fract(st));
+ return mix(mix(uncovered(p),uncovered(p+vec2(1.,0.)),f.x),
+            mix(uncovered(p+vec2(0.,1.)),uncovered(p+vec2(1.)),f.x),f.y);
+}
 float shadowLight(){
+ if(Weather>1.5)return rainAccess();
  // Bilinear PCF avoids inventing tall occluders between roof and pavement.
  vec2 st=lightUv*2048.-.5;
  vec2 p=floor(st), f=fract(st);
@@ -182,6 +195,12 @@ vec3 sky(vec3 ray){
  vec3 zenith=Mood<0.5?vec3(.24,.38,.66):(Mood<1.5?vec3(.19,.48,.82):vec3(.42,.56,.78));
  vec3 cloud_col=Mood<0.5?vec3(1.,.91,.83):(Mood<1.5?vec3(1.,.99,.97):vec3(1.,.93,.96));
  vec3 sun_col=Mood<0.5?vec3(1.,.78,.42):(Mood<1.5?vec3(1.,.94,.76):vec3(1.,.86,.74));
+ if(Mood>2.5){
+    horizon=vec3(.76,.88,.97);zenith=vec3(.11,.46,.84);
+    cloud_col=vec3(.96,.99,1.);sun_col=vec3(1.,.99,.92);
+ }else if(Mood>1.5){
+    horizon=vec3(.99,.865,.77);zenith=vec3(.33,.58,.83);
+ }
  vec3 hue=mix(horizon,zenith,smoothstep(-.06,.56,ray.y));
  vec2 u=ray.xz*35./max(.035,ray.y+.06)+vec2(View.w*.45,0.);
  float f=texture2D(Grain,u/512.).g*.64+texture2D(Grain,u/169.).g*.26
@@ -189,6 +208,13 @@ vec3 sky(vec3 ray){
  float cloud=smoothstep(.46,.69,f)*smoothstep(.02,.16,ray.y);
  vec3 vapour=mix(cloud_col,zenith,.23*smoothstep(.52,.78,f)*(1.-a));
  float halo=.32*pow(a,9.)+.63*pow(a,110.)+pow(a,1600.);
+ if(Weather>.5){
+    float rain=Weather-1.;
+    vec3 edge=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),rain);
+    vec3 top=mix(vec3(.57,.66,.76),vec3(.32,.41,.52),rain);
+    vec3 clouded=mix(edge,top+.26*(f-.37),smoothstep(-.04,.55,ray.y));
+    return clouded+sun_col*(.04+.16*pow(a,4.))*(1.-.45*rain);
+ }
  return mix(hue,vapour,.84*cloud)+sun_col*halo*(1.-.64*cloud);
 }
 // Repeating right angles at the woven end of each green shade.
@@ -252,6 +278,47 @@ vec3 finishLight(vec3 lit,vec3 pigment,vec3 n,vec3 ray,vec3 sun,vec3 key,vec3 fi
  return color;
 }
 
+// One expanding pair of crests per jittered cell. Maximum radius is
+// smaller than the centre margin, so rings never clip at the cell edge.
+// xy perturbs reflection normals, z is the short-lived bright impact.
+vec3 impact(vec2 p,float clock,float blur){
+ vec2 cell=floor(p);
+ vec3 r=fract(cell.xyx*vec3(.1031,.11369,.13787));
+ r+=dot(r,r.yzx+19.19);
+ r=fract((r.xxy+r.yzz)*r.zyx);
+ vec2 d=fract(p)-(.31+.38*r.xy);
+ float age=fract(clock*(1.18+.54*r.y)+r.z);
+ float radius=length(d);
+ float t=radius-(.166+.139*r.x)*age;
+ float width=.011+blur*.75;
+ float crest=(1.-smoothstep(.0,width,abs(t)))-.55*(1.-smoothstep(.0,width,abs(t+.052)));
+ float fade=(.45+.55*r.y)*(1.-smoothstep(.14,.84,age))*(1.-smoothstep(.012,.077,blur));
+ return vec3(d*(crest/max(.005,radius)),max(crest,0.)+.58*(1.-smoothstep(.0,.07,radius+age*.56)))*fade;
+}
+vec3 shower(vec2 p,float dist,vec2 footprint){
+ if(dist>18. || (Sun.w<.5 && dist>8.))return vec3(0.);
+ float blur=.48*max(footprint.x,footprint.y);
+ vec3 a=impact(p*1.15,View.w,blur*1.15);
+ if(Sun.w<.5)return a*(1.-smoothstep(4.,8.,dist));
+ vec3 b=impact(mat2(.96,.72,-.72,.96)*p+31.,View.w+.37,blur*1.2);
+ return (a+b)*(1.-smoothstep(8.,18.,dist));
+}
+// The lake and level paving share one scene reflection. Blur the
+// silhouettes through the water film and use diffuse sky on high terraces.
+vec3 rainReflection(vec3 ray, vec2 wave, float pool){
+ vec3 haze=mix(vec3(.68,.76,.81),vec3(.39,.50,.61),smoothstep(.04,.84,ray.y));
+ if(Player.z<.5 || Thermal>.98 || abs(P.y-.024)>.55)return haze;
+ vec2 st=.5+.5*clip.xy/clip.z*vec2(1.,-1.);
+ vec2 grit=texture2D(Grain,P.xz*vec2(.36,.72)).ba-.5;
+ vec2 ripple=grit*vec2(.006,.038)+wave*vec2(.009,.026);
+ vec2 q=st+ripple*(1.-pool*.48);
+ vec2 blur=vec2(.002,.006)*(1.5-pool);
+ vec3 reflected=texture2D(Reflection,clamp(q,.001,.999)).rgb*.50
+               +texture2D(Reflection,clamp(q+blur,.001,.999)).rgb*.25
+               +texture2D(Reflection,clamp(q-blur,.001,.999)).rgb*.25;
+ float level=1.-smoothstep(.07,.55,abs(P.y-.024));
+ return mix(haze,reflected,(.67+.28*pool)*level);
+}
 void main(){
  float t=ST.z;
  vec3 base=C.rgb;
@@ -414,6 +481,11 @@ void main(){
     float b=texture2D(Grain,across*vec2(.25,1.1)+vec2(.024,-.061)*clock).g-.5;
     float c=sin(across.y*13.+4.*a+clock*2.7+sin(p.x*2.2+clock));
     vec2 slope=vec2(.11*a-.16*b,.25*a+.21*b+.014*c)*(.24+.76*fade);
+    vec3 ripples=vec3(0.);
+    if(Weather>1.5 && shade>.5){
+      ripples=shower(p,dist,footprint);
+      slope+=ripples.xy*.144;
+    }
     vec2 r=p-Player.xy;
     float foam=0.;
     float crest=0.;
@@ -452,7 +524,8 @@ void main(){
     base=mix(bed,reflected,(.25+.64*fresnel)*(.48+.52*smoothstep(-.03,.77,depth)));
     float sun=max(0.,dot(reflect(ray,n),normalize(Sun.xyz)));
     vec3 glint=Mood<.5?vec3(1.,.71,.41):(Mood<1.5?vec3(1.,.96,.84):vec3(1.,.82,.74));
-    base+=glint*(.24*pow(sun,98.)+1.8*pow(sun,870.))*shade;
+    base+=glint*(.24*pow(sun,98.)+1.8*pow(sun,870.))*shade*(Weather>.5?.055:1.);
+    base+=vec3(.60,.78,.86)*ripples.z*.25;
     base+=vec3(.74,.89,.94)*(.045*a+.064*b+.106*crest+.013*c)*fade;
     base=mix(base,vec3(.83,.948,.94),clamp(foam*(.6+grain),0.,.89));
     base=mix(vec3(.39,.35,.26)+.13*grain,base,smoothstep(-.18,.05,depth+.11*grain));
@@ -471,7 +544,7 @@ void main(){
     refl+=.08*broad;
     refl*=.63+.46*delta;
     refl*=1.-.55*jointMask(pane,footprint*vec2(.71,.88),.055)*(1.-smoothstep(48.,155.,dist));
-    float warm_glow=(Mood<0.5?.52:(Mood<1.5?0.:.18))*glassState.y;
+    float warm_glow=(Mood<0.5?.52:(Mood<1.5 || Mood>2.5?0.:.18))*glassState.y;
     base=refl+vec3(.26,.18,.085)*warm_glow;
  }else if(t>9.5 && t<10.5){
     // Fine, low-contrast fibres. Lighting is evaluated once below.
@@ -516,7 +589,7 @@ void main(){
     vec3 reflection=mix(vec3(.22,.32,.30),vec3(.57,.72,.8),smoothstep(-.08,.42,bounce.y+.05*broad));
     float rim=pow(1.-clamp(abs(dot(ray,normalize(N))),0.,1.),3.);
     base=mix(base*(.73+.55*part),reflection,.135+.34*rim+.12*part);
-    float boxue_glow=(Mood<0.5?.56:(Mood<1.5?0.:.18))*lamp*clamp(.5+(q.y-.20)/width.y,0.,1.);
+    float boxue_glow=(Mood<0.5?.56:(Mood<1.5 || Mood>2.5?0.:.18))*lamp*clamp(.5+(q.y-.20)/width.y,0.,1.);
     base+=vec3(.30,.22,.11)*boxue_glow;
     base*=.70+.30*smoothstep(.0,.14,min(q.x,1.-q.x));
     base*=1.-.29*smoothstep(.74,1.,q.y);
@@ -590,7 +663,7 @@ void main(){
     float pane=edge.x*edge.y;
     float glass=(.29+tint*.38)*(.71+.42*smoothstep(-.2,.7,ray.y));
     vec3 interior=vec3(.55,.705,.76)*glass;
-    float dorm_glow=(Mood<0.5?.56:(Mood<1.5?0.:.18))*step(.76,tint);
+    float dorm_glow=(Mood<0.5?.56:(Mood<1.5 || Mood>2.5?0.:.18))*step(.76,tint);
     interior+=vec3(.32,.23,.12)*dorm_glow;
     interior*=.53+.47*smoothstep(.21,.34,q.y);
     float mullion=clamp(.5+(.0175-d.x)/width.x,0.,min(1.,.035/width.x));
@@ -660,6 +733,20 @@ void main(){
     rough=clamp(rough+micro*((map.r-.5)*.22+(map.g-.5)*.16)+.18*recess,.24,.98);
     metal*=mix(1.,.90+.18*map.g,micro);
  }
+ float wet=0.;
+ float pool=0.;
+ vec3 drops=vec3(0.);
+ if(Weather>1.5 && norm.y>.87 && (road || stone) && shade>.01){
+    // Rain darkens porous paving. Only low patches take a smooth film;
+    // retain the joints and keep grass, vertical walls and covered floors dry.
+    wet=shade*smoothstep(.87,.993,norm.y);
+    float relief=.64*texture2D(Grain,p*.026).g+.36*(.5+broad)+.046*grain;
+    pool=smoothstep(.50,.62,relief)*(1.-recess*.74);
+    drops=shower(p,dist,footprint)*wet;
+    base*=1.-wet*(.26+.155*pool);
+    rough=mix(rough,.36-.21*pool,wet);
+    norm=normalize(mix(norm,vec3(0.,1.,0.),wet*pool*.82)+vec3(drops.x,0.,drops.y)*.096);
+ }
  float facing=dot(norm,sunlight);
  float skyWeight=clamp(.5+.5*norm.y,0.,1.);
  float edge=1.-clamp(abs(dot(norm,ray)),0.,1.);
@@ -675,7 +762,7 @@ void main(){
       // Project the receiver as well as the caster on sloped terrain.
       float texel=2.*radius/1024.;
       vec2 origin=floor(Player.xy/texel+.5)*texel;
-      vec2 coord=(p-origin-P.y*Sun.xz)/(2.*radius)+.5;
+      vec2 coord=(p-origin-P.y*(Weather>1.5?vec2(0.):Sun.xz))/(2.*radius)+.5;
       float silhouette=texture2D(Dynamic,coord).r;
       if(dist<40.){
         vec2 d=vec2(.84,.32)/1024.;
@@ -705,11 +792,25 @@ void main(){
  vec3 cool=Mood<.5?vec3(.536,.593,.725):(Mood<1.5?vec3(.585,.673,.79):vec3(.68,.662,.776));
  vec3 key=Mood<.5?vec3(.94,.645,.38):(Mood<1.5?vec3(.721,.61,.45):vec3(.62,.46,.4));
  vec3 warm=Mood<.5?vec3(1.,.765,.521):(Mood<1.5?vec3(1.,.954,.87):vec3(1.,.842,.79));
+ if(Mood>2.5){
+    cool=vec3(.605,.696,.81);key=vec3(.666,.635,.567);warm=vec3(1.,.988,.95);
+ }
+ if(Weather>.5){
+    float rain=Weather-1.;
+    vec3 skyFill=mix(vec3(.772,.821,.888),vec3(.594,.687,.766),rain);
+    // Warm low-angle light still filters through a grey cloud deck.
+    vec3 tint=Mood<.5?vec3(.072,.002,-.036):(Mood<1.5?vec3(.035,.008,-.021):
+              (Mood<2.5?vec3(.052,.013,.014):vec3(-.008,.02,.042)));
+    cool=mix(skyFill,cool,.18)+tint;
+    key*=mix(.42,.26,rain);
+    warm=mix(warm,skyFill,.71);
+    shade=mix(.42,1.,shade);
+ }
  vec3 bounce=mix(vec3(.459,.401,.361),cool,.33+.67*skyWeight);
  float direct=max(0.,facing);
  if(leaf){
     direct=.32+.53*abs(facing);
-    base+=base*vec3(.43,.29,.06)*shade*max(-facing,0.)*max(dot(ray,sunlight),0.);
+    base+=base*vec3(.43,.29,.06)*(Weather>.5?.2:1.)*shade*max(-facing,0.)*max(dot(ray,sunlight),0.);
  }
  vec3 light=bounce+key*shade*direct;
  if(glass || (t>3.5 && t<4.5))light=mix(light,vec3(1.),.56);
@@ -723,11 +824,17 @@ void main(){
     float band=smoothstep(-.16,.38,bounceRay.y);
     vec3 env=mix(vec3(.12,.164,.15),cool*1.12,band);
     result=mix(result,env,mask*(.057+.30*fres)*(.57+.43*shade));
-    result+=warm*mask*shade*direct*(.14*pow(spec,63.)+.68*pow(spec,344.));
+    result+=warm*mask*shade*direct*(Weather>.5?.145:1.)*(.14*pow(spec,63.)+.68*pow(spec,344.));
  }
  if(hard && (Sun.w>.5 || silver || enamel)){
     float amount=silver?.88:(enamel?.64*(1.-paneMask):(road?.34:.49));
-    result=finishLight(result,base,norm,ray,sunlight,warm,cool,shade*(1.-paneMask),rough,metal,amount);
+    result=finishLight(result,base,norm,ray,sunlight,warm,cool,shade*(1.-paneMask)*(Weather>.5?.25:1.),rough,metal,amount);
+ }
+ if(wet>.01){
+    vec3 reflection=rainReflection(reflect(ray,norm),drops.xy,pool);
+    float filmWeight=wet*(.08+.27*pool+(.29+.26*pool)*fres);
+    result=mix(result,reflection,filmWeight);
+    result+=vec3(.64,.78,.89)*drops.z*(.084+.165*pool);
  }
  // Diffuse skylight under the library roof. The exterior shadow map
  // alone would treat this whole court as a closed concrete slab.
@@ -748,6 +855,7 @@ void main(){
  }
  float range=dist*mix(1.,.27,smoothstep(18.,200.,View.y));
  float fog=1.-exp(-.00086*range-.0000026*range*range);
+ if(Weather>.5)fog=1.-exp(-mix(.0016,.0041,Weather-1.)*range-.000004*range*range);
  float sat=Mood<0.5?1.0:(Mood<1.5?1.015:1.0);
  result=mix(vec3(dot(result,vec3(.299,.587,.114))),result,sat);
  // Roll bright stone and paint towards white without clipping a channel.
@@ -755,7 +863,12 @@ void main(){
  vec3 excess=max(result-.76,vec3(0.));
  result=min(result,vec3(.76))+excess/(1.+2.8*excess);
  vec3 fog_col=Mood<0.5?vec3(.91,.78,.75):(Mood<1.5?vec3(.78,.87,.95):vec3(.93,.83,.88));
- fog_col=mix(fog_col,warm,.27*pow(max(dot(ray,sunlight),0.),5.));
+ if(Mood>2.5)fog_col=vec3(.77,.885,.968);
+ if(Weather>.5){
+    fog_col=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),Weather-1.);
+    if(Mood<.5 || (Mood>1.5 && Mood<2.5))fog_col+=vec3(.07,.018,-.024);
+ }
+ fog_col=mix(fog_col,warm,(Weather>.5?.11:.27)*pow(max(dot(ray,sunlight),0.),5.));
  result=mix(result,fog_col,fog);
  if(Thermal>0.001){
   float ruin_crack=Ruin*(.65+.35*smoothstep(.12,.45,abs(pattern.g)));

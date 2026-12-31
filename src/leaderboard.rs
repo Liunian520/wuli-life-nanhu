@@ -17,6 +17,7 @@ const DEFAULT_DISPLAY_NAME: &str = "南湖学子";
 pub enum BoardKey {
     InvasionScore,
     CampusTrial,
+    LibraryDefense,
 }
 
 impl BoardKey {
@@ -24,18 +25,21 @@ impl BoardKey {
         match self {
             Self::InvasionScore => "invasion_score",
             Self::CampusTrial => "campus_trial",
+            Self::LibraryDefense => "library_defense",
         }
     }
     pub fn short_label(self) -> &'static str {
         match self {
             Self::InvasionScore => "奶蛙高分榜",
             Self::CampusTrial => "环校竞速榜",
+            Self::LibraryDefense => "图书馆守卫榜",
         }
     }
     pub fn next(self) -> Self {
         match self {
             Self::InvasionScore => Self::CampusTrial,
-            Self::CampusTrial => Self::InvasionScore,
+            Self::CampusTrial => Self::LibraryDefense,
+            Self::LibraryDefense => Self::InvasionScore,
         }
     }
 }
@@ -74,9 +78,41 @@ pub struct SubmitBanner {
     pub total: u32,
 }
 
+/// The first wave is the assault. Only the subsequent waves can suffer a breach.
+/// The score alone also encodes the breakdown if a cloud list omits metadata.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DefenseScore {
+    pub cleared: u32,
+    pub wave_kills: u32,
+    pub flawless: u32,
+}
+
+impl DefenseScore {
+    pub fn bonus(self) -> i64 {
+        let defended = self.cleared.saturating_sub(1);
+        99 * i64::from(self.flawless.min(defended)) / i64::from(defended.max(1))
+    }
+
+    pub fn points(self) -> i64 {
+        // A partial wave currently has at most 84 enemies. Even a simultaneous
+        // wipe on the last hit must not be worth a completed wave.
+        10_000 * i64::from(self.cleared) + 100 * i64::from(self.wave_kills.min(99)) + self.bonus()
+    }
+
+    pub fn detail(points: i64) -> String {
+        let n = points.max(0);
+        format!(
+            "{} 波 · 再击败 {} · 完美 +{}",
+            n / 10_000,
+            n / 100 % 100,
+            n % 100
+        )
+    }
+}
+
 pub fn format_score(board: BoardKey, score_value: i64) -> String {
     match board {
-        BoardKey::InvasionScore => format!("{score_value} 分"),
+        BoardKey::InvasionScore | BoardKey::LibraryDefense => format!("{score_value} 分"),
         BoardKey::CampusTrial => {
             let secs = (score_value.max(0) as f64) / 1000.0;
             format!("{secs:.2} 秒")
@@ -270,9 +306,16 @@ impl LeaderboardClient {
         }
     }
     pub fn explain_identity(&mut self) {
+        if self.board == BoardKey::LibraryDefense {
+            self.banner(
+                true,
+                "每波 10000 分，未过波每击败 100 分。第二波起完美防守比例 × 99，取整数。",
+            );
+            return;
+        }
         self.banner(
             true,
-            "本机共用一个身份，高分榜保留最高分，竞速榜保留最短时间",
+            "本机三榜共用昵称，奶蛙和守馆保留最高分，竞速保留最短时间",
         );
     }
     pub fn take_toast(&mut self) -> Option<String> {
@@ -287,11 +330,20 @@ impl LeaderboardClient {
         });
     }
     pub fn toggle_board(&mut self) {
-        self.board = self.board.next();
-        self.loading = false;
-        self.entries.clear();
-        self.total = 0;
+        self.select_board(self.board.next());
         self.refresh();
+    }
+    fn select_board(&mut self, board: BoardKey) {
+        if self.board != board {
+            self.view_id += 1;
+            self.board = board;
+            self.loading = false;
+            self.entries.clear();
+            self.my_standing = None;
+            self.status_banner = None;
+            self.error.clear();
+            self.total = 0;
+        }
     }
     pub fn edit_name(&mut self) {
         if self.saving {
@@ -540,6 +592,25 @@ impl LeaderboardClient {
             board: BoardKey::InvasionScore,
             score: score.into(),
             duration_ms,
+            meta,
+        });
+    }
+    pub(crate) fn submit_defense(&mut self, score: DefenseScore, duration_ms: u32) {
+        if score.cleared == 0 {
+            return;
+        }
+        self.select_board(BoardKey::LibraryDefense);
+        let meta = format!(
+            r#"{{"cleared":{},"wave_kills":{},"flawless":{},"edition":{}}}"#,
+            score.cleared,
+            score.wave_kills,
+            score.flawless,
+            json_escape(EDITION)
+        );
+        self.submit(Score {
+            board: BoardKey::LibraryDefense,
+            score: score.points(),
+            duration_ms: duration_ms.max(1),
             meta,
         });
     }
@@ -1560,6 +1631,49 @@ mod tests {
         assert!(c.waiting.is_none() && c.active_run.is_none());
         assert!(parse_submit_json(r#"{"ok":true,"data":{"decision":"rejected"}}"#).is_err());
     }
+    #[test]
+    fn defense_uses_its_own_receipt_and_keeps_the_breakdown_until_registered() {
+        let board = BoardKey::LibraryDefense;
+        assert_eq!(BoardKey::CampusTrial.next(), board);
+        assert_eq!(board.next(), BoardKey::InvasionScore);
+        assert_eq!(board.path(), "/api/v1/app/leaderboards/library_defense");
+        let mut c = LeaderboardClient {
+            device: Some("c".repeat(64)),
+            run_pending: true,
+            run_id: 7,
+            ..Default::default()
+        };
+        c.submit_defense(DefenseScore::default(), 10);
+        assert!(c.waiting.is_none());
+        let score = DefenseScore {
+            cleared: 3,
+            wave_kills: 5,
+            flawless: 1,
+        };
+        c.submit_defense(score, 54000);
+        assert_eq!(c.board, board);
+        let pending = c.waiting.as_ref().unwrap();
+        assert_eq!(
+            (pending.board, pending.score, pending.duration_ms),
+            (board, 30549, 54000)
+        );
+        let meta = parse_json(&pending.meta).unwrap();
+        for (key, val) in [("cleared", 3), ("wave_kills", 5), ("flawless", 1)] {
+            assert_eq!(meta.get(key).and_then(Json::as_i64), Some(val));
+        }
+        c.toggle_board();
+        c.finish(Action::Run(6, board), Err("old receipt".into()));
+        assert!(c.waiting.is_some());
+        c.finish(
+            Action::Run(7, board),
+            ok(r#"{"ok":true,"data":{"run_uid":"guard1"}}"#),
+        );
+        assert!(c.waiting.is_none() && c.active_run.is_none());
+        assert_eq!(c.board, BoardKey::InvasionScore);
+        assert_eq!(format_score(board, 30549), "30549 分");
+        assert_eq!(DefenseScore::detail(30549), "3 波 · 再击败 5 · 完美 +49");
+    }
+
     #[test]
     fn only_save_a_confirmed_rename_and_keep_cooldown_across_boards() {
         let mut c = LeaderboardClient {

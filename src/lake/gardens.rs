@@ -25,6 +25,7 @@ fn verge(s: &mut Scene, a: Vec2, b: Vec2, width: f32, h: f32) {
 
 fn plant(s: &mut Scene, p: Vec2, i: usize, size: f32) {
     if !clear(&s.walls, p, 2.05)
+        || boxue::east_planting_reserved(p)
         || shore(p) > -1.5
         || s.roads.iter().any(|r| {
             let d = r.b - r.a;
@@ -34,7 +35,12 @@ fn plant(s: &mut Scene, p: Vec2, i: usize, size: f32) {
     {
         return;
     }
+    let saved = s.origin.y;
+    if (98. ..=239.).contains(&p.x) && (-206. ..=-89.).contains(&p.y) {
+        s.origin.y = boxue::grade(p);
+    }
     s.scaled_tree(p.x, p.y, [4, 7, 1, 4, 0, 6, 4, 1, 5][i % 9], size);
+    s.origin.y = saved;
 }
 
 fn row(s: &mut Scene, points: &[(f32, f32)], spacing: f32, size: f32) {

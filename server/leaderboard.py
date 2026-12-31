@@ -15,7 +15,7 @@ DB = ROOT / "output" / "nanhu-board.sqlite3"
 DENY = (ROOT / "assets/leaderboard-deny.txt").read_text("utf8").split()
 CN = timezone(timedelta(hours=8))
 PREFIX = "/api/v1/app/leaderboards/"
-ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC"}
+ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC", "library_defense": "DESC"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players(
  subject TEXT PRIMARY KEY, name TEXT NOT NULL, next_change INTEGER NOT NULL DEFAULT 0
@@ -123,6 +123,27 @@ def ranking(db, board, subject=None):
                  metadata=json.loads(meta)) for n, _, name, score, duration, meta in rows]
 
 
+def defense_result(score, duration, meta):
+    """Rebuild scores from completed waves, actual kills and clean defenses."""
+    cleared, kills, flawless = (meta.get(k) for k in ("cleared", "wave_kills", "flawless"))
+    if not all(type(v) is int for v in (cleared, kills, flawless)):
+        raise Denied("守馆数据不完整")
+    if not (1 <= cleared <= 214748 and 0 <= flawless < cleared and
+            0 <= kills <= 12 + 4 * min(cleared - 1, 18)):
+        raise Denied("守馆波次或击败数无效")
+    bonus = 99 * flawless // max(1, cleared - 1)
+    if score != cleared * 10000 + kills * 100 + bonus:
+        raise Denied("守馆分数与波次不符")
+
+    # Conservative lower bound. Even at maximum difficulty the shortest
+    # spawn interval is 0.31 * 0.54 seconds. First spawns are immediate.
+    growing = min(cleared - 1, 18)
+    gaps = growing * (11 + 2 * (growing - 1)) + (cleared - 1 - growing) * 83
+    if duration < 160 * (gaps + max(kills - 1, 0)):
+        raise Denied("守馆用时过短")
+    return dict(cleared=cleared, wave_kills=kills, flawless=flawless)
+
+
 def submit(db, board, subject, payload, now):
     uid = payload.get("run_uid")
     if not isinstance(uid, str) or uid != payload.get("idempotency_key"):
@@ -141,7 +162,7 @@ def submit(db, board, subject, payload, now):
     meta = payload.get("metadata", {})
     if not isinstance(meta, dict):
         raise Denied("对局信息无效")
-    clean = {}
+    clean = defense_result(score, duration, meta) if board == "library_defense" else {}
     for key in ("grade", "major", "vehicle"):
         value = meta.get(key)
         if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9一-鿿 +·-]{1,24}", value):
@@ -151,7 +172,7 @@ def submit(db, board, subject, payload, now):
     integrity = meta.get("integrity_pct")
     if type(integrity) is int and 0 <= integrity <= 100:
         clean["integrity_pct"] = integrity
-    op = ">" if board == "invasion_score" else "<"
+    op = ">" if ORDERS[board] == "DESC" else "<"
     changed = db.execute(f"""INSERT INTO best VALUES(?,?,?,?,?,?)
         ON CONFLICT(board,subject) DO UPDATE SET score=excluded.score, duration=excluded.duration,
         achieved=excluded.achieved, metadata=excluded.metadata WHERE excluded.score {op} best.score""",
@@ -214,6 +235,9 @@ def app(env, respond):
     path, method = env["PATH_INFO"], env["REQUEST_METHOD"]
     files = {
         "/": ("text/html; charset=utf-8", ROOT/"web/index.html"),
+        "/touch.css": ("text/css", ROOT/"web/touch.css"),
+        "/touch.js": ("text/javascript", ROOT/"web/touch.js"),
+        "/delivery.js": ("text/javascript", ROOT/"web/delivery.js"),
         "/controls.js": ("text/javascript", ROOT/"web/controls.js"),
         "/mq_js_bundle.js": ("text/javascript", ROOT/"web/mq_js_bundle.js"),
         "/nanhu.wasm": ("application/wasm", ROOT/"target/wasm32-unknown-unknown/release/nanhu.wasm"),

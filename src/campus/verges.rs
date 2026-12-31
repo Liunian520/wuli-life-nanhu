@@ -558,6 +558,17 @@ impl Verge {
             if landscape::free(s, p, 2.45) {
                 let scale = if self.turf >= 3.5 { 0.88 } else { 0.67 };
                 landscape::tree(s, p, i, scale);
+                if self.along_x && (156. ..215.).contains(&p.x) && (-207. ..-203.).contains(&p.y) {
+                    // The Boxue East pavement has square tree wells. Keep
+                    // their lips within the verge, clear of the tactile strip.
+                    let y = self.cross(w + self.turf * 0.48);
+                    s.floor(p.x, p.y, 1.13, 1.13, y + 0.012, 0x70543e);
+                    for side in [-0.61, 0.61] {
+                        s.cube(p.x + side, y - 0.01, p.y, 0.104, 0.17, 1.32, 0xbeb6a5);
+                        s.cube(p.x, y - 0.01, p.y + side, 1.12, 0.17, 0.104, 0xbeb6a5);
+                    }
+                    s.rod(xyz(p, y), xyz(p, y + 1.08), 0.239, 0.215, 0xd7d3c8, 7);
+                }
             }
             if self.turf >= 3. && (i % 3 != 1 || self.along_x) {
                 let q = self.at(t + 1.9, w + 0.82);
@@ -818,7 +829,9 @@ mod tests {
     #[test]
     fn fast_riders_roll_onto_verges_while_small_wheels_use_the_entrance() {
         let s = world();
-        for x in [139., 188.] {
+        // The same kerb profile west of the library is still exposed.
+        // At 139 the new physical row now intercepts even a fast approach.
+        for x in [-139., 139., 188.] {
             for (car, scooter) in [(false, false), (false, true), (true, false)] {
                 let mut g = Game {
                     p: pt(x, 87.),
@@ -831,9 +844,15 @@ mod tests {
                 };
                 g.nearby_solids(&s);
                 g.vehicle_step(0.55);
-                if x == 139. && scooter {
+                if x == 139. {
+                    assert!(
+                        g.p.y < 90.55 && g.velocity.y <= 0.,
+                        "through rail {:?}",
+                        g.p
+                    );
+                } else if x == -139. && scooter {
                     assert!(g.p.y < 92.5 && g.velocity.y <= 0.);
-                } else if x == 139. {
+                } else if x == -139. {
                     assert!(g.p.y > 93. && g.velocity.y < 20., "{car} {:?}", g.p);
                 } else {
                     assert!(g.p.y > 97.);

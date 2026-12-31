@@ -1,11 +1,12 @@
 //! Journal tab. The same rectangles are used for keyboard, touch and pointer input.
 use super::*;
-use workshop::PACKS;
+use workshop::{CAMPUS, PACKS};
 mod help;
 const PAGE: usize = 4;
-const TAB: Rect = Rect::new(340., 10., 204., 50.);
+const TAB: Rect = Rect::new(336., 10., 178., 50.);
+const CATEGORY: Rect = Rect::new(525., 10., 137., 50.);
 const INVITE: Rect = Rect::new(24., 324., 284., 62.);
-const QUIT: Rect = Rect::new(600., 10., 216., 50.);
+const QUIT: Rect = Rect::new(673., 10., 149., 50.);
 const PREV: Rect = Rect::new(24., 398., 128., 60.);
 const NEXT: Rect = Rect::new(180., 398., 128., 60.);
 const ROUTE: Rect = Rect::new(350., 205., 470., 180.);
@@ -13,6 +14,33 @@ fn row(i: usize) -> Rect {
     Rect::new(24., 88. + i as f32 * 76., 284., 68.)
 }
 impl Paper {
+    fn workshop_row(&self, f: &Font, i: usize, sel: bool, title: &str, detail: &str, status: &str) {
+        let (mint, white, sub, gold) = (0x70dfcb, WHITE_SMOKE, 0xb6cbda, 0xffcf68);
+        let text = |s: &str, x, y, size, n| self.label(f, s, x, y, size, n);
+        let r = row(i);
+        self.rect(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            if sel {
+                0x1d494f
+            } else if r.contains(self.cursor()) {
+                0x2b445a
+            } else {
+                0x193246
+            },
+        );
+        if sel {
+            self.rect(r.x, r.y, 5., r.h, mint);
+            for dy in [-7., 7.] {
+                self.line((282., r.y + 24. + dy), (289., r.y + 24.), 2., mint);
+            }
+        }
+        text(title, 42., r.y + 27., 20., if sel { mint } else { white });
+        text(detail, 42., r.y + 53., 16., sub);
+        text(status, 235., r.y + 53., 15., gold);
+    }
     fn chip(&self, f: &Font, r: Rect, title: &str, color: u32) {
         self.workshop_button(f, r, title, color, (20. * self.s).round().max(1.) as u16);
     }
@@ -59,7 +87,12 @@ impl Game {
         };
         p.chip(f, TAB, caption, 0x70dfcb);
     }
-    pub(super) fn workshop_input(&mut self, p: &Paper, click: bool) -> Option<bool> {
+    pub(super) fn workshop_input(
+        &mut self,
+        p: &Paper,
+        click: bool,
+        walls: &[Block],
+    ) -> Option<bool> {
         use KeyCode::*;
         if !self.workshop_allowed() {
             return None;
@@ -70,11 +103,16 @@ impl Game {
             return Some(false);
         }
         if is_key_pressed(Key7) || hit(TAB) {
+            w.campus = None;
             w.browsing = !w.browsing;
             return Some(false);
         }
         if !w.browsing {
             return None;
+        }
+        if w.campus.is_some() && (is_key_pressed(Backspace) || hit(QUIT)) {
+            w.campus = None;
+            return Some(hit(QUIT));
         }
         let active = w.current().map(|(_, r)| r.pack);
         if is_key_pressed(Backspace) || hit(QUIT) {
@@ -85,8 +123,12 @@ impl Game {
             return Some(true);
         }
         let picked = self.pick_workshop(p, click);
-        if picked && active != Some(self.journal.workshop.selected) {
-            self.start_workshop();
+        if picked {
+            if let Some(i) = self.journal.workshop.campus {
+                self.start_campus_route(walls, i);
+            } else if active != Some(self.journal.workshop.selected) {
+                self.start_workshop();
+            }
         }
         Some(picked)
     }
@@ -98,13 +140,14 @@ impl Game {
             return Stay;
         }
         if click && QUIT.contains(p.cursor()) {
+            self.journal.workshop.campus = None;
             return Back;
         }
         if is_key_pressed(KeyCode::Key7) || click && TAB.contains(p.cursor()) {
             return Switch;
         }
         if self.pick_workshop(&p, click) {
-            Start
+            self.journal.workshop.campus.map_or(Start, Challenge)
         } else {
             Stay
         }
@@ -113,6 +156,24 @@ impl Game {
         use KeyCode::*;
         let hit = |r: Rect| click && r.contains(p.cursor());
         let w = &mut self.journal.workshop;
+        if is_key_pressed(Key5) || hit(CATEGORY) {
+            w.campus = if w.campus.is_some() { None } else { Some(0) };
+            return false;
+        }
+        if let Some(i) = w.campus.as_mut() {
+            for (j, key) in [Key1, Key2, Key3].into_iter().enumerate() {
+                if is_key_pressed(key) || hit(row(j)) {
+                    *i = j;
+                }
+            }
+            if is_key_pressed(Up) || is_key_pressed(W) {
+                *i = (*i + CAMPUS.len() - 1) % CAMPUS.len();
+            }
+            if is_key_pressed(Down) || is_key_pressed(S) {
+                *i = (*i + 1) % CAMPUS.len();
+            }
+            return is_key_pressed(Enter) || is_key_pressed(Space) || click && p.button();
+        }
         let page = w.selected / PAGE;
         let pages = PACKS.len().div_ceil(PAGE);
         for (i, key) in [Key1, Key2, Key3, Key4].into_iter().enumerate() {
@@ -143,6 +204,99 @@ impl Game {
         is_key_pressed(Enter) || click && p.button()
     }
 
+    fn campus_panel(&self, p: &Paper, f: &Font, i: usize, launch: bool) {
+        let (gold, mint, sub) = (0xffcf68, 0x70dfcb, 0xb6cbda);
+        let text = |s: &str, x, y, size, n| p.label(f, s, x, y, size, n);
+        for (j, (name, _)) in CAMPUS.iter().enumerate() {
+            // Starting in the journal can use a different residence.
+            let detail = match j {
+                0 if launch => "平稳通学  /  5 条减速带",
+                1 if launch => "平稳通学  /  8 条减速带",
+                0 | 1 => "平稳通学",
+                _ => "环校计时  /  7 处地标",
+            };
+            p.workshop_row(
+                f,
+                j,
+                j == i,
+                name,
+                detail,
+                if self.on_campus_route(j) {
+                    "进行中"
+                } else {
+                    ""
+                },
+            );
+        }
+        let (name, dest) = CAMPUS[i];
+        let touch = controls::touch_screen();
+        let route = match dest {
+            Some(target) if launch => format!("卓园 1 舍  →  {}", STOPS[target].0),
+            Some(target) => format!("宿舍  →  {}", STOPS[target].0),
+            None => "博学广场出发   /   计时打卡 7 处地标".to_owned(),
+        };
+        text(name, 358., 116., 27., WHITE_SMOKE);
+        text(&route, 358., 157., 20., mint);
+        let steps = if dest.is_some() {
+            [
+                "沿导航骑行，留意路上的减速带。",
+                "过带时速不超过 12 km/h。",
+                "到达终点，在金圈内停稳 1 秒。",
+            ]
+        } else {
+            [
+                "沿金色箭头打卡，可自由选择路线。",
+                if touch {
+                    "点地图改选目标。"
+                } else {
+                    "按 M 打开地图，改选目标。"
+                },
+                if touch {
+                    "在更多中结束计时。"
+                } else {
+                    "按 T 退出计时。"
+                },
+            ]
+        };
+        for (j, line) in steps.iter().enumerate() {
+            let y = 189. + j as f32 * 49.;
+            p.rect(358., y, 456., 43., 0x193246);
+            p.rect(358., y, 44., 43., 0x204557);
+            text(&format!("{:02}", j + 1), 371., y + 28., 16., mint);
+            text(line, 416., y + 28., 18., WHITE_SMOKE);
+        }
+        let ongoing = self.on_campus_route(i);
+        let hint = if launch {
+            "选好路线，再选择游玩模式。"
+        } else if ongoing {
+            "返回漫游，继续当前挑战。"
+        } else if dest.is_none() {
+            "开始环校打卡将重开本轮，保留最佳成绩。"
+        } else {
+            "开始挑战会结束当前活动。"
+        };
+        text(hint, 358., 374., 17., sub);
+        let action = if launch {
+            "选择模式"
+        } else if ongoing {
+            "继续挑战"
+        } else {
+            "开始挑战"
+        };
+        p.chip(f, Rect::new(358., 406., 456., 48.), action, gold);
+        text(
+            if touch {
+                "点击左侧选择路线"
+            } else {
+                "上下键选择  /  回车确认"
+            },
+            34.,
+            423.,
+            17.,
+            sub,
+        );
+        p.rect(24., 476., 798., 1., 0x365266);
+    }
     pub(crate) fn draw_workshop_menu(&self, f: &Font, mode: PlayMode) {
         let p = Paper::new();
         p.frame(0xffcf68);
@@ -160,7 +314,25 @@ impl Game {
         let sub = 0xb6cbda;
         let white = WHITE_SMOKE;
         let text = |s: &str, x, y, size, n| p.label(f, s, x, y, size, n);
-        text("创意工坊", 28., 46., 27., white);
+        let campus = w.campus.is_some();
+        text(
+            if campus {
+                "校园挑战"
+            } else {
+                "创意工坊"
+            },
+            28.,
+            46.,
+            27.,
+            white,
+        );
+        let category = match (campus, controls::touch_screen()) {
+            (true, true) => "工坊作品",
+            (true, false) => "5  工坊作品",
+            (false, true) => "校园挑战",
+            (false, false) => "5  校园挑战",
+        };
+        p.chip(f, CATEGORY, category, if campus { mint } else { gold });
         p.chip(
             f,
             help::HELP,
@@ -182,56 +354,29 @@ impl Game {
             QUIT,
             if launch.is_some() {
                 "返回主菜单"
-            } else if active.is_some() {
+            } else if !campus && active.is_some() {
                 "结束工坊活动"
             } else {
                 "返回漫游"
             },
-            if active.is_some() { 0xffac8b } else { 0xb6cbda },
+            if !campus && active.is_some() {
+                0xffac8b
+            } else {
+                0xb6cbda
+            },
         );
         p.rect(24., 67., 798., 1., 0x365266);
+        if let Some(i) = w.campus {
+            self.campus_panel(p, f, i, launch.is_some());
+            return;
+        }
         let page = w.selected / PAGE;
         for (i, pack) in PACKS.iter().enumerate().skip(page * PAGE).take(PAGE) {
-            let r = row(i % PAGE);
-            let sel = i == w.selected;
-            p.rect(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                if sel {
-                    0x1d494f
-                } else if r.contains(p.cursor()) {
-                    0x2b445a
-                } else {
-                    0x193246
-                },
-            );
-            if sel {
-                p.rect(r.x, r.y, 5., r.h, mint);
-                for dy in [-7., 7.] {
-                    p.line((282., r.y + 24. + dy), (289., r.y + 24.), 2., mint);
-                }
-            }
-            text(
-                pack.title,
-                42.,
-                r.y + 27.,
-                20.,
-                if sel { mint } else { white },
-            );
             let timer = if pack.limit == 0 {
                 "自由".to_owned()
             } else {
                 format!("{} 秒", pack.limit)
             };
-            text(
-                &format!("{}  /  {} 站", timer, pack.steps.len()),
-                42.,
-                r.y + 53.,
-                16.,
-                sub,
-            );
             let status = if active == Some(i) {
                 "进行中"
             } else if w.done(i) {
@@ -239,7 +384,14 @@ impl Game {
             } else {
                 ""
             };
-            text(status, 235., r.y + 53., 15., gold);
+            p.workshop_row(
+                f,
+                i % PAGE,
+                i == w.selected,
+                pack.title,
+                &format!("{}  /  {} 站", timer, pack.steps.len()),
+                status,
+            );
         }
         if PACKS.len() < PAGE {
             let r = INVITE;

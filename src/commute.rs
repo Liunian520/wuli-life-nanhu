@@ -138,7 +138,10 @@ pub(super) fn ride(w: &[Block], start: Vec2, dorm: usize, dest: usize) -> Vec<Ve
     }
     if library {
         if east && !axial {
-            v.push(pt(254., 87.));
+            // Pass the westbound side of the dividers, then leave via the
+            // opening at the zebra, before turning in to the library.
+            let z = 87. - campus::dividers::CYCLE;
+            v.extend([pt(254., 87.), pt(244., z), pt(102., z), pt(94., 87.)]);
         } else if dorm >= 39 {
             v.push(pt(-250., 87.));
         }
@@ -147,6 +150,10 @@ pub(super) fn ride(w: &[Block], start: Vec2, dorm: usize, dest: usize) -> Vec<Ve
         if axial {
             v.push(pt(84., -217.));
         } else if east {
+            if !yue_east {
+                let x = 254. + campus::dividers::CYCLE;
+                v.extend([pt(x, 86.), pt(x, -179.)]);
+            }
             v.push(pt(254., -195.));
             v.extend([pt(241., -200.), pt(236., -213.42), pt(84., -217.)]);
         } else if matches!(dorm, 14..=19) {

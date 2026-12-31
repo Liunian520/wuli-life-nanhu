@@ -161,6 +161,9 @@ impl Game {
                 }
             } else {
                 d.wave = 3;
+                d.cleared = 3;
+                d.flawless = 1;
+                d.kills_at_clear = r.mini_frogs_defeated;
                 d.begin();
                 s.value = 3000;
                 d.points = 24;
@@ -193,6 +196,8 @@ impl Game {
                     let d = s.defense.as_mut().unwrap();
                     d.hp = 38.;
                     d.wave = 10;
+                    d.cleared = 10;
+                    d.flawless = 7;
                     d.pending = 0;
                     s.value = 5000;
                     r.mini_frogs.clear();

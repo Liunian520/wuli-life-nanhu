@@ -8,10 +8,13 @@ varying float Ruin;
 uniform sampler2D Leaves;
 uniform float RearPass;
 uniform float Mood;
+uniform float Weather;
 uniform vec4 Sun;
 uniform vec4 View;
 void main(){
  if(RearPass<.5 && (P.y<.026 || (ST.z>3.5 && ST.z<4.5))) discard;
+ // Exclude pavement itself from the rain mirror.
+ if(Weather>1.5 && RearPass<.5 && P.y<.17 && abs(N.y)>.85)discard;
  vec3 base=C.rgb;
  if(ST.z>5.5 && ST.z<6.5){
   vec4 leaf=texture2D(Leaves,ST.xy);
@@ -27,5 +30,10 @@ void main(){
  float direct=max(dot(n,normalize(Sun.xyz)),0.);
  vec3 fill=Mood<.5?vec3(.55,.59,.70):(Mood<1.5?vec3(.61,.68,.77):vec3(.66,.65,.74));
  vec3 key=Mood<.5?vec3(.72,.49,.29):(Mood<1.5?vec3(.56,.50,.40):vec3(.53,.39,.32));
+ if(Mood>2.5){fill=vec3(.62,.71,.81);key=vec3(.56,.55,.51);}
+ if(Weather>.5){
+    fill=mix(vec3(.76,.80,.855),vec3(.565,.66,.74),Weather-1.);
+    key*=Weather>1.5?.24:.42;
+ }
  gl_FragColor=vec4(base*(fill+key*direct),1.);
 }

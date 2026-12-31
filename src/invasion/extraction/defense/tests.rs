@@ -132,6 +132,63 @@ fn launch(r: &mut Raid) {
 }
 
 #[test]
+fn defense_score_prioritizes_clears_then_partial_kills_then_clean_waves() {
+    let mut d = Defense::new();
+    assert_eq!(d.score(12).points(), 0);
+    d.reward(12);
+    assert_eq!(d.score(12).points(), 10000);
+    d.begin();
+    assert_eq!(d.score(17).points(), 10500);
+    d.breached = true;
+    d.hp = 100.; // A later repair does not erase a capture.
+    d.reward(24);
+    assert_eq!(d.score(24).points(), 20000);
+    d.begin();
+    assert!(!d.breached);
+    d.reward(40);
+    assert_eq!(d.score(40).points(), 30049);
+    d.begin();
+    assert_eq!(d.score(45).points(), 30549);
+    d.flawless = 2;
+    assert_eq!(d.score(44).points(), 30499);
+    assert_eq!(d.score(45).points(), 30599);
+    for wave in [2, 3, 5, 20, 200, 10000, u32::MAX] {
+        d.wave = wave;
+        d.cleared = wave - 1;
+        d.flawless = wave - 2;
+        let n = Defense::count_for(wave);
+        assert!(n <= 84);
+        assert!(d.score(40 + n).points() < 10000 * i64::from(wave));
+    }
+}
+
+#[test]
+fn defense_loss_counts_partial_kills_once_and_retry_resets_them() {
+    let (mut g, _) = capture(0);
+    let r = &mut g.raid;
+    launch(r);
+    until(r, |r| !r.mini_frogs.is_empty());
+    assert!(r.damage_mini_frog(0, 9999.));
+    r.life = 0.;
+    tick(r, None);
+    assert!(r.finished());
+    assert_eq!(defense(r).score(r.mini_frogs_defeated).points(), 10100);
+    g.settle_bag();
+    assert_eq!(g.lb.board, leaderboard::BoardKey::LibraryDefense);
+    g.lb.board = leaderboard::BoardKey::CampusTrial;
+    g.settle_bag();
+    assert_eq!(g.lb.board, leaderboard::BoardKey::CampusTrial);
+    g.deploy_defense(0);
+    assert_eq!(
+        defense(&g.raid).score(g.raid.mini_frogs_defeated).points(),
+        0
+    );
+    g.raid.finish_defense(false);
+    g.settle_bag();
+    assert_eq!(g.lb.board, leaderboard::BoardKey::CampusTrial);
+}
+
+#[test]
 fn infinite_waves_preserve_quick_build_and_allow_retirement_after_six() {
     let (mut g, stock) = capture(1);
     let r = &mut g.raid;
@@ -216,6 +273,7 @@ fn infinite_waves_preserve_quick_build_and_allow_retirement_after_six() {
     assert!(!planner(r).command(plan::Action::Cash));
     assert!(planner(r).command(plan::Action::Cash));
     r.finish_defense(true);
+    assert_eq!(defense(r).score(r.mini_frogs_defeated).points(), 60099);
     assert_eq!((r.life, r.armor, run(r).kit.meds), (100., MAX_ARMOR, 5));
     assert_eq!(WEAPONS.map(|k| r.ammo[k.index()]), [724, 122]);
     settled(g, stock, true, 10500);
@@ -330,6 +388,8 @@ fn unguarded_runners_reach_the_collection_and_win_on_their_own() {
     until(r, Raid::finished);
     assert!(r.life > 0.);
     assert_eq!((defense(r).wave, defense(r).hp), (2, 0.));
+    assert!(defense(r).breached);
+    assert_eq!(defense(r).score(r.mini_frogs_defeated).points(), 10000);
     assert!(
         r.mini_frogs
             .iter()

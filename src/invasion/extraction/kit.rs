@@ -36,8 +36,12 @@ impl Game {
         let Some(mut bag) = s.kit.bag.take() else {
             return;
         };
-        if s.defense.is_some() {
+        if let Some(d) = &s.defense {
+            // Cashing out and either loss all pass through the same single-use
+            // kit settlement. A pause, abandoned run or solo sortie cannot post.
             self.extraction_bank = bank;
+            let score = d.score(raid.mini_frogs_defeated);
+            self.lb.submit_defense(score, raid.fight_duration_ms());
             return;
         }
         if !won {

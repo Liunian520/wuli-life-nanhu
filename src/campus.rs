@@ -7,6 +7,7 @@ pub(crate) mod courts;
 pub(crate) use beds::Bed;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use beds::export_beds;
+pub(crate) mod dividers;
 pub(crate) mod features;
 pub(crate) mod labs;
 mod landscape;
@@ -344,6 +345,7 @@ fn grounds(s: &mut Scene) {
                 || roads::on_island(p)
                 || boxue::grade(p) > 0.01
                 || lake::reserved(p)
+                || boxue::east_planting_reserved(p)
                 || in_boxue_court
                 || (p.x.abs() < 9. && (-359. ..-250.).contains(&p.y))
                 || p.distance_squared(viewing_path) < 36.
@@ -468,6 +470,7 @@ pub(crate) fn world_stage_details(s: &mut Scene) {
     grounds(s);
     features::ascent(s);
     roads::finish(s);
+    dividers::build(s);
     furniture(s);
     identity::fixtures(s);
     let mut rng = Seed(235);

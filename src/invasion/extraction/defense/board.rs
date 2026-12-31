@@ -135,7 +135,12 @@ impl Defense {
         );
         if draft {
             ui.center(
-                &format!("第 {} 波完成     /     本局收益  +{}", self.wave, value),
+                &format!(
+                    "守住 {} 波    {} 分    本局收益  +{}",
+                    self.cleared,
+                    self.score(self.kills_at_clear).points(),
+                    value
+                ),
                 x,
                 y - 177.,
                 19.,
@@ -144,7 +149,7 @@ impl Defense {
             );
             ui.center("选择本局强化", x, y - 123., 37., PAPER, 560.);
             ui.center(
-                "每波选择一项，随后进入自由建造",
+                "从第二波起，整波控制权未减少计为完美防守",
                 x,
                 y + 144.,
                 18.,
@@ -217,7 +222,12 @@ impl Defense {
                 false,
             );
             ui.line(
-                &format!("预计 {} 只    本局 +{}", Self::count_for(wave), value),
+                &format!(
+                    "{} 只   {} 分   收益 +{}",
+                    Self::count_for(wave),
+                    self.score(self.kills_at_clear).points(),
+                    value
+                ),
                 pt(a + 18., 116.),
                 16.,
                 SUN,

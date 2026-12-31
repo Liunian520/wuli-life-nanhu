@@ -329,6 +329,39 @@ fn border(s: &mut Scene, r: f32, w: f32, h: f32, tint: u32, petals: usize) {
         }
     }
 }
+// Blue circular arrows on the lawn, facing traffic arriving from the north.
+fn east_roundabout_sign(s: &mut Scene, inner: f32) {
+    let base = vec3(-1.28, 0.055, -inner + 0.89);
+    let center = base + Vec3::Y * 1.97;
+    s.rod(base, center, 0.041, 0.041, 0xb0b5b8, 7);
+    s.rod(center, center - Vec3::Z * 0.05, 0.41, 0.41, 0xd4d6cf, 24);
+    let point = |a: f32, r: f32, d: f32| center + vec3(-a.cos() * r, a.sin() * r, d);
+    for i in 0..24 {
+        let a = i as f32 * TAU / 24.;
+        let b = (i + 1) as f32 * TAU / 24.;
+        for (d, col) in [(-0.05, 0x2154a9), (0., 0x9b9f9e)] {
+            let m = point(0., 0., d);
+            s.face([m, point(a, 0.41, d), point(b, 0.41, d), m], c(col));
+        }
+    }
+    let white = c(0xf5f5ed);
+    let ink = |a, r| point(a, r, -0.058);
+    for i in 0..3 {
+        let start = i as f32 * TAU / 3. + 0.31;
+        for j in 0..6 {
+            let a = start + j as f32 * 0.22;
+            let b = a + 0.22;
+            s.face(
+                [ink(a, 0.215), ink(a, 0.295), ink(b, 0.295), ink(b, 0.215)],
+                white,
+            );
+        }
+        let a = start + 1.315;
+        let tip = ink(a + 0.47, 0.255);
+        s.face([ink(a, 0.147), ink(a, 0.355), tip, tip], white);
+    }
+}
+
 pub(super) fn island(s: &mut Scene, p: Vec2, inner: f32, bed: Island) {
     s.origin = xyz(p, 0.);
     match bed {
@@ -338,21 +371,31 @@ pub(super) fn island(s: &mut Scene, p: Vec2, inner: f32, bed: Island) {
             s.origin = xyz(p, 0.);
             border(s, inner - 0.4, 0.69, 0.44, 0x45602e, 0);
         }
-        Island::East | Island::North => {
-            let north = matches!(bed, Island::North);
-            let r = inner * if north { 0.52 } else { 0.5 };
+        Island::East => {
+            east_roundabout_sign(s, inner);
+            // Boxue East: low variegated hedge, a dark bed and a clipped
+            // multi-tier crown. Leave the outer lawn around the planting.
+            border(s, inner * 0.68, 0.83, 0.46, 0x9cac3b, 6);
+            border(s, inner * 0.43, 0.96, 0.63, 0x537333, 0);
+            border(s, inner * 0.30, 1.13, 0.76, 0x62323e, 0);
+            for i in 0..6 {
+                let q = dir(i as f32 * TAU / 6.) * (inner * 0.27);
+                s.clipped_crown(xyz(q, 1.13), vec3(0.97, 0.87, 0.97), 0x506d2a);
+            }
+            s.rod(Vec3::ZERO, Vec3::Y * 4.13, 0.155, 0.057, 0x655044, 7);
+            for (i, h) in [1.64, 2.47, 3.4, 4.34].into_iter().enumerate() {
+                let r = 1.39 - i as f32 * 0.205;
+                let q = xyz(dir(i as f32 * 2.4) * 0.49, h);
+                s.rod(Vec3::Y * (h - 0.73), q, 0.085, 0.047, 0x635047, 6);
+                s.clipped_crown(q, vec3(r, 0.32, r), 0x405d27);
+            }
+        }
+        Island::North => {
+            let r = inner * 0.52;
             let w = r * 0.24;
-            let (petals, tint) = if north { (8, 0x863946) } else { (6, 0x809a37) };
-            border(s, r, w, 0.61, tint, petals);
+            border(s, r, w, 0.61, 0x863946, 8);
             border(s, r * 0.74, r * 0.18, 0.84, 0x537930, 0);
-            border(
-                s,
-                r * 0.55,
-                r * 0.14,
-                1.04,
-                if north { 0x652a3a } else { 0x354f25 },
-                0,
-            );
+            border(s, r * 0.55, r * 0.14, 1.04, 0x652a3a, 0);
             s.oval(0., 0.97, 0., r * 0.417, r * 0.417, 0x43572c);
             s.collider(vec3(0., 0.48, 0.), vec3(r * 0.73, 0.96, r * 0.73));
             let mut rng = Seed(3535);

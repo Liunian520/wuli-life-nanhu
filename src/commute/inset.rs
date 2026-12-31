@@ -62,6 +62,7 @@ pub(crate) fn inset(g: &Game, scene: &Scene, font: &Font) {
             if main { 0x657e85 } else { 0x41645e },
         );
     }
+    campus::dividers::runs(|a, b| stroke(a, b, 1.35, 0xece9d9));
     for (p, d) in campus::crosswalks() {
         if p.distance_squared(g.p) < 70. * 70. {
             for i in -3..=3 {

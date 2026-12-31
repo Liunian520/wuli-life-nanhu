@@ -64,6 +64,19 @@ function openGame() {
   await new Promise(setImmediate);
   assert.equal(b.read(run).uid,'ok');
   assert.equal(b.env.nanhu_lb_status(run),0);
+  const result={run_uid:'d1',idempotency_key:'d1',partition_key:'default',score_value:30549,
+    duration_ms:54000,metadata:{cleared:3,wave_kills:5,flawless:1,edition:'standard'}};
+  for(const [suffix,body] of [['/runs',{partition_key:'default'}],['/submit',result],['/me',null],['',null]]){
+    const route='library_defense'+suffix;
+    const id=b.start(route,body);
+    const req=requests.at(-1);
+    assert.equal(req.url,'https://app.liunianai.cn/api/v1/app/leaderboards/'+route);
+    assert.equal(req.options.method ?? 'GET',body?'POST':'GET');
+    if(body)assert.deepEqual(JSON.parse(req.options.body),body);
+    req.resolve({status:200,text:async()=>'{"ok":true}'});
+    await new Promise(setImmediate);
+    assert(b.read(id).ok);
+  }
   Object.defineProperty(b.window,'localStorage',{get(){throw new Error('disabled')}});
   assert.equal(b.device(),'');
   assert.equal(a.device(),key);

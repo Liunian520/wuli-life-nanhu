@@ -50,6 +50,10 @@ struct Runner {
 
 pub(super) struct Defense {
     pub(super) wave: u32,
+    cleared: u32,
+    flawless: u32,
+    breached: bool,
+    kills_at_clear: usize,
     pub(super) hp: f32,
     pub(super) break_time: f32,
     pub(super) points: u32,
@@ -78,6 +82,20 @@ pub(super) fn site(kind: usize, lane: usize) -> Vec2 {
 }
 
 impl Defense {
+    pub(super) fn score(&self, kills: usize) -> leaderboard::DefenseScore {
+        let partial = if self.cleared == 0 || self.wave == self.cleared {
+            0
+        } else {
+            kills
+                .saturating_sub(self.kills_at_clear)
+                .min(Self::count_for(self.wave)) as u32
+        };
+        leaderboard::DefenseScore {
+            cleared: self.cleared,
+            wave_kills: partial,
+            flawless: self.flawless,
+        }
+    }
     pub(crate) fn troop(&self, id: u32) -> Troop {
         self.runners
             .iter()
@@ -93,6 +111,10 @@ impl Defense {
     fn new() -> Self {
         Self {
             wave: 1,
+            cleared: 0,
+            flawless: 0,
+            breached: false,
+            kills_at_clear: 0,
             hp: 100.,
             break_time: 0.,
             points: 0,
@@ -205,6 +227,7 @@ impl Sortie {
 impl Game {
     pub(crate) fn deploy_defense(&mut self, index: usize) {
         self.start_extraction_at(index);
+        self.lb.begin_run(leaderboard::BoardKey::LibraryDefense);
         let r = &mut self.raid;
         r.apply_kit(self.store.defense_bag());
         let s = r.sortie.as_mut().unwrap();

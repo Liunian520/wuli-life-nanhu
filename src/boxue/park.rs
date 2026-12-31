@@ -5,11 +5,18 @@ use super::*;
 use campus::Road;
 use light::Seed;
 
+mod bole;
 mod flight;
 mod meiling;
 mod paving;
 mod sculpture;
 const STOPS: [Vec2; 2] = [Vec2::new(151., -166.), Vec2::new(182., -152.)];
+
+// Generic groves also extend into this park. Keep their full-size trees
+// off the stair, the clipped beds and the young trees on the open slope.
+pub(crate) fn east_planting_reserved(p: Vec2) -> bool {
+    flight::reserved(p) || ((154. ..226.).contains(&p.x) && (-206. ..-180.).contains(&p.y))
+}
 
 fn relief(p: Vec2) -> f32 {
     // Compact ellipses close with zero slope at the kerbs.
@@ -35,6 +42,7 @@ fn relief(p: Vec2) -> f32 {
     hill(142., -169., 43., 36., 5.45)
         + hill(123., -143., 24., 31., 1.85)
         + hill(176., -157., 37., 41., 3.75)
+        + hill(182., -184., 27., 20., 2.62)
         + hill(202., -172., 27., 27., 1.93)
         + hill(148., -127., 34., 28., 1.55)
         + hill(209., -117., 29., 27., 1.1)
@@ -307,7 +315,17 @@ fn plant(s: &mut Scene, start: usize) {
             }
             s.origin.y = height(p) - 0.08;
             let species = [4, 1, 6, 0, 5, 7, 4, 3, 2][i % 9];
-            s.scaled_tree(p.x, p.y, species, 0.6 + seed.unit() * 0.41);
+            let scale = 0.6 + seed.unit() * 0.41;
+            if p.y < -188. && (154. ..217.).contains(&p.x) {
+                if (p.x - 181. - (p.y + 202.) * 0.5).abs() < 1.85 {
+                    s.origin.y = 0.;
+                    continue;
+                }
+                s.scaled_tree(p.x, p.y, species, scale * 0.68);
+                s.rod(xyz(p, 0.), xyz(p, 1.08), 0.244, 0.22, 0xdcd8c7, 7);
+            } else {
+                s.scaled_tree(p.x, p.y, species, scale);
+            }
             s.origin.y = 0.;
         }
     }
@@ -349,6 +367,9 @@ impl Game {
             (pt(154., -162.6), STOPS[0], "博学东楼"),
             (pt(179., -146.), STOPS[1], "博学东楼"),
             (pt(-10., -257.), pt(-6., -276.), "博学主楼"),
+            // Stand left of the axis so the third-person avatar does
+            // not cover the red characters on the right of the planter.
+            (pt(237.6, -195.2), pt(233.7, -191.3), "伯乐山"),
         ];
         let (p, look, name) = views[self.garden_stop];
         self.garden_stop = (self.garden_stop + 1) % views.len();
@@ -390,38 +411,11 @@ pub(crate) fn east_garden(s: &mut Scene) {
     for (i, p) in STOPS.into_iter().enumerate() {
         sculpture::court(s, p, i);
     }
-    for (x, z, a) in [
-        (140., -151., 2.62),
-        (172., -155., 0.6),
-        (125., -108., -0.8),
-        (188., -186., 0.19),
-    ] {
+    for (x, z, a) in [(140., -151., 2.62), (172., -155., 0.6), (125., -108., -0.8)] {
         bench(s, pt(x, z), a);
     }
     plant(s, start);
-    // Looking west at the East Building circle, the opposite bank has
-    // dark purple ground cover below a broken row of clipped green crowns.
-    let mut seed = Seed(975);
-    for row in 0..3 {
-        for i in 0..16 {
-            let p = pt(
-                224. - i as f32 * 2.08,
-                -201. + row as f32 * 2.4 + seed.signed() * 0.56,
-            );
-            if !margin(&s.roads, p, 1.52) || !clear(&s.walls, p, 0.83) {
-                continue;
-            }
-            let color = if i < 9 && row != 2 {
-                0x583646
-            } else {
-                0x557337
-            };
-            s.ball(xyz(p, height(p) + 0.22), vec3(1.54, 0.6, 1.58), color);
-            if (i + 2 * row) % 4 == 1 {
-                s.ball(xyz(p, height(p) + 0.62), vec3(1.27, 1.12, 1.24), 0x709143);
-            }
-        }
-    }
+    bole::verge(s);
     meiling::build(s);
 }
 #[cfg(test)]

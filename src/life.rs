@@ -250,13 +250,13 @@ const RIDES: [(Vec2, Vec2); 7] = [
     (Vec2::new(-471., 83.), Vec2::new(-264., 83.)),
     (Vec2::new(-258., 146.), Vec2::new(-258., 388.)),
     (Vec2::new(-230., 91.), Vec2::new(74., 91.)),
-    (Vec2::new(96., 83.), Vec2::new(331., 83.)),
-    (Vec2::new(257., 51.), Vec2::new(257., 402.)),
+    (Vec2::new(88., 87.), Vec2::new(331., 87.)),
+    (Vec2::new(254., -189.), Vec2::new(254., 402.)),
     (Vec2::new(-77., -198.), Vec2::new(-77., 73.)),
 ];
 const CARS: [(Vec2, Vec2, u32); 2] = [
     (Vec2::new(-445., 87.), Vec2::new(322., 87.), 0x4d6975),
-    (Vec2::new(253., 402.), Vec2::new(253., -182.), 0x8d4e4b),
+    (Vec2::new(254., 402.), Vec2::new(254., -189.), 0x8d4e4b),
 ];
 
 fn along_lane(a: Vec2, b: Vec2, distance: f32) -> (Vec2, f32) {
@@ -267,6 +267,38 @@ fn along_lane(a: Vec2, b: Vec2, distance: f32) -> (Vec2, f32) {
     let d = if reverse { a - b } else { b - a };
     (a.lerp(b, u), d.x.atan2(-d.y))
 }
+// The origin of each protected route lies outside the rows. Ease into
+// the right-hand lane in the open junctions, with no sideways snap on return.
+fn divided_lane(a: Vec2, b: Vec2, distance: f32, offset: f32) -> (Vec2, f32) {
+    let (p, yaw) = along_lane(a, b, distance);
+    let forward = dir(yaw);
+    let right = forward.perp();
+    let shift = |q: Vec2| {
+        let t = if a.x == b.x {
+            ((q.y - a.y.min(b.y)).min(a.y.max(b.y) - q.y) / 12.).clamp(0., 1.)
+        } else {
+            ((q.x - a.x.max(88.)).min(b.x - q.x) / 16.).clamp(0., 1.)
+        };
+        offset * t * t * (3. - 2. * t)
+    };
+    let tangent = forward + right * (shift(p + 0.5 * forward) - shift(p - 0.5 * forward));
+    (p + right * shift(p), tangent.x.atan2(-tangent.y))
+}
+
+fn bike_lane(i: usize, distance: f32) -> (Vec2, f32) {
+    let (a, b) = RIDES[i];
+    if matches!(i, 4 | 5) {
+        divided_lane(a, b, distance, campus::dividers::CYCLE)
+    } else {
+        along_lane(a, b, distance)
+    }
+}
+
+fn car_lane(i: usize, distance: f32) -> (Vec2, f32) {
+    let (a, b, _) = CARS[i];
+    divided_lane(a, b, distance, 1.77)
+}
+
 const DELIVERY_STOPS: [usize; 3] = [20, 22, 25];
 // The courier leaves the lane along the approach, waits at the food shelf,
 // and returns to the lane before moving on to the next residence.
@@ -303,8 +335,7 @@ fn courier(time: f32) -> (Vec2, f32, bool) {
     (stops[0].0, 0., false)
 }
 fn bike_rider(i: usize, time: f32) -> (Vec2, f32) {
-    let (a, b) = RIDES[i];
-    along_lane(a, b, time * (3.5 + (i % 3) as f32 * 0.45) + i as f32 * 31.7)
+    bike_lane(i, time * (3.5 + (i % 3) as f32 * 0.45) + i as f32 * 31.7)
 }
 
 fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waiting: bool) {
@@ -1703,14 +1734,20 @@ mod tests {
                 }
             }
         }
-        for (a, b, r) in RIDES
+        for (id, (a, b, r)) in RIDES
             .map(|(a, b)| (a, b, 0.6))
             .into_iter()
             .chain(CARS.map(|(a, b, _)| (a, b, 1.5)))
+            .enumerate()
         {
             let n = (a.distance(b) * 2.).ceil() as usize;
-            for j in 0..=n {
-                let p = a.lerp(b, j as f32 / n as f32);
+            for j in 0..=2 * n {
+                let distance = a.distance(b) * j as f32 / n as f32;
+                let (p, _) = if id < RIDES.len() {
+                    bike_lane(id, distance)
+                } else {
+                    car_lane(id - RIDES.len(), distance)
+                };
                 if !campus::on_road(&scene, p) || !clear(&scene.walls, p, r) {
                     failures.push(format!("lane {a:?} blocked at {p:?}"));
                     break;

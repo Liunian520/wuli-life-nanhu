@@ -46,7 +46,9 @@ mod survey;
 mod traversal;
 mod tutor;
 mod update;
+mod weather;
 mod wildlife;
+use weather::Weather;
 mod workshop;
 mod zhiyuan;
 use landmarks::{GATE, STADIUM};
@@ -295,6 +297,7 @@ struct Game {
     chase: chase::Chase,
     first_person: bool,
     atmosphere: u8,
+    weather: Weather,
     lite: bool,
     fps_index: u8,
     calm: bool,
@@ -381,6 +384,7 @@ impl Default for Game {
             chase: Default::default(),
             first_person: false,
             atmosphere: 0,
+            weather: Weather::Clear,
             lite: false,
             fps_index: 0,
             calm: false,
@@ -451,12 +455,21 @@ impl Default for Game {
     }
 }
 impl Game {
-    fn cycle_atmosphere(&mut self) {
-        self.atmosphere = (self.atmosphere + 1) % 3;
-        let msg = match self.atmosphere {
-            0 => "光影氛围  /  落日暖霞 (Shift+F4)",
-            1 => "光影氛围  /  晴日午后 (Shift+F4)",
-            _ => "光影氛围  /  樱花晨雾 (Shift+F4)",
+    fn switch_sky(&mut self, weather: bool) {
+        self.change_sky(weather, false);
+        let msg = if weather {
+            match self.weather {
+                Weather::Clear => "天气  /  晴天 (F8)",
+                Weather::Overcast => "天气  /  阴天 (F8)",
+                Weather::Rain => "天气  /  雨天 (F8)",
+            }
+        } else {
+            match self.atmosphere {
+                2 => "时段  /  清晨 (Shift+F4)",
+                3 => "时段  /  正午 (Shift+F4)",
+                1 => "时段  /  午后 (Shift+F4)",
+                _ => "时段  /  黄昏 (Shift+F4)",
+            }
         };
         if self.mode == PlayMode::Invasion {
             self.raid.tell(msg);
@@ -485,6 +498,7 @@ impl Game {
             mode: self.mode,
             trial,
             atmosphere: self.atmosphere,
+            weather: self.weather,
             bike: trial,
             extraction_bank: self.extraction_bank,
             store: self.store,
@@ -840,7 +854,10 @@ impl Game {
         let lighting = is_key_pressed(KeyCode::F4)
             && (invasion || input.down(KeyCode::LeftShift) || input.down(KeyCode::RightShift));
         if lighting {
-            self.cycle_atmosphere();
+            self.switch_sky(false);
+        }
+        if is_key_pressed(KeyCode::F8) {
+            self.switch_sky(true);
         }
         let early_cancel = input.down(KeyCode::W)
             || input.down(KeyCode::S)
@@ -2604,9 +2621,10 @@ async fn main() {
             campus::world_stage_cluster(&mut scene);
         })
         .await;
+    let (atmosphere, weather) = weather::startup(scripted_early);
     let light = loader
         .run("正在烘焙光影与天气…", 2.0, || {
-            light::Light::bake(&scene)
+            light::Light::bake(&scene, atmosphere, weather)
         })
         .await;
     let (
@@ -2633,10 +2651,18 @@ async fn main() {
     // Lazy-loaded only when entering Milk-Frog Invasion Mode (or Invasion/FPS survey shots).
     let mut invasion_vfx: Option<invasion::vfx::VfxAssets> = None;
     let campus_scenery = loader
-        .run("正在唤醒四季景致与飞鸟…", 0.8, scenery::SceneryAssets::new)
+        .run("正在唤醒四季景致与飞鸟…", 0.8, || {
+            scenery::SceneryAssets::new(light.cloud_noise())
+        })
         .await;
-    let mut g = Game::default();
+    let mut g = Game {
+        atmosphere,
+        weather,
+        ..Game::default()
+    };
     let mut frame = 0usize;
+    #[cfg(not(target_arch = "wasm32"))]
+    let weather_survey = has_survey && std::env::args().any(|a| a == "--weather");
     #[cfg(not(target_arch = "wasm32"))]
     let light_survey = has_survey && std::env::args().any(|a| a == "--lighting");
     #[cfg(not(target_arch = "wasm32"))]
@@ -2781,7 +2807,7 @@ async fn main() {
             menu.sync_tabs(&mut g, &mut controls, &mut music, &mut saved);
             #[cfg(not(target_arch = "wasm32"))]
             if menu_preview {
-                let Some(file) = menu.preview(frame / 2) else {
+                let Some(file) = menu.preview(frame / 2, &mut g) else {
                     break;
                 };
                 menu.draw(&font, notice_font.as_ref(), &g, &controls, &music);
@@ -2922,11 +2948,12 @@ async fn main() {
         if light_survey && !shots.is_empty() {
             g.atmosphere = survey::lighting_mood(frame / 2);
         }
-        clear_background(match g.atmosphere {
-            0 => c(0xe8c7be),
-            1 => c(0x89c6e1),
-            _ => c(0xebd2de),
-        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if weather_survey && !shots.is_empty() {
+            (g.atmosphere, g.weather, g.time) = survey::weather_case(frame / 2);
+        }
+        let horizon = light::horizon(g.atmosphere, g.weather);
+        clear_background(horizon);
         #[cfg(not(target_arch = "wasm32"))]
         let player_cam = if contact_survey && !shots.is_empty() {
             if frame.is_multiple_of(2) {
@@ -2958,14 +2985,14 @@ async fn main() {
         };
         set_camera(cam);
         if cam.render_target.is_some() {
-            clear_background(c(0xe8c7be));
+            clear_background(horizon);
         }
         let thermal = if g.mode == PlayMode::Invasion {
             g.raid.ir_blend()
         } else {
             0.0
         };
-        campus_scenery.draw_sky(cam, g.time, g.atmosphere, thermal);
+        campus_scenery.draw_sky(cam, &g, thermal);
         // Limit the command-line quality override to rendering. The menu
         // and preference writer always see the player's actual selection.
         let saved_lite = g.lite;
@@ -2979,11 +3006,12 @@ async fn main() {
         draw_mesh(&dorm_signs);
         draw_mesh(&post_signs);
         draw_mesh(&life_signs);
-        campus_scenery.draw_campus(cam, g.time, g.atmosphere, g.lite, g.calm, thermal);
+        campus_scenery.draw_campus(cam, &g, thermal);
         if g.mode == PlayMode::Invasion && !g.raid.planning() {
             let vfx = invasion_vfx.get_or_insert_with(invasion::vfx::VfxAssets::new);
             vfx.draw_invasion(&g.raid, cam, g.lite, g.eye_view(), light::sun(g.atmosphere));
         }
+        light.draw_rain(cam, &g, thermal);
         g.lite = saved_lite;
         set_default_camera();
         #[cfg(not(target_arch = "wasm32"))]

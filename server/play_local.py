@@ -19,8 +19,8 @@ def main():
     try:
         server = make_server("127.0.0.1", 19792, lb.app)
     except OSError:
-        # Only reuse a service that can serve this local test board.
-        url = "http://127.0.0.1:19792" + lb.PREFIX + "invasion_score"
+        # An older test server may only know the original two boards.
+        url = "http://127.0.0.1:19792" + lb.PREFIX + "library_defense"
         with urllib.request.urlopen(url, timeout=2) as response:
             if not json.load(response).get("ok"):
                 raise SystemExit("Local test port is busy.")

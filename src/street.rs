@@ -690,7 +690,7 @@ pub const POSTS: [Vec2; 8] = [
     Vec2::new(18., 79.),
     Vec2::new(-267., 405.),
     Vec2::new(30., 710.),
-    Vec2::new(413., -402.),
+    Vec2::new(398., -411.),
     Vec2::new(239., 112.),
     Vec2::new(92., 337.),
 ];

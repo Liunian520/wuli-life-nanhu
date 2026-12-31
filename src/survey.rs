@@ -495,6 +495,24 @@ pub fn lighting_mood(index: usize) -> u8 {
     ((index / LIGHT_VIEWS.len()) % 3) as u8
 }
 
+// Three matching cameras per combination, a short repeat for rain motion,
+// then a return to the initial view to catch stale roof/shadow caches.
+const WEATHER_VIEWS: [usize; 3] = [5, 4, 3];
+pub fn weather_case(index: usize) -> (u8, Weather, f32) {
+    let case = match index {
+        36..=38 => 11,
+        39 => 0,
+        _ => index / WEATHER_VIEWS.len(),
+    };
+    let hour = weather::HOURS[case / 3];
+    let sky = Weather::ALL[case % 3];
+    (
+        hour,
+        sky,
+        if matches!(index, 36 | 38) { 16.12 } else { 16. },
+    )
+}
+
 pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
     let Some(folder) = std::env::args().skip_while(|a| a != "--survey").nth(1) else {
         return Vec::new();
@@ -523,6 +541,36 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
             })
             .collect();
     }
+    if std::env::args().any(|a| a == "--weather") {
+        let base = xyz(library::CENTER, library::DECK);
+        return (0..40)
+            .map(|i| {
+                let (name, position, target, fovy) = match i {
+                    36 => LIGHT_VIEWS[4],
+                    37 | 38 => (
+                        "reading",
+                        base + vec3(17.46, 1.64, -8.6),
+                        base + vec3(13.99, 1.39, -3.7),
+                        1.12,
+                    ),
+                    39 => LIGHT_VIEWS[5],
+                    _ => LIGHT_VIEWS[WEATHER_VIEWS[i % 3]],
+                };
+                (
+                    format!("{folder}/weather-{i:02}-{name}.png"),
+                    Camera3D {
+                        position,
+                        target,
+                        fovy,
+                        up: Vec3::Y,
+                        z_near: 0.075,
+                        z_far: 1600.,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    }
     if std::env::args().any(|a| a == "--lighting") {
         return LIGHT_VIEWS
             .into_iter()
@@ -544,6 +592,126 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
                 )
             })
             .collect();
+    }
+    if std::env::args().any(|a| a == "--dividers") {
+        return [
+            (
+                "eastbound",
+                vec3(103., 1.68, 88.3),
+                vec3(127., 1.05, 88.),
+                0.83,
+            ),
+            ("ride", vec3(145., 1.57, 91.32), vec3(159., 1.15, 90.), 0.89),
+            ("turn", vec3(250., 12.5, 97.), vec3(242., 0.22, 82.), 1.03),
+            ("avenue", vec3(255., 1.52, 54.), vec3(254., 1., 32.), 0.89),
+            ("opening", vec3(260., 5., 13.), vec3(254., 0.57, 4.), 0.98),
+            (
+                "post",
+                vec3(258.52, 1.55, -33.),
+                vec3(257., 0.64, -35.3),
+                0.90,
+            ),
+            ("hill", vec3(255.6, 1.6, -155.), vec3(254., 1., -179.), 0.89),
+            (
+                "circle",
+                vec3(265., 18., -195.),
+                vec3(254., 0., -174.),
+                0.96,
+            ),
+            (
+                "gate",
+                vec3(427., 1.62, -410.8),
+                vec3(410., 1.12, -384.),
+                0.84,
+            ),
+            (
+                "entry",
+                vec3(392., 10., -350.),
+                vec3(394., 0.6, -375.),
+                0.99,
+            ),
+        ]
+        .into_iter()
+        .map(|(name, position, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    fovy,
+                    up: Vec3::Y,
+                    z_near: 0.055,
+                    z_far: 1350.,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
+    if std::env::args().any(|a| a == "--bole") {
+        return [
+            (
+                "front",
+                vec3(242., 1.78, -201.),
+                vec3(230., 1.9, -189.),
+                0.93,
+            ),
+            (
+                "stone",
+                vec3(236.8, 1.5, -195.8),
+                vec3(232.9, 1.14, -191.9),
+                0.76,
+            ),
+            (
+                "east",
+                vec3(248., 2.3, -198.),
+                vec3(232., 1.78, -190.),
+                0.77,
+            ),
+            (
+                "landing",
+                vec3(228., 3.42, -192.),
+                vec3(222., 3.78, -178.),
+                0.95,
+            ),
+            (
+                "back",
+                vec3(221., 4.48, -181.),
+                vec3(246., 0.9, -206.),
+                0.98,
+            ),
+            (
+                "circle",
+                vec3(249., 2.12, -231.5),
+                vec3(254., 1.57, -213.),
+                0.69,
+            ),
+            ("bank", vec3(229., 2.03, -213.), vec3(209., 2., -194.), 0.84),
+            (
+                "east-hall",
+                vec3(149., 2., -218.),
+                vec3(152., 3., -189.),
+                0.92,
+            ),
+            ("slope", vec3(186., 2., -214.), vec3(169., 3., -185.), 0.87),
+            ("plan", vec3(240., 69., -222.), vec3(205., 1., -174.), 0.97),
+        ]
+        .into_iter()
+        .map(|(name, position, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position,
+                    target,
+                    fovy,
+                    up: Vec3::Y,
+                    z_near: 0.055,
+                    z_far: 1350.,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
     }
     if std::env::args().any(|a| a == "--science") {
         return [

@@ -234,10 +234,10 @@ impl Paper {
 }
 const WHITE_SMOKE: u32 = 0xf0f6f6;
 impl Game {
-    pub fn journal_input(&mut self, click: bool) -> bool {
+    pub fn journal_input(&mut self, click: bool, walls: &[Block]) -> bool {
         use KeyCode::*;
         let p = Paper::new();
-        if let Some(close) = self.workshop_input(&p, click) {
+        if let Some(close) = self.workshop_input(&p, click, walls) {
             return close;
         }
         let j = &mut self.journal;

@@ -72,8 +72,10 @@ void main() {
 const SKY_FRAG: &str = r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
+uniform sampler2D Noise;
 uniform float Time;
 uniform float Mood;
+uniform float Weather;
 uniform vec3 Sun;
 uniform float Thermal;
 varying vec3 v_dir;
@@ -83,29 +85,45 @@ void main() {
     float v = clamp(0.80 - (asin(clamp(d.y, -1.0, 1.0)) / 1.5707963) * 0.78, 0.02, 0.98);
     vec3 col = texture2D(Texture, vec2(u, v)).rgb;
 
-    float horizon = 1.0 - smoothstep(-0.04, 0.48, d.y);
-    if (Mood > 0.5 && Mood < 1.5) {
-        // Bright azure day: cool zenith, clean white cumulus, softened golden rim.
-        vec3 day_tint = mix(vec3(0.90, 0.98, 1.12), vec3(0.80, 0.94, 1.18), horizon);
-        float luma = dot(col, vec3(0.299, 0.587, 0.114));
-        col = mix(vec3(luma), col, 0.72) * day_tint;
-        col = mix(col, vec3(0.76, 0.89, 0.98), horizon * 0.48);
-        col = mix(col, vec3(0.24, 0.56, 0.90), smoothstep(0.32, 0.95, d.y) * 0.34);
-    } else if (Mood >= 1.5) {
-        // Soft sakura morning: pastel blush-lavender glow across clouds and horizon.
-        vec3 morning = mix(vec3(0.96, 0.90, 1.02), vec3(1.06, 0.88, 0.94), horizon);
-        col = col * morning;
-        col = mix(col, vec3(0.95, 0.83, 0.89), horizon * 0.42);
+    float h=smoothstep(-.04,.66,d.y);
+    float a=max(0.,dot(d,normalize(Sun)));
+    float morning=step(1.5,Mood)*(1.-step(2.5,Mood));
+    float noon=step(2.5,Mood);
+    vec3 rim=mix(vec3(1.,.92,.79),vec3(.96,.99,1.),noon);
+    rim=mix(rim,vec3(1.,.80,.63),morning);
+    // Two wind-driven layers in a tangent plane. Avoid a panorama seam
+    // and preserve smaller billows inside the bright cloud banks.
+    vec2 q=d.xz*.158/max(.14,d.y+.13)-Time*vec2(.0017,.0008);
+    float large=texture2D(Noise,q).g;
+    float small=texture2D(Noise,q*3.43+Time*.0013).g;
+    float optical=.7*large+.30*small;
+    float bank=smoothstep(.456,.64,optical)*smoothstep(.0,.13,d.y);
+    if (Mood>.5) {
+        vec3 horizon=mix(vec3(.89,.91,.93),vec3(.76,.88,.97),noon);
+        vec3 top=mix(vec3(.19,.49,.83),vec3(.11,.46,.84),noon);
+        horizon=mix(horizon,vec3(.99,.865,.77),morning);
+        top=mix(top,vec3(.33,.58,.83),morning);
+        col=mix(horizon,top,pow(h,.68));
+        vec3 vapour=mix(vec3(.82,.875,.94),rim,.45+.55*a);
+        vapour+=.32*(small-.5)+.14*(large-.5);
+        col=mix(col,vapour,.95*bank);
     } else {
-        // Golden sunset: warm amber horizon paired with crisp twilight zenith.
-        col *= mix(vec3(0.96, 0.95, 1.05), vec3(1.06, 0.96, 0.88), horizon);
-        col = mix(col, vec3(0.95, 0.78, 0.70), horizon * 0.24);
+        col*=mix(vec3(1.06,.96,.88),vec3(.96,.95,1.05),h);
+        rim=vec3(1.,.73,.41);
     }
-
-    vec3 sun = normalize(Sun);
-    float a = max(0.0, dot(d, sun));
-    vec3 sun_col = Mood < 0.5 ? vec3(1.0, 0.78, 0.44) : (Mood < 1.5 ? vec3(1.0, 0.95, 0.80) : vec3(1.0, 0.86, 0.78));
-    col += sun_col * (0.26 * pow(a, 10.0) + 0.54 * pow(a, 120.0) + 0.82 * pow(a, 900.0));
+    if (Weather>.5) {
+        float rain=Weather-1.;
+        float strata=clamp(.52+(optical-.50)*2.34,.0,1.);
+        vec3 horizon=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),rain);
+        vec3 low=mix(vec3(.45,.54,.655),vec3(.22,.31,.405),rain);
+        vec3 high=mix(vec3(.92,.95,.96),vec3(.646,.724,.782),rain);
+        vec3 ceiling=mix(low,high,strata);
+        col=mix(horizon,ceiling,smoothstep(-.04,.42,d.y));
+        col+=rim*(.05+.20*pow(a,4.))*(1.-.43*rain);
+        col+=vec3(.07,.018,-.024)*(1.-h)*(morning+1.-step(.5,Mood));
+    } else {
+        col+=rim*(.22*pow(a,9.)+.45*pow(a,86.)+.94*pow(a,1100.))*(1.-bank*.52);
+    }
     if (Thermal > 0.001) {
         float luma = dot(col, vec3(0.299, 0.587, 0.114));
         vec3 sky_th = mix(vec3(0.068, 0.108, 0.220), vec3(0.022, 0.034, 0.100), smoothstep(-0.02, 0.55, d.y));
@@ -150,6 +168,7 @@ const CUTOUT_FRAG: &str = r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
 uniform float Mood;
+uniform float Weather;
 uniform vec3 Sun;
 uniform vec4 View;
 uniform float Thermal;
@@ -168,6 +187,11 @@ void main() {
         : 0.78;
     vec3 cool_s = Mood < 0.5 ? vec3(0.56, 0.54, 0.68) : (Mood < 1.5 ? vec3(0.54, 0.63, 0.76) : vec3(0.62, 0.58, 0.70));
     vec3 warm_s = Mood < 0.5 ? vec3(1.16, 0.98, 0.84) : (Mood < 1.5 ? vec3(1.09, 1.05, 0.99) : vec3(1.10, 1.00, 0.98));
+    if(Mood>2.5){cool_s=vec3(.60,.69,.79); warm_s=vec3(1.11,1.105,1.07);}
+    if(Weather>.5){
+        cool_s=mix(vec3(.67,.73,.79),vec3(.48,.58,.65),Weather-1.);
+        warm_s=mix(vec3(.996,1.,1.),vec3(.795,.86,.885),Weather-1.);
+    }
     vec3 light = mix(cool_s, warm_s, shade);
     vec3 result = base * light;
     float dist = length(v_pos - View.xyz);
@@ -179,6 +203,12 @@ void main() {
     vec3 excess = max(result - 0.76, vec3(0.0));
     result = min(result, vec3(0.76)) + excess / (1.0 + 2.8 * excess);
     vec3 fog_col = Mood < 0.5 ? vec3(0.91, 0.78, 0.75) : (Mood < 1.5 ? vec3(0.78, 0.87, 0.95) : vec3(0.93, 0.83, 0.88));
+    if(Mood>2.5)fog_col=vec3(.77,.885,.968);
+    if(Weather>.5){
+        fog_col=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),Weather-1.);
+        if(Mood<.5 || (Mood>1.5 && Mood<2.5))fog_col+=vec3(.07,.018,-.024);
+        fog=1.-exp(-mix(.0016,.0041,Weather-1.)*range-.000004*range*range);
+    }
     result = mix(result, fog_col, fog);
     if (Thermal > 0.001) {
         float luma = dot(result, vec3(0.299, 0.587, 0.114));
@@ -194,6 +224,7 @@ const BLEND_FRAG: &str = r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
 uniform float Mood;
+uniform float Weather;
 uniform vec4 View;
 uniform float Thermal;
 uniform float Heat;
@@ -207,6 +238,11 @@ void main() {
     if (a < 0.06) discard;
     vec3 cool_s = Mood < 0.5 ? vec3(0.56, 0.54, 0.68) : (Mood < 1.5 ? vec3(0.54, 0.63, 0.76) : vec3(0.62, 0.58, 0.70));
     vec3 warm_s = Mood < 0.5 ? vec3(1.16, 0.98, 0.84) : (Mood < 1.5 ? vec3(1.09, 1.05, 0.99) : vec3(1.10, 1.00, 0.98));
+    if(Mood>2.5){cool_s=vec3(.60,.69,.79); warm_s=vec3(1.11,1.105,1.07);}
+    if(Weather>.5){
+        cool_s=mix(vec3(.67,.73,.79),vec3(.48,.58,.65),Weather-1.);
+        warm_s=mix(vec3(.996,1.,1.),vec3(.795,.86,.885),Weather-1.);
+    }
     vec3 light = mix(cool_s, warm_s, 0.84);
     vec3 result = t.rgb * v_col.rgb * light;
     float dist = length(v_pos - View.xyz);
@@ -218,6 +254,12 @@ void main() {
     vec3 excess = max(result - 0.76, vec3(0.0));
     result = min(result, vec3(0.76)) + excess / (1.0 + 2.8 * excess);
     vec3 fog_col = Mood < 0.5 ? vec3(0.91, 0.78, 0.75) : (Mood < 1.5 ? vec3(0.78, 0.87, 0.95) : vec3(0.93, 0.83, 0.88));
+    if(Mood>2.5)fog_col=vec3(.77,.885,.968);
+    if(Weather>.5){
+        fog_col=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),Weather-1.);
+        if(Mood<.5 || (Mood>1.5 && Mood<2.5))fog_col+=vec3(.07,.018,-.024);
+        fog=1.-exp(-mix(.0016,.0041,Weather-1.)*range-.000004*range*range);
+    }
     result = mix(result, fog_col, fog);
     if (Thermal > 0.001) {
         float luma = dot(result, vec3(0.299, 0.587, 0.114));
@@ -1324,7 +1366,7 @@ pub(crate) struct SceneryAssets {
 }
 
 impl SceneryAssets {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(noise: &Texture2D) -> Self {
         let load = |bytes: &[u8]| {
             let tex = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
             tex.set_filter(FilterMode::Linear);
@@ -1354,14 +1396,16 @@ impl SceneryAssets {
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Weather", UniformType::Float1),
                     UniformDesc::new("Sun", UniformType::Float3),
                     UniformDesc::new("Thermal", UniformType::Float1),
                     UniformDesc::new("CamPos", UniformType::Float3),
                 ],
-                ..Default::default()
+                textures: vec!["Noise".into()],
             },
         )
         .unwrap();
+        sky_mat.set_texture("Noise", noise.clone());
 
         let cutout_mat = load_material(
             ShaderSource::Glsl {
@@ -1378,6 +1422,7 @@ impl SceneryAssets {
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Weather", UniformType::Float1),
                     UniformDesc::new("Sun", UniformType::Float3),
                     UniformDesc::new("View", UniformType::Float4),
                     UniformDesc::new("Thermal", UniformType::Float1),
@@ -1408,6 +1453,7 @@ impl SceneryAssets {
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Weather", UniformType::Float1),
                     UniformDesc::new("View", UniformType::Float4),
                     UniformDesc::new("Thermal", UniformType::Float1),
                     UniformDesc::new("Heat", UniformType::Float1),
@@ -1438,27 +1484,23 @@ impl SceneryAssets {
         }
     }
 
-    pub(crate) fn draw_sky(&self, cam: &Camera3D, time: f32, atmosphere: u8, thermal: f32) {
+    pub(crate) fn draw_sky(&self, cam: &Camera3D, g: &crate::Game, thermal: f32) {
+        let (time, atmosphere) = (g.time, g.atmosphere);
         gl_use_material(&self.sky_mat);
         self.sky_mat.set_uniform("Time", time);
         self.sky_mat
             .set_uniform("Sun", crate::light::sun(atmosphere));
         self.sky_mat.set_uniform("Mood", atmosphere as f32);
+        self.sky_mat.set_uniform("Weather", g.weather.shader());
         self.sky_mat.set_uniform("Thermal", thermal);
         self.sky_mat.set_uniform("CamPos", cam.position);
         draw_mesh(&self.sky_mesh);
         gl_use_default_material();
     }
 
-    pub(crate) fn draw_campus(
-        &self,
-        cam: &Camera3D,
-        time: f32,
-        atmosphere: u8,
-        lite: bool,
-        calm: bool,
-        thermal: f32,
-    ) {
+    pub(crate) fn draw_campus(&self, cam: &Camera3D, g: &crate::Game, thermal: f32) {
+        let (time, atmosphere, lite, calm) = (g.time, g.atmosphere, g.lite, g.calm);
+        let raining = g.weather == crate::Weather::Rain;
         let view = cam.position.extend(time);
         let mood = atmosphere as f32;
         let cull = if lite { CULL_LITE } else { CULL_NORMAL };
@@ -1476,6 +1518,7 @@ impl SceneryAssets {
         self.cutout_mat
             .set_uniform("Sun", crate::light::sun(atmosphere));
         self.cutout_mat.set_uniform("Mood", mood);
+        self.cutout_mat.set_uniform("Weather", g.weather.shader());
         self.cutout_mat.set_uniform("View", view);
         self.cutout_mat.set_uniform("Thermal", thermal);
         self.cutout_mat.set_uniform("Heat", 0.0_f32);
@@ -1503,6 +1546,7 @@ impl SceneryAssets {
             cam_up,
             time,
             calm,
+            raining,
             cull_sq,
             &mut wild_b,
         );
@@ -1513,6 +1557,7 @@ impl SceneryAssets {
         gl_use_material(&self.blend_mat);
         self.blend_mat.set_uniform("Time", time);
         self.blend_mat.set_uniform("Mood", mood);
+        self.blend_mat.set_uniform("Weather", g.weather.shader());
         self.blend_mat.set_uniform("View", view);
         self.blend_mat.set_uniform("Thermal", thermal);
         self.blend_mat.set_uniform("Heat", 0.56_f32);
@@ -1524,18 +1569,20 @@ impl SceneryAssets {
         koi_b.flush();
 
         self.blend_mat.set_uniform("Heat", 0.0_f32);
-        let mut petal_b = SceneryBatch::new(Some(&self.flora_lake), &mut scratch);
-        emit_petals(
-            cam_pos,
-            &planes,
-            cam_right,
-            cam_up,
-            time,
-            lite,
-            calm,
-            &mut petal_b,
-        );
-        petal_b.flush();
+        if !raining {
+            let mut petal_b = SceneryBatch::new(Some(&self.flora_lake), &mut scratch);
+            emit_petals(
+                cam_pos,
+                &planes,
+                cam_right,
+                cam_up,
+                time,
+                lite,
+                calm,
+                &mut petal_b,
+            );
+            petal_b.flush();
+        }
 
         self.blend_mat.set_uniform("Heat", 0.85_f32);
         let mut halo_b = SceneryBatch::new(Some(&self.glow), &mut scratch);
@@ -1844,6 +1891,7 @@ fn emit_cutout_wildlife(
     cam_up: Vec3,
     time: f32,
     calm: bool,
+    raining: bool,
     cull_sq: f32,
     b: &mut SceneryBatch,
 ) {
@@ -1902,6 +1950,9 @@ fn emit_cutout_wildlife(
         );
     }
 
+    if raining {
+        return;
+    }
     // 2. Flapping swallowtail butterflies (BOTH wings sample BL u in [0.245, 0.485], v in [0.52, 0.96]).
     let [bu0, bv0, bu1, bv1] = UV_BUTTERFLY_WING;
     for bf in &data.butterflies {
@@ -2087,6 +2138,7 @@ fn emit_halos(
     let mood_scale = match atmosphere {
         0 => 1.15,
         1 => 0.45,
+        3 => 0.28,
         _ => 0.80,
     };
     for h in &data.halos {
@@ -2348,6 +2400,7 @@ mod tests {
                     cam_up,
                     4.2,
                     calm,
+                    false,
                     cull_sq,
                     &mut wild,
                 );
@@ -2426,6 +2479,7 @@ mod tests {
             cam_right,
             cam_up,
             1.3,
+            false,
             false,
             cull_sq,
             &mut wb,

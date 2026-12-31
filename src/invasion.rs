@@ -678,7 +678,7 @@ const AMMO_STATIONS: [Vec2; 13] = [
     Vec2::new(GATE.x - 17., GATE.y + 18.),
     Vec2::new(-267., 411.),
     Vec2::new(239., 118.),
-    Vec2::new(413., -396.),
+    Vec2::new(398., -405.),
 ];
 const REFILL_RADIUS: f32 = 3.5;
 const REFILL_DELAY: f32 = 25.;
@@ -738,7 +738,7 @@ fn default_weapon_pickups() -> Vec<WeaponPickup> {
             pt(STADIUM.x + 12., STADIUM.y - 18.),
             FirearmKind::SniperRifle,
         ), // 南湖体育场北道
-        mk(pt(GATE.x - 26., GATE.y + 18.), FirearmKind::GrenadeLauncher), // 雄楚门广场
+        mk(pt(GATE.x - 32., GATE.y + 13.), FirearmKind::GrenadeLauncher), // 雄楚门广场
     ]
 }
 

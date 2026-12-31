@@ -5,6 +5,7 @@ pub(crate) enum PickerAction {
     Stay,
     Back,
     Switch,
+    Challenge(usize),
     Start,
 }
 
@@ -37,6 +38,14 @@ pub(crate) struct Pack {
     pub limit: u16,
     pub steps: &'static [Step],
 }
+// Built-in routes reuse the existing commute and timed-tour rules. Keep
+// them out of the JSON pack indices, completion bits and submission format.
+pub(crate) const CAMPUS: [(&str, Option<usize>); 3] = [
+    ("图书馆自习", Some(1)),
+    ("博学楼早八", Some(3)),
+    ("环校打卡", None),
+];
+
 pub(crate) static PACKS: &[Pack] = include!(concat!(env!("OUT_DIR"), "/workshop.rs"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +86,7 @@ pub(crate) struct Session {
     pub guide: Option<Guide>,
     pub guide_scroll: GuideScroll,
     pub browsing: bool,
+    pub campus: Option<usize>,
     pub selected: usize,
     pub preview: usize,
     active: Option<Run>,
@@ -106,6 +116,9 @@ impl Session {
         self.guide = page;
         #[cfg(target_arch = "wasm32")]
         controls::nanhu_workshop_guide(page.is_some() as i32);
+    }
+    pub fn back_in_picker(&mut self) -> bool {
+        self.close_guide() || self.campus.take().is_some()
     }
     pub fn close_guide(&mut self) -> bool {
         if self.guide.is_none() {
@@ -173,6 +186,25 @@ impl Game {
     pub(crate) fn workshop_allowed(&self) -> bool {
         !self.trial && matches!(self.mode, PlayMode::Sightseeing | PlayMode::Daily)
     }
+    pub(crate) fn on_campus_route(&self, i: usize) -> bool {
+        self.challenge
+            .as_ref()
+            .is_some_and(|r| Some(r.destination()) == CAMPUS[i].1)
+    }
+
+    pub(crate) fn start_campus_route(&mut self, walls: &[Block], i: usize) {
+        self.journal.workshop.campus = None;
+        if !self.workshop_allowed() || !self.can_travel() || self.on_campus_route(i) {
+            return;
+        }
+        if let Some(dest) = CAMPUS[i].1 {
+            self.start_ride(walls, dest);
+        } else {
+            self.reset_round(true);
+            self.say("环校计时   /   集齐七处地标".into());
+        }
+    }
+
     pub(crate) fn start_workshop(&mut self) {
         if !self.workshop_allowed() || !self.can_travel() {
             return;
@@ -235,6 +267,48 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_challenges_preserves_pack_selection_and_run() {
+        let mut s = Session::default();
+        s.select(1);
+        s.start();
+        let pack = s.selected;
+        s.campus = Some(2);
+        s.set_guide(Some(Guide::Play));
+        assert!(s.back_in_picker());
+        assert_eq!(s.campus, Some(2));
+        assert!(s.back_in_picker());
+        assert_eq!(s.campus, None);
+        assert!(!s.back_in_picker());
+        assert_eq!(s.selected, pack);
+        assert_eq!(s.current().unwrap().1.pack, pack);
+    }
+
+    #[test]
+    fn workshop_routes_use_existing_challenges_and_keep_records() {
+        let s = world();
+        for mode in [PlayMode::Sightseeing, PlayMode::Daily] {
+            let mut g = Game {
+                mode,
+                best_trial: Some(83.),
+                ..Default::default()
+            };
+            g.start_workshop();
+            for (i, dest) in [(0, 1), (1, 3)] {
+                g.start_campus_route(&s.walls, i);
+                assert_eq!(g.challenge.as_ref().unwrap().destination(), dest);
+                assert!(g.journal.workshop.current().is_none());
+                g.start_campus_route(&s.walls, i);
+                assert!(g.on_campus_route(i));
+                assert_eq!(g.mode, mode);
+            }
+            g.start_campus_route(&s.walls, 2);
+            assert!(g.trial && g.challenge.is_none());
+            assert_eq!(g.best_trial, Some(83.));
+            assert_eq!(g.mode, mode);
+        }
+    }
 
     fn index(id: &str) -> usize {
         PACKS.iter().position(|p| p.id == id).unwrap()

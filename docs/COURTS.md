@@ -16,7 +16,7 @@
 
 | 机位 | 地点 | 影像或图面线索 | 处理与局限 | 参考 |
 | --- | --- | --- | --- | --- |
-| stairs | 博学东楼东南侧上坡口 | 环岛西南方向园路可见左右台阶夹着石座，上方另有平台与分段踏步。 | 补双侧登阶、矮挡边、景石和修剪灌木。题字辨不清，留空。 | [俯视 B5](https://livingatlas.arcgis.com/wayback/#mapCenter=114.3304821,30.5131285,19) · [步行 04:32](https://www.bilibili.com/video/BV1nt411j7iV/?t=272) |
+| stairs | 博学东楼东南侧上坡口 | 环岛西南方向园路可见左右台阶夹着石座，上方另有平台与分段踏步。 | 补双侧登阶、矮挡边、景石和修剪灌木。此段视频看不清题字，后续用[正面照片和街景](SCIENCE.md#伯乐山与东楼转盘)补上“伯乐山”三字，未转录小字。 | [俯视 B5](https://livingatlas.arcgis.com/wayback/#mapCenter=114.3304821,30.5131285,19) · [步行 04:32](https://www.bilibili.com/video/BV1nt411j7iV/?t=272) |
 | slope | 从坡顶回看环岛 | 坡内有浅色收边、深色石路，草坡在两侧接入。 | 接回原园路。三段共 17 级和约 2.5 米高差是模型参数。 | [俯视 B5](https://livingatlas.arcgis.com/wayback/#mapCenter=114.3304821,30.5131285,19) · [步行 04:32](https://www.bilibili.com/video/BV1nt411j7iV/?t=272) |
 | east-bank | 数统楼转角 | 实拍可见浅色立柱、竖排楼名、暗栏及绕转角的浅台阶。 | 补折返平台，四级约 0.56 米按画面估算，楼名按校园标注补全。 | [俯视 S1](https://livingatlas.arcgis.com/wayback/#mapCenter=114.3300509,30.5120088,19) · [步行 08:00](https://www.bilibili.com/video/BV1nt411j7iV/?t=480) |
 | side | 越苑沿街上层 | 上层栏杆在外墙前，横向出檐连到端部。 | 将顶层西墙内退，调整浅檐和栏杆。退距为估值。 | [俯视 Y3](https://livingatlas.arcgis.com/wayback/#mapCenter=114.3321856,30.5110561,19) · [沿街 01:15](https://www.bilibili.com/video/BV1bh411H7AT/?t=75) |

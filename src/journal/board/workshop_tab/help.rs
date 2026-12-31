@@ -20,7 +20,7 @@ impl workshop::Session {
         use KeyCode::*;
         let hit = |r: Rect| click && r.contains(p.cursor());
         let Some(page) = self.guide else {
-            if PACKS.len() < PAGE && hit(INVITE) {
+            if self.campus.is_none() && PACKS.len() < PAGE && hit(INVITE) {
                 self.set_guide(Some(Guide::Invite));
                 return true;
             }
@@ -132,7 +132,7 @@ impl Paper {
         let sub = 0xb6cbda;
         let (title, cards, action) = match page {
             Guide::Play => (
-                "第一次来？从广场慢走开始",
+                "选作品开始活动，或点「校园挑战」选择路线",
                 [
                     (
                         "选择作品",
@@ -147,7 +147,7 @@ impl Paper {
                     (
                         "继续或结束",
                         "地图和手册打开时暂停。点手册或按 F2，回到工坊继续或结束。",
-                        "换作品、传送或重开会中止活动。进度仅限本轮，不计入排行榜。",
+                        "换作品、传送或重开会中止活动。工坊作品只记本轮进度。",
                     ),
                 ],
                 "我也想参与共创",
@@ -445,6 +445,10 @@ mod tests {
             assert!(r.x >= 0. && r.y >= 0. && r.right() <= 846. && r.bottom() <= 464.);
             assert!(rects[..i].iter().all(|other| !r.overlaps(other)));
         }
-        assert!(!HELP.overlaps(&TAB) && !HELP.overlaps(&QUIT));
+        let header = [HELP, TAB, CATEGORY, QUIT];
+        for (i, r) in header.iter().enumerate() {
+            assert!(r.x >= 145. && r.right() <= 822. && r.bottom() <= 67.);
+            assert!(!header[..i].iter().any(|b| b.overlaps(r)));
+        }
     }
 }

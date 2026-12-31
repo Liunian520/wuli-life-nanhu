@@ -230,6 +230,7 @@ const ZEBRAS: &[Crossing] = &[
     zebra(WEST, 103., 10.25, 0.),
     zebra(EAST, 103., 10.25, 0.),
     zebra(98., 87., 10.5, EW),
+    zebra(254., 7., 10.5, 0.),
     zebra(254., 74., 10.5, 0.),
     zebra(254., 102., 10.5, 0.),
     zebra(-80., -199., 11.5, 0.),
@@ -334,13 +335,21 @@ fn paint(s: &mut Scene, r: Road) {
         }
         let h = d * (len / count as f32 * 0.5);
         let dash = d * 1.16;
-        marking(
-            s,
-            p - dash,
-            p + dash,
-            0.145,
-            if divided { LINE } else { 0xe5b34f },
-        );
+        if r.a == pt(84., 87.) && (106. ..178.).contains(&p.x) {
+            // Short double yellow centre section below the delineators.
+            for sign in [-1., 1.] {
+                let at = p + Vec2::Y * (0.18 * sign);
+                marking(s, at - h, at + h, 0.105, 0xe5b34f);
+            }
+        } else {
+            marking(
+                s,
+                p - dash,
+                p + dash,
+                0.145,
+                if divided { LINE } else { 0xe5b34f },
+            );
+        }
         for side in [-1., 1.] {
             let at = p + d.perp() * side * (r.width * 0.5 - 0.37);
             if clear_line(r, at, &s.roads) {
@@ -785,8 +794,32 @@ mod tests {
                 .collect();
             for i in 0..=steps {
                 let m = a.lerp(b, i as f32 / steps as f32);
-                for f in [0., 0.24, -0.24] {
-                    let q = m + n * f * r.width;
+                // Sample the actual carriageways. On the divided section
+                // the former road centre runs through the delineators.
+                let whole = [0., 0.24 * r.width, -0.24 * r.width];
+                let separated = [-2.08, -1.77, -1.47, 1.47, 1.77, 2.08];
+                let bypass = [-2.08, -1.77, 0., 1.77, 2.08];
+                // The inbound cycle lane occupies only the right edge of
+                // the fork. The other carriageway keeps its full width.
+                let fork = [0., 1.32, 2.64];
+                let gate = [0., -3.8, 4.56];
+                let tracks: &[f32] = if a == pt(84., 87.) && (106. ..233.).contains(&m.x) {
+                    &separated
+                } else if a == pt(254., -213.) && (-177. ..58.).contains(&m.y) {
+                    &bypass
+                } else if r.width == 11.
+                    && a.y < -323.
+                    && a.x > 355.
+                    && (GATE - pt(359., -323.)).perp_dot(a - pt(359., -323.)) < 0.
+                {
+                    &fork
+                } else if b == GATE {
+                    &gate
+                } else {
+                    &whole
+                };
+                for &offset in tracks {
+                    let q = m + n * offset;
                     if ISLANDS
                         .iter()
                         .any(|&(x, z, _, i)| q.distance(pt(x, z)) < i + 2.)

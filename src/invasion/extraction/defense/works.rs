@@ -102,6 +102,11 @@ impl Defense {
         3 + self.bonuses[8]
     }
     pub(super) fn reward(&mut self, kills: u32) {
+        if self.wave > self.cleared && self.wave > 1 && !self.breached {
+            self.flawless += 1;
+        }
+        self.cleared = self.wave;
+        self.kills_at_clear = kills as usize;
         self.break_time = BREAK;
         self.surge = None;
         self.points = self.points.saturating_add(if self.wave == 1 {

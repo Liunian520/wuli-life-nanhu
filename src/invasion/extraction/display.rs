@@ -291,31 +291,61 @@ impl Raid {
         };
         ui.tile(0., 0., l.w, l.h, 0., tint(NIGHT, 0.62));
         ui.surface(x - 224., y - 148., 448., 296.);
-        let heading = if run.defense.is_some() {
-            "守卫图书馆   /   本轮结算"
-        } else {
-            "奶蛙突围   /   本轮结算"
-        };
-        ui.center(heading, x, y - 112., 15., MUTED, 338.);
-        ui.center(title, x, y - 62., 36., accent, 380.);
-        ui.center(
-            &if let Some(d) = &run.defense {
-                format!(
-                    "第 {} 波    击败 {} 只奶蛙    拾取 {} 个包",
-                    d.wave, self.mini_frogs_defeated, run.packs
-                )
+        if let Some(d) = &run.defense {
+            let score = d.score(self.mini_frogs_defeated);
+            ui.center(
+                &format!("守卫图书馆   /   {title}"),
+                x,
+                y - 116.,
+                18.,
+                MUTED,
+                385.,
+            );
+            ui.center(
+                &format!("{} 分", score.points()),
+                x,
+                y - 73.,
+                38.,
+                accent,
+                390.,
+            );
+            let detail = if score.cleared == 0 {
+                "完成第一波后才能上榜".to_owned()
             } else {
                 format!(
+                    "守住 {} 波 × 10000    再击败 {} × 100    完美 +{}",
+                    score.cleared,
+                    score.wave_kills,
+                    score.bonus()
+                )
+            };
+            ui.center(&detail, x, y - 44., 16., PAPER, 402.);
+            ui.center(
+                &format!(
+                    "共击败 {} 只     拾取 {} 个包     完美防守 {} 波",
+                    self.mini_frogs_defeated, run.packs, score.flawless
+                ),
+                x,
+                y - 20.,
+                15.,
+                MUTED,
+                394.,
+            );
+        } else {
+            ui.center("奶蛙突围   /   本轮结算", x, y - 112., 15., MUTED, 338.);
+            ui.center(title, x, y - 62., 36., accent, 380.);
+            ui.center(
+                &format!(
                     "击败 {} 只奶蛙     拾取 {} 个包",
                     self.mini_frogs_defeated, run.packs
-                )
-            },
-            x,
-            y - 27.,
-            17.,
-            PAPER,
-            380.,
-        );
+                ),
+                x,
+                y - 27.,
+                17.,
+                PAPER,
+                380.,
+            );
+        }
         ui.tile(x - 192., y - 7., 384., 79., 10., tint(accent, 0.09));
         let cargo = if run.defense.is_some() {
             format!("装备已保留     本局收益  +{}", run.value)

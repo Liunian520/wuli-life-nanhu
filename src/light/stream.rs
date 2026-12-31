@@ -29,6 +29,7 @@ pub(super) struct Lighting {
     pub damage: [[f32; 3]; 2],
     pub campus: [[f32; 4]; 8],
     pub mood: f32,
+    pub weather: f32,
     pub sun: [f32; 4],
     pub thermal: f32,
 }
@@ -447,6 +448,7 @@ mod tests {
                 "DamageB" => std::mem::offset_of!(Lighting, damage) + 12,
                 "CampusDmg" => std::mem::offset_of!(Lighting, campus),
                 "Mood" => std::mem::offset_of!(Lighting, mood),
+                "Weather" => std::mem::offset_of!(Lighting, weather),
                 "Sun" => std::mem::offset_of!(Lighting, sun),
                 "Thermal" => std::mem::offset_of!(Lighting, thermal),
                 other => panic!("unmapped uniform {other}"),

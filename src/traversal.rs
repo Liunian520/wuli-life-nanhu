@@ -2362,7 +2362,7 @@ mod tests {
             bird: true,
             ..Default::default()
         };
-        for _ in 0..5 {
+        for _ in 0..6 {
             g.visit_garden();
             g.nearby_solids(&s);
             assert!(!g.bird && !g.bike && !g.driving);
@@ -2383,6 +2383,39 @@ mod tests {
         g.trial = true;
         g.visit_garden();
         assert_eq!(g.p, p);
+    }
+
+    #[test]
+    fn bole_stairs_allow_both_approaches_in_both_directions() {
+        let s = world();
+        let turn = Vec2::from_angle(std::f32::consts::FRAC_PI_4);
+        for x in [-4.1, 4.1] {
+            let at = |z| pt(234., -193.) + turn.rotate(pt(x, z));
+            for (a, b) in [(at(-1.), at(12.5)), (at(12.5), at(-1.))] {
+                let mut g = Game {
+                    p: a,
+                    h: surface_height(a, 0.),
+                    ..Default::default()
+                };
+                let inc = (b - a) / 270.;
+                g.face = inc.x.atan2(-inc.y);
+                for i in 0..270 {
+                    if i % 30 == 0 {
+                        g.nearby_solids(&s);
+                    }
+                    let h = g.h;
+                    g.velocity = inc * 60.;
+                    g.foot_step(1. / 60., false, false);
+                    assert!((g.h - h).abs() < 0.155);
+                }
+                assert!(
+                    g.p.distance(b) < 0.1,
+                    "stopped at {:?}, expected {b:?}",
+                    g.p
+                );
+                assert!((g.h - boxue::grade(b)).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

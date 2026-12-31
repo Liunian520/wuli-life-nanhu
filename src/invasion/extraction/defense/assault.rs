@@ -58,6 +58,7 @@ impl Defense {
 
     pub(super) fn begin(&mut self) {
         self.wave = self.wave.saturating_add(1);
+        self.breached = false;
         self.pending = Self::count_for(self.wave);
         self.clock = 0.;
         self.runners.clear();
@@ -372,6 +373,8 @@ impl Defense {
                 r.capture += dt;
                 if r.capture >= HOLD_TIME {
                     r.capture = 0.;
+                    // Repairs must not turn a breached wave back into a flawless one.
+                    self.breached = true;
                     self.hp = (self.hp - breach).max(0.);
                 }
             } else {

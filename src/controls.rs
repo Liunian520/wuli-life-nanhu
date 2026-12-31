@@ -360,8 +360,8 @@ impl Controls {
                 }
                 Mode::Journal => {
                     let back = esc || is_key_pressed(KeyCode::F2);
-                    if !(back && g.journal.workshop.close_guide())
-                        && (back || g.journal_input(click))
+                    if !(back && g.journal.workshop.back_in_picker())
+                        && (back || g.journal_input(click, &scene.walls))
                     {
                         self.mode = Mode::Playing;
                     }
@@ -444,6 +444,7 @@ impl Controls {
                     {
                         self.mode = Mode::Lesson(tutor::initial(g));
                     } else if is_key_pressed(KeyCode::F2) && g.can_travel() && !g.trial {
+                        g.journal.workshop.campus = None;
                         g.journal.workshop.browsing = g.journal.workshop.target().is_some();
                         self.mode = Mode::Journal;
                         *hide = false;

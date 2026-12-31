@@ -37,6 +37,10 @@ pub(crate) struct Challenge {
 }
 
 impl Challenge {
+    pub(crate) fn destination(&self) -> usize {
+        self.dest
+    }
+
     fn new(dorm: usize, dest: usize, path: &[Vec2]) -> Self {
         let length: f32 = path.windows(2).map(|v| v[0].distance(v[1])).sum();
         let bands = crossings(path[0], path)

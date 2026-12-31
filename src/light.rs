@@ -1,4 +1,5 @@
 use super::*;
+mod rain;
 mod stream;
 use macroquad::miniquad::{Comparison, PipelineParams, UniformDesc, UniformType};
 use macroquad::texture::{RenderTargetParams, render_target_ex};
@@ -11,7 +12,30 @@ pub(crate) fn sun(mood: u8) -> Vec3 {
     match mood {
         1 => vec3(-0.48, 1., 0.68),
         2 => vec3(1.51, 1., 0.46),
+        3 => vec3(0.02, 1., 0.26),
         _ => vec3(-1.84, 1., 0.53),
+    }
+}
+
+pub(crate) fn horizon(hour: u8, weather: Weather) -> Color {
+    c(match weather {
+        Weather::Rain => 0xa5bac5,
+        Weather::Overcast => 0xd6dfe5,
+        Weather::Clear => match hour {
+            0 => 0xe8c7be,
+            2 => 0xfce0ce,
+            _ => 0xc6def3,
+        },
+    })
+}
+
+// With the sun behind the rain clouds, use the same height target for
+// vertical precipitation. Changing hour in the rain needs no rebake.
+fn projection_key(hour: u8, weather: Weather) -> (u8, Vec2) {
+    if weather == Weather::Rain {
+        (4, Vec2::ZERO)
+    } else {
+        (hour, -sun(hour).xz())
     }
 }
 
@@ -55,6 +79,7 @@ fn campus_params() -> MaterialParams {
             UniformDesc::new("DamageB", UniformType::Float3),
             UniformDesc::new("CampusDmg", UniformType::Float4).array(8),
             UniformDesc::new("Mood", UniformType::Float1),
+            UniformDesc::new("Weather", UniformType::Float1),
             UniformDesc::new("Sun", UniformType::Float4),
             UniformDesc::new("Thermal", UniformType::Float1),
         ],
@@ -73,13 +98,14 @@ pub struct Light {
     campus: RefCell<Option<stream::Campus>>,
     shadow: RenderTarget,
     caster: Material,
-    shadow_mood: Cell<u8>,
+    shadow_key: Cell<u8>,
+    rain: rain::Rain,
     silhouettes: RenderTarget,
     projection: Material,
     reflection: RenderTarget,
     rear: RenderTarget,
     mirror: Material,
-    _textures: [Texture2D; 2],
+    textures: [Texture2D; 2],
     actor_scene: RefCell<Scene>,
     mini_shadows: RefCell<Scene>,
     prev_thermal: Cell<f32>,
@@ -362,7 +388,7 @@ fn bake_height(scene: &Scene, target: &RenderTarget, caster: &Material, slope: V
 }
 
 impl Light {
-    pub fn bake(scene: &Scene) -> Self {
+    pub fn bake(scene: &Scene, hour: u8, weather: Weather) -> Self {
         let material = load_material(
             ShaderSource::Glsl {
                 vertex: include_str!("campus.vert"),
@@ -383,7 +409,8 @@ impl Light {
             },
         );
         let caster = shadow_caster(&textures[1]);
-        bake_height(scene, &target, &caster, -sun(0).xz());
+        let (key, slope) = projection_key(hour, weather);
+        bake_height(scene, &target, &caster, slope);
         material.set_uniform("DamageA", Vec3::ZERO);
         material.set_uniform("DamageB", Vec3::ZERO);
         material.set_uniform_array("CampusDmg", &[Vec4::ZERO; 8]);
@@ -420,6 +447,7 @@ impl Light {
                     UniformDesc::new("DamageB", UniformType::Float3),
                     UniformDesc::new("CampusDmg", UniformType::Float4).array(8),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Weather", UniformType::Float1),
                     UniformDesc::new("Sun", UniformType::Float4),
                 ],
                 textures: vec!["Leaves".into()],
@@ -468,21 +496,34 @@ impl Light {
             rear,
             mirror,
             projection,
+            rain: rain::Rain::new(&target.texture),
             shadow: target,
             caster,
-            shadow_mood: Cell::new(0),
-            _textures: textures,
+            shadow_key: Cell::new(key),
+            textures,
             actor_scene: RefCell::new(Scene::render_only()),
             mini_shadows: RefCell::new(Scene::render_only()),
             prev_thermal: Cell::new(0.0),
         }
     }
+    pub(crate) fn cloud_noise(&self) -> &Texture2D {
+        &self.textures[0]
+    }
+    pub fn draw_rain(&self, cam: &Camera3D, g: &Game, thermal: f32) {
+        if g.weather == Weather::Rain
+            && !g.bird
+            && thermal < 0.98
+            && !(g.mode == PlayMode::Invasion && g.raid.planning())
+        {
+            self.rain.draw(cam, g, thermal);
+        }
+    }
     pub fn render(&self, cam: &Camera3D, g: &Game, scene: &Scene) {
         let source = sun(g.atmosphere).extend(if g.lite { 0. } else { 1. });
-        let slope = -source.xyz().xz();
-        if self.shadow_mood.get() != g.atmosphere {
+        let (key, slope) = projection_key(g.atmosphere, g.weather);
+        if self.shadow_key.get() != key {
             bake_height(scene, &self.shadow, &self.caster, slope);
-            self.shadow_mood.set(g.atmosphere);
+            self.shadow_key.set(key);
         }
         let mut moving = self.actor_scene.borrow_mut();
         let origin = cam.target.xz();
@@ -495,16 +536,19 @@ impl Light {
         // Bird's-eye mode has no actors. Omit the empty off-screen pass and
         // tell the scene shader not to sample the previous ground-level frame.
         let dynamic_shadows = !g.bird && !g.lite;
-        // Only submit a second view near the water, and skip in pure FLIR thermal mode.
+        // Rain on level paths shares the lake reflection and its single
+        // half-resolution draw. Lite and thermal views skip it entirely.
         let wakes = if g.bird || g.lite || full_thermal {
             None
         } else {
             g.wildlife.water_view(origin, g.time)
         };
+        let mirror_ground = dynamic_shadows && !full_thermal && g.weather == Weather::Rain;
+        let reflecting = wakes.is_some() || mirror_ground;
         let rear_view =
             !g.lite && !full_thermal && g.eye_view() && g.view_vehicle() == Some(VehicleKind::Bike);
         moving.reset_render(g.time);
-        if wakes.is_none() && !rear_view {
+        if !reflecting && !rear_view {
             moving.actor_view = Some(geometry::ActorView {
                 main: geometry::Frustum::new(cam),
                 shadow: dynamic_shadows.then_some((origin, slope)),
@@ -546,7 +590,7 @@ impl Light {
                 proxies.draw();
             }
         }
-        if wakes.is_some() {
+        if reflecting {
             let flip = |v: Vec3| vec3(v.x, 0.048 - v.y, v.z);
             let reflected = Camera3D {
                 position: flip(cam.position),
@@ -560,7 +604,7 @@ impl Light {
                 ..Default::default()
             };
             set_camera(&reflected);
-            clear_background(c(0xb3c2ce));
+            clear_background(horizon(g.atmosphere, g.weather));
             gl_use_material(&self.mirror);
             self.mirror.set_uniform("DepthRow", depth_row(&reflected));
             self.mirror.set_uniform("RearPass", 0.0_f32);
@@ -569,6 +613,7 @@ impl Light {
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
+            self.mirror.set_uniform("Weather", g.weather.shader());
             self.mirror.set_uniform("Sun", source);
             scene.visible(&reflected);
             moving.draw();
@@ -591,7 +636,7 @@ impl Light {
                 ..Default::default()
             };
             set_camera(&behind);
-            clear_background(c(0xb5d8f3));
+            clear_background(horizon(g.atmosphere, g.weather));
             gl_use_material(&self.mirror);
             self.mirror.set_uniform("DepthRow", depth_row(&behind));
             self.mirror.set_uniform("RearPass", 1.0_f32);
@@ -599,6 +644,7 @@ impl Light {
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
+            self.mirror.set_uniform("Weather", g.weather.shader());
             self.mirror.set_uniform("Sun", source);
             scene.visible(&behind);
             moving.draw();
@@ -644,6 +690,7 @@ impl Light {
             self.prev_thermal.set(thermal);
         }
         self.material.set_uniform("Mood", g.atmosphere as f32);
+        self.material.set_uniform("Weather", g.weather.shader());
         self.material.set_uniform("Sun", source);
         let [left, right] = models::gait::Gait::contacts(g);
         self.material.set_uniform("FootL", left);
@@ -687,6 +734,7 @@ impl Light {
                     [[0.; 4]; 8]
                 },
                 mood: g.atmosphere as f32,
+                weather: g.weather.shader(),
                 sun: source.to_array(),
                 thermal: self.prev_thermal.get(),
             };
@@ -735,7 +783,14 @@ mod tests {
         assert!(evening.x < afternoon.x && afternoon.x < 0. && morning.x > 0.);
         assert!(afternoon.xz().length() < morning.xz().length());
         assert!(afternoon.xz().length() < evening.xz().length());
-        for dir in [evening, afternoon, morning] {
+        assert!(sun(3).xz().length() < afternoon.xz().length());
+        for hour in weather::HOURS {
+            assert_eq!(projection_key(hour, Weather::Rain), (4, Vec2::ZERO));
+            for sky in [Weather::Clear, Weather::Overcast] {
+                assert_eq!(projection_key(hour, sky), (hour, -sun(hour).xz()));
+            }
+        }
+        for dir in [evening, afternoon, morning, sun(3)] {
             assert_eq!(dir.y, 1.);
             let p = vec3(205., 18., 32.);
             let project = |q: Vec3| q.xz() - q.y * dir.xz();
