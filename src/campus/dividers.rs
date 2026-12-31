@@ -74,17 +74,16 @@ fn side_rails(mut draw: impl FnMut(Vec2, Vec2)) {
     }
 }
 
+// Looking north: the break on the left comes first. The opposite
+// railing continues across each turn. The hill path meets the footway
+// behind the west rail, not a third junction across the motor lanes.
+const WEST_GAP: (f32, f32) = (-73., -59.);
+const EAST_GAP: (f32, f32) = (-108., -94.);
 fn science_rails(mut draw: impl FnMut(Vec2, Vec2)) {
-    for side in [-1., 1.] {
-        let x = 254. + side * EDGE;
-        // The west verge also breaks at the service aprons beside the labs.
+    for (x, (north, south)) in [(254. - EDGE, WEST_GAP), (254. + EDGE, EAST_GAP)] {
         draw(pt(x, 14.), pt(x, 55.));
-        draw(pt(x, if side < 0. { -55. } else { -67. }), pt(x, 0.));
-        draw(pt(x, -94.), pt(x, -81.));
-        draw(
-            pt(x, CIRCLE_FOOT),
-            pt(x, if side < 0. { -122. } else { -108. }),
-        );
+        draw(pt(x, south), pt(x, 0.));
+        draw(pt(x, CIRCLE_FOOT), pt(x, north));
     }
 }
 
@@ -352,9 +351,19 @@ pub(super) fn build(s: &mut Scene) {
         roads::marking(s, a, b, 0.13, WHITE);
         rail(s, a, b, false, false);
     });
-    // The solid line continues beyond the last black foot to the zebra.
+    // Two slim striped end posts visible from the northbound lane.
+    // Keep the shared rail contact rather than adding a bollard in the gap.
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
+    let solids = s.solids.take();
+    for (x, z) in [(254. - EDGE, WEST_GAP.0), (254. + EDGE, EAST_GAP.1)] {
+        for i in 0..7 {
+            let col = if i % 2 == 0 { 0xf1bf36 } else { RUBBER };
+            s.cube(x, 0.26 + i as f32 * 0.09, z, 0.095, 0.09, 0.095, col);
+        }
+    }
+    s.solids = solids;
+    // The solid line continues beyond the last black foot to the zebra.
     roads::marking(s, entrance::rail(49.), entrance::rail(82.), 0.14, WHITE);
     for (i, [a, b]) in median().enumerate() {
         rail(s, a, b, i != 0, true);
@@ -442,19 +451,44 @@ mod tests {
                 );
             }
         }
-        assert!(clear_segment(
-            &scene.walls,
-            pt(247., -115.),
-            pt(254., -115.),
-            0.7
-        ));
+        // Both approaches remain open across the full vehicle lane,
+        // but a turn must not pass through the opposite cycle separator.
+        for (side, center) in [(-1., -66.8), (1., -101.)] {
+            for z in [center - 3., center, center + 3.] {
+                for sign in [side, -side] {
+                    let p = pt(254. + sign * EDGE, z);
+                    assert_eq!(
+                        clear_segment(&scene.walls, pt(254., z), pt(254. + sign * 7., z), 0.9),
+                        side == sign
+                    );
+                    assert_eq!(
+                        scene
+                            .contact_candidates(p)
+                            .any(|v| v.overlaps(p, 0.42, 0.1, 0.85)),
+                        side != sign
+                    );
+                }
+            }
+        }
         assert!(clear_segment(
             &scene.walls,
             pt(247., -67.),
             pt(254., -65.),
             0.7
         ));
-        for z in [-182., -101., -74., 7., 60.] {
+        assert!(clear_segment(
+            &scene.walls,
+            pt(245., -115.),
+            pt(249., -115.),
+            0.7
+        ));
+        assert!(!clear_segment(
+            &scene.walls,
+            pt(247., -115.),
+            pt(254., -115.),
+            0.7
+        ));
+        for z in [-182., 7., 60.] {
             assert!(
                 clear_segment(&scene.walls, pt(249., z), pt(259., z), 0.72),
                 "side street {z}"
@@ -546,7 +580,7 @@ mod tests {
             .flat_map(|m| m.vertices.as_chunks::<4>().0)
             .filter(|q| q[0].color == red)
             .collect();
-        assert_eq!(strips.len(), 8);
+        assert_eq!(strips.len(), 6);
         assert!(strips.iter().all(|q| q[0].normal.w == 3.25));
         for x in [254. - CYCLE, 254. + CYCLE] {
             let covered = |z: f32| {
@@ -556,7 +590,9 @@ mod tests {
                     ((a.x + b.x) * 0.5 - x).abs() < 0.01 && (a.z..=b.z).contains(&z)
                 })
             };
-            assert!(covered(-33.));
+            assert!(covered(-33.) && covered(-115.) && covered(-85.));
+            assert_eq!(covered(-66.), x > 254.);
+            assert_eq!(covered(-101.), x < 254.);
             assert!(!covered(7.) && !covered(roads::CIRCLE_ZEBRA));
         }
     }

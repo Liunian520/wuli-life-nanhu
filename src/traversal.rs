@@ -2570,6 +2570,7 @@ mod tests {
                 "missing solid at {p:?}"
             );
         }
+        let grade = |p| boxue::grade(p) + campus::grade(p);
         for case in 0..5 {
             let mut g = Game::default();
             match case {
@@ -2583,6 +2584,29 @@ mod tests {
                 }
             }
             for (start, end) in [
+                (pt(107., -42.), pt(107., 6.)),
+                (pt(107., 6.), pt(107., 52.)),
+                (pt(107., 52.), pt(139., 52.)),
+                (pt(107., 6.), pt(136., 6.)),
+                (pt(140.5, 14.), pt(140.5, -3.)),
+                (pt(107., -42.), pt(146., -42.)),
+                (pt(146., -42.), pt(163., -42.)),
+                (pt(163., -42.), pt(162., -61.)),
+                (pt(162., -61.), pt(161., -74.)),
+                (pt(169., -74.), pt(149., -74.)),
+                (pt(149., -74.), pt(137., -77.)),
+                (pt(137., -77.), pt(137., -101.)),
+                (pt(161., -74.), pt(161., -85.)),
+                (pt(161., -85.), pt(154., -107.)),
+                (pt(90., -93.), pt(104., -96.)),
+                (pt(90., -62.), pt(105., -63.)),
+                (pt(224., -208.), pt(224., -226.)),
+                (pt(224., -226.), pt(235., -231.)),
+                (pt(235., -231.), pt(241., -236.)),
+                (pt(241., -236.), pt(233., -247.)),
+                (pt(233., -247.), pt(231., -265.)),
+                (pt(231., -265.), pt(237., -276.)),
+                (pt(237., -276.), pt(240., -290.)),
                 (pt(158., 6.), pt(180., 6.)),
                 (pt(163., -42.), pt(186., -42.)),
                 (pt(134., 54.), pt(166., 54.)),
@@ -2600,14 +2624,14 @@ mod tests {
                     let delta = b - a;
                     g.reset_motion();
                     g.p = a;
-                    g.h = boxue::grade(a);
+                    g.h = grade(a);
                     g.face = delta.x.atan2(-delta.y);
                     for _ in 0..40 {
                         g.nearby_solids(&scene);
                         advance(&mut g, 10, delta.length() * 0.15, false);
                     }
                     assert!(
-                        g.p.distance(b) < 0.2 && (g.h - boxue::grade(b)).abs() < 0.15,
+                        g.p.distance(b) < 0.2 && (g.h - grade(b)).abs() < 0.15,
                         "mode {case} from {a:?} to {b:?} stopped at {:?} height {}",
                         g.p,
                         g.h

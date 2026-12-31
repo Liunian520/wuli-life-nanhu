@@ -6,6 +6,8 @@ use campus::Road;
 use light::Seed;
 
 mod bole;
+mod foot;
+pub(crate) use bole::{hedge as garden_hedge, lamp as garden_lamp};
 mod flight;
 mod meiling;
 mod paving;
@@ -17,6 +19,7 @@ const STOPS: [Vec2; 2] = [Vec2::new(151., -166.), Vec2::new(182., -152.)];
 pub(crate) fn east_planting_reserved(p: Vec2) -> bool {
     flight::reserved(p)
         || meiling::frontage(p)
+        || ((183. ..248.).contains(&p.x) && (-236. ..-217.).contains(&p.y))
         || ((154. ..226.).contains(&p.x) && (-206. ..-180.).contains(&p.y))
 }
 
@@ -51,16 +54,20 @@ fn relief(p: Vec2) -> f32 {
 }
 
 pub(super) fn height(p: Vec2) -> f32 {
+    if (153. ..=170.).contains(&p.x) && (-81. ..=-67.).contains(&p.y) {
+        return foot::landing(p).max(ground(p));
+    }
     flight::height(p, ground(p))
 }
 fn ground(p: Vec2) -> f32 {
     if (192. ..=319.).contains(&p.x) && (-380. ..=-229.).contains(&p.y) {
         return relief(p);
     }
-    if !(98. ..=239.).contains(&p.x) || !(-206. ..=-89.).contains(&p.y) {
+    if !(98. ..=239.).contains(&p.x) || !(-206. ..=-53.).contains(&p.y) {
         return 0.;
     }
-    let mut h = relief(p);
+    // Low rise around the lawn. The open centre and pads stay nearly level.
+    let mut h = relief(p) + foot::lawn(p);
     for q in STOPS {
         let d = p.distance_squared(q);
         if d < 100. {
@@ -211,18 +218,7 @@ fn walks(s: &mut Scene) {
             (212.80, -171.80),
         ],
     );
-    walk(
-        s,
-        2.15,
-        &[
-            (90., -93.),
-            (113., -86.),
-            (132., -91.),
-            (137., -103.),
-            (132., -119.),
-            (122., -137.),
-        ],
-    );
+    foot::paths(s);
     walk(
         s,
         2.25,
@@ -316,7 +312,7 @@ fn plant(s: &mut Scene, start: usize) {
         (206., -169., 22., 25., 32),
         (219., -131., 17., 31., 30),
         (180., -110., 22., 19., 18),
-        (125., -124., 20., 13., 10),
+        (119., -130., 15., 7., 7),
         (150., -102., 8., 14., 6),
     ] {
         for i in 0..count {
@@ -405,7 +401,7 @@ impl Game {
 
 pub(crate) fn east_garden(s: &mut Scene) {
     let start = s.roads.len();
-    land(s, pt(98., -206.), 113, 94);
+    land(s, pt(98., -206.), 113, 123);
     walks(s);
     flight::build(s);
     for p in [
@@ -422,9 +418,10 @@ pub(crate) fn east_garden(s: &mut Scene) {
     for (i, p) in STOPS.into_iter().enumerate() {
         sculpture::court(s, p, i);
     }
-    for (x, z, a) in [(140., -151., 2.62), (172., -155., 0.6), (125., -108., -0.8)] {
+    for (x, z, a) in [(140., -151., 2.62), (172., -155., 0.6)] {
         bench(s, pt(x, z), a);
     }
+    foot::build(s);
     plant(s, start);
     bole::verge(s);
     meiling::build(s);

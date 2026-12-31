@@ -45,7 +45,7 @@ pub(super) fn fronds(s: &mut Scene, p: Vec3) {
     }
 }
 
-pub(super) fn lamp(s: &mut Scene, p: Vec3) {
+pub(crate) fn lamp(s: &mut Scene, p: Vec3) {
     let metal = 0x413d36;
     for (y, top, r, t, col) in [
         (-0.08, 0.32, 0.115, 0.088, metal),
@@ -71,7 +71,7 @@ pub(super) fn lamp(s: &mut Scene, p: Vec3) {
 
 /// A clipped bed follows the ground on both edges. The caller supplies
 /// local coordinates so this also follows the diagonal stair cheeks.
-pub(super) fn hedge(s: &mut Scene, n: usize, row: impl Fn(usize) -> [Vec3; 2], h: f32, tone: u32) {
+pub(crate) fn hedge(s: &mut Scene, n: usize, row: impl Fn(usize) -> [Vec3; 2], h: f32, tone: u32) {
     let mut seed = Seed(54371);
     let section = |[a, b]: [Vec3; 2]| {
         let v = Vec3::Y * h;
@@ -191,7 +191,7 @@ fn side_walks(s: &mut Scene) {
         let p = pt(91.38, z);
         if margin(&s.roads, p, 0.82) && clear(&s.walls, p, 1.3) {
             s.grow_tree(p, [4, 7][i], 1.02, true);
-            s.tree_well(p, 0.01, 0.);
+            s.tree_well(p, if z > -90. { 0.038 } else { 0.01 }, 0.);
         }
     }
     // Fill the layer beneath the larger crowns behind the east hedge.

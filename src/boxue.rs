@@ -8,7 +8,7 @@ mod letters;
 mod main_hall;
 mod north;
 mod park;
-pub(crate) use park::{east_garden, east_planting_reserved};
+pub(crate) use park::{east_garden, east_planting_reserved, garden_hedge, garden_lamp};
 
 /// These sites are disjoint. Never clamp the underground ramp to street level.
 pub fn grade(p: Vec2) -> f32 {

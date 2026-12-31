@@ -422,6 +422,16 @@ void main(){
  }
  if(t>29.5){
     film=1.;
+ }else if(t>29.125){
+    // Pale and rose glazed fragments on the open arches. Fade grout
+    // before it becomes subpixel on distant or grazing surfaces.
+    vec2 chips=uv*vec2(21.,23.);
+    chips+=vec2(.16*sin(chips.y*1.6),.19*sin(chips.x*1.31));
+    float resolve=1.-smoothstep(.009,.045,max(footprint.x,footprint.y));
+    vec2 edge=abs(fract(chips)-.5);
+    float grout=smoothstep(.41,.49,max(edge.x,edge.y));
+    base*=1.+.55*(noise(floor(chips))-.5)*resolve+.11*grain;
+    base=mix(base,vec3(.88,.86,.81),.49*grout*resolve);
  }else if(t>28.5){
     vec2 rock=vec2(P.x*.44-P.z*.9,P.y);
     float strata=noise(rock*vec2(36.,83.))-.5;
@@ -714,9 +724,9 @@ void main(){
  vec3 sunlight=normalize(Sun.xyz);
  bool road=t>2.5 && t<3.5;
  bool tileWall=t>6.5 && t<7.5;
- bool rock=t>28.5 && t<29.5;
+ bool rock=t>28.5 && t<29.125;
  bool stone=(t>.5 && t<1.5) || (t>23.5 && t<24.5);
- bool enamel=t>21.5 && t<22.5;
+ bool enamel=(t>21.5 && t<22.5)||(t>29.125 && t<29.5);
  bool silver=t>29.5;
  bool hard=road||stone||tileWall||rock||enamel||silver;
  float rough=road?.84:(rock?.79:(tileWall?.64:(silver?.34:(enamel?.49:.68))));

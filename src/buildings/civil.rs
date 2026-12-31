@@ -1,5 +1,7 @@
 //! Nanhu engineering centre. Roof traces and design references in docs/SURVEY.md.
 use super::*;
+mod access;
+pub(crate) use access::hall_grade;
 
 const SHELL: u32 = 0xe7e5de;
 const REVEAL: u32 = 0x858887;
@@ -283,18 +285,41 @@ fn west_light(s: &mut Scene, x: f32, z: f32, low: f32, high: f32, width: f32) {
     }
 }
 
+// Registration of the first narrow light on the long hall. Both the low
+// recess and the two visible roadside saplings are tied to this bay.
+const FIRST_LIGHT: f32 = -27.86;
 fn west_hall(s: &mut Scene, long: bool, w: f32, d: f32, h: f32) {
     let x = -0.5 * w;
     if long {
         // Only the first pair beyond the blind north return is in the
         // exterior photograph. The red-brown field is not a verified door.
-        let z = -29. + 1.14;
+        let z = FIRST_LIGHT;
         for (u, width) in [(z, 1.07), (z + 2.29, 1.51)] {
             west_light(s, x, u, 5.96, 15.22, width);
             west_light(s, x, u, 16.36, 20.48, width);
         }
-        s.cube(x - 0.055, 2.44, z + 0.43, 0.13, 4.88, 2.61, 0x854335);
-        s.cube(x - 0.19, 4.94, z + 0.43, 0.43, 0.17, 2.84, SHELL);
+        // The photograph cuts through the dark return at the right.
+        // Model only the visible framing, with a continuous masonry foot.
+        s.cube(x - 0.05, 2.53, z + 0.43, 0.12, 4.7, 2.61, 0x854335);
+        s.cube(x - 0.18, 2.53, z - 0.97, 0.38, 4.7, 0.19, SHELL);
+        s.cube(x - 0.08, 2.53, z + 2.24, 0.14, 4.7, 1.02, 0x244860);
+        for u in [1.76, 2.23, 2.72] {
+            s.cube(x - 0.16, 2.53, z + u, 0.08, 4.7, 0.06, DARK);
+        }
+        for y in [3.76, 4.56] {
+            s.cube(x - 0.16, y, z + 2.24, 0.08, 0.07, 1.02, DARK);
+        }
+        s.cube(x - 0.19, 4.94, z + 0.84, 0.43, 0.17, 3.84, SHELL);
+        let end = z + 2.76;
+        s.cube(
+            x - 0.12,
+            0.1,
+            (end - d * 0.5) * 0.5,
+            0.26,
+            0.2,
+            end + d * 0.5,
+            0xc7c0b1,
+        );
         // Retain the earlier high windows only on the obscured stretch.
         let pitch = d / 15.;
         for j in 5..15 {
@@ -397,6 +422,8 @@ fn hall(s: &mut Scene, long: bool, w: f32, d: f32, h: f32) {
         for k in 0..panes {
             let x = group as f32 * 7.65 + (k as f32 - (panes - 1) as f32 * 0.5) * 1.94;
             let z = d * 0.5 + 0.08;
+            // Leave a lintel clear above the 6 m south shutter.
+            let sill = if !long && group == 1 { 6.9 } else { sill };
             s.cube(x, split + 2.07, z, 1.01, 2.68, 0.2, GLASS);
             s.cube(
                 x,
@@ -575,7 +602,61 @@ pub(super) fn build(s: &mut Scene, i: usize, b: Wing) {
     s.solids = solids;
 }
 
+// Only the strip in front of the blank wall is visible in the exterior
+// view. Keep the rest of the walk, including the other hall, unobstructed.
+fn west_verge(s: &mut Scene) {
+    let hall = ACADEMIC[21];
+    let x = hall.center.x - hall.size.x * 0.5;
+    let z = hall.center.y + FIRST_LIGHT;
+    let lamp = vec3(x - 3.81, 0., z - 4.3);
+    let trees = [(z - 7., 4.15, 0x627444), (z - 1.92, 5.05, 0x536c38)];
+    let trunk_x = x - 1.38;
+    s.wall(lamp.x, lamp.z, 0.15, 0.15);
+    s.collider(lamp + Vec3::Y * 2.7, vec3(0.15, 5.4, 0.15));
+    for (u, h, _) in trees {
+        s.trees.push((pt(trunk_x, u), 1.32));
+        s.wall(trunk_x, u, 0.19, 0.19);
+        s.collider(vec3(trunk_x, h * 0.38, u), vec3(0.19, h * 0.76, 0.19));
+    }
+    let solids = s.solids.take();
+    s.floor(x - 0.99, z - 5.9, 1.98, 9.7, 0.046, 0x94c876);
+    s.cube(x - 1.98, 0.055, z - 5.9, 0.12, 0.11, 9.7, 0xc7c0b1);
+    for (u, h, tone) in trees {
+        let foot = vec3(trunk_x, 0.04, u);
+        let joint = foot + Vec3::Y * 1.04;
+        let lean = if u < lamp.z { 1. } else { -1. };
+        let fork = foot + vec3(-0.06, h * 0.55, lean * 0.18);
+        s.rod(foot, joint, 0.096, 0.084, 0x47746b, 7);
+        s.rod(joint, fork, 0.084, 0.061, 0x625445, 7);
+        // Leave daylight between the pruned boughs below the leaf clusters.
+        for j in 0..5 {
+            let axis = dir(j as f32 * 2.4 + lean);
+            let elbow = fork + xyz(axis * 0.49, h * (0.08 + j as f32 * 0.024));
+            let tip = elbow + xyz(axis * 0.28, h * 0.14);
+            s.rod(fork, elbow, 0.043, 0.027, 0x625445, 5);
+            s.rod(elbow, tip, 0.027, 0.014, 0x625445, 5);
+            s.clipped_crown(tip, vec3(0.52, 0.37, 0.48), tone);
+            let twig = elbow + xyz(axis.perp() * (0.43 * lean), h * 0.1);
+            s.rod(elbow, twig, 0.023, 0.012, 0x625445, 4);
+            s.clipped_crown(twig, vec3(0.38, 0.27, 0.32), 0x72844c);
+        }
+        s.clipped_crown(foot + Vec3::Y * (h - 0.49), vec3(0.58, 0.46, 0.65), tone);
+    }
+    let mast = 0xdde1dc;
+    s.rod(lamp, lamp + Vec3::Y * 5.4, 0.084, 0.045, mast, 8);
+    for (y, side, length) in [(5.32, -1., 1.14), (4.7, 1., 0.68)] {
+        let elbow = lamp + vec3(side * length * 0.64, y + 0.27, 0.);
+        s.rod(lamp + Vec3::Y * y, elbow, 0.046, 0.036, mast, 6);
+        let head = elbow + Vec3::X * side * 0.25;
+        s.cube(head.x, head.y, head.z, 0.55, 0.085, 0.18, mast);
+        s.cube(head.x, head.y - 0.048, head.z, 0.45, 0.018, 0.12, 0xfff4cb);
+    }
+    s.solids = solids;
+}
+
 pub(super) fn approaches(s: &mut Scene) {
+    west_verge(s);
+    access::draw(s);
     // Phase II's upper gallery spans the west return, leaving daylight below.
     let west = ACADEMIC[19];
     let south = ACADEMIC[18];
@@ -595,16 +676,12 @@ pub(super) fn approaches(s: &mut Scene) {
             SHELL,
         );
     }
-    for id in zhiyuan::LABS.into_iter().chain([zhiyuan::CIVIL_SOUTH]) {
+    for id in [zhiyuan::LABS[0], zhiyuan::CIVIL_SOUTH] {
         let p = PLACES[id];
         let front = p.frontage();
         s.origin = xyz(front, 0.);
         s.yaw = p.angle;
-        let hall = id == zhiyuan::LABS[1] || id == zhiyuan::LABS[2];
-        let apron = if hall { 8. } else { 12. };
-        // The south apron ends at the near curb of the cross street.
-        let run = if id == zhiyuan::LABS[2] { 4.7 } else { 7.2 };
-        s.floor(0., run * 0.5, apron, run, 0.032, 0xd5d7cc);
+        s.floor(0., 3.6, 12., 7.2, 0.032, 0xd5d7cc);
         let w = if id == zhiyuan::LABS[0] { 10. } else { 7.2 };
         s.cube(0., 2.06, 0.34, w, 4.12, 0.22, GLASS);
         for j in -2..=2 {
@@ -640,6 +717,28 @@ mod tests {
                 assert!(has(z, 6.) && has(z, 16.3), "hall {i}, z={z}");
             }
         }
+    }
+
+    #[test]
+    fn long_hall_verge_has_solid_stems_but_no_steps_across_the_walk() {
+        let scene = world();
+        for p in [pt(193.77, 138.14), pt(193.77, 143.22), pt(191.34, 140.84)] {
+            assert!(!clear(&scene.walls, p, 0.08));
+            assert!(
+                scene
+                    .contact_candidates(p)
+                    .any(|v| v.overlaps(p, 0.08, 0.25, 0.95))
+            );
+        }
+        for x in [188., 192.2] {
+            assert!(clear_segment(&scene.walls, pt(x, 128.), pt(x, 155.), 0.58));
+        }
+        assert!(clear_segment(
+            &scene.walls,
+            pt(188., 145.5),
+            pt(194.5, 145.5),
+            0.5
+        ));
     }
 
     #[test]
@@ -683,11 +782,11 @@ mod tests {
     }
 
     #[test]
-    fn hall_aprons_move_without_displacing_the_buildings() {
+    fn loading_bays_align_with_map_targets_and_stay_clear_of_the_road() {
         let s = world();
         for (id, facade, edge) in [
-            (zhiyuan::LABS[1], pt(236.5, 155.), pt(254., 155.)),
-            (zhiyuan::LABS[2], pt(224., 290.5), pt(224., 298.)),
+            (zhiyuan::LABS[1], pt(236.85, 156.35), pt(254., 156.35)),
+            (zhiyuan::LABS[2], pt(224., 290.3), pt(224., 298.)),
         ] {
             let p = PLACES[id];
             assert!(p.frontage().distance(facade) < 0.01);

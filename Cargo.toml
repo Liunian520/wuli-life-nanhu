@@ -1,6 +1,6 @@
 [package]
 name = "wuli-life-nanhu"
-version = "1.7.6"
+version = "1.7.7"
 edition = "2024"
 description = "武理人生-南湖 · 武汉理工大学南湖校区非官方 3D 探索游戏"
 repository = "https://github.com/Liunian520/wuli-life-nanhu"
