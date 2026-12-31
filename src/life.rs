@@ -418,7 +418,9 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
         s.origin = xyz(shell.center, 0.);
         let w = shell.width;
         s.floor(0., 1.6, w + 0.5, d + 4., 0.041, PAVING);
-        s.solid(0., -f, w, 0.4, 4.92, 0xc9c1b1);
+        if i != 12 {
+            s.solid(0., -f, w, 0.4, 4.92, 0xc9c1b1);
+        }
         for side in [-1., 1.] {
             if i != 12 || side > 0. {
                 s.solid(side * (w * 0.5 - 0.15), 0., 0.33, d, 4.9, 0xb9b7ae);
@@ -428,7 +430,9 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
             s.solid(0., 0., 0.38, d, 4.92, 0xd6cfc2);
             s.cube(0., 2.44, f + 0.27, 0.85, 4.88, 0.88, CREAM);
         }
-        s.cube(0., 4.99, 0., w + 0.4, 0.28, d + 0.52, 0xd8d1bd);
+        // The north stair occupies a recess in the building footprint.
+        let cut = if i == 12 { zhiyuan_hall::RECESS } else { 0. };
+        s.cube(0., 4.99, cut * 0.5, w + 0.4, 0.28, d + 0.52 - cut, 0xd8d1bd);
         let upper = if is_hall { top } else { 1.08 };
         // The west terrace of Yue is open in front of the upper gallery.
         let lower = if i == 33 { upper - 3.6 } else { upper };
@@ -498,7 +502,9 @@ fn room(s: &mut Scene, i: usize, tint: u32) {
                 } else {
                     6.72 + (floor - 1) as f32 * 3.6
                 };
-                s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
+                if i != 12 {
+                    s.cube(side * w * 0.25, y, -f - 0.09, w * 0.44, 1.48, 0.24, GLASS);
+                }
                 if matches!(i, 12 | 33) && side < 0. {
                     continue;
                 }
@@ -666,14 +672,15 @@ fn hall(s: &mut Scene, i: usize) {
         let step = counter_width(p);
         counter(s, (j as f32 - 2.) * step, bar, step, name, theme);
     }
-    s.solid(
-        0.,
-        (bar - 2.8 - f) * 0.5,
-        p.width - 0.5,
-        bar + f - 2.8,
-        4.7,
-        0x8a7a62,
-    );
+    // Keep aisles around the kitchen for the three north doors and the
+    // west entrance. The original south entrance and all counters stay put.
+    let (back, span) = if i == 12 {
+        (-8., counter_width(p) * 5.)
+    } else {
+        (-f, p.width - 0.5)
+    };
+    let front = bar - 2.8;
+    s.solid(0., (front + back) * 0.5, span, front - back, 4.7, 0x8a7a62);
     for side in [-1., 1.] {
         for j in 0..((p.width * 0.5 - 3.) / 4.6) as i32 {
             let x = side * (5. + j as f32 * 4.6);
@@ -1532,6 +1539,37 @@ pub fn staff(s: &mut Scene, cam: &Camera3D) {
 mod tests {
     use super::*;
     #[test]
+    fn both_labs_have_vertical_names_on_the_south_blades() {
+        let scene = world();
+        for (i, name) in ["物理楼", "力学楼"].into_iter().enumerate() {
+            let (_, _, x, _, z) = central::TEACHING[i * 4 + 2];
+            let mut letters: Vec<_> = scene
+                .boards
+                .iter()
+                .filter(|b| {
+                    b.ink_only
+                        && (b.center.x - x - 0.8).abs() < 0.25
+                        && (b.center.z - z + 1.8).abs() < 0.35
+                })
+                .collect();
+            letters.sort_by(|a, b| b.center.y.total_cmp(&a.center.y));
+            assert_eq!(
+                letters.iter().map(|b| b.text.as_str()).collect::<String>(),
+                name
+            );
+            assert!(
+                letters
+                    .windows(2)
+                    .all(|ab| ab[0].center.y - ab[1].center.y > 1.8)
+            );
+            assert!(
+                letters
+                    .iter()
+                    .all(|b| b.half.z.abs() > 0.7 && b.half.x.abs() < 0.01)
+            );
+        }
+    }
+    #[test]
     fn campus_bikes_work_after_spawn_in_each_mode() {
         let scene = world();
         for case in 0..5 {
@@ -1767,6 +1805,23 @@ mod tests {
         assert_eq!(g.stamps, 0);
     }
 
+    #[test]
+    fn wenhui_lettering_faces_the_correct_streets() {
+        let s = world();
+        let sign = |text: &str| {
+            s.boards
+                .iter()
+                .find(|b| b.ink_only && b.text == text && b.color == 0xffd474)
+                .unwrap()
+        };
+        let district = sign("南湖校区");
+        let gate = sign("文荟东门");
+        assert!(district.center.y > gate.center.y + 0.5);
+        assert!(district.center.xz().distance(gate.center.xz()) < 0.01);
+        assert!(gate.center.x > PLACES[36].center.x && gate.half.z < 0.);
+        let west = sign("WUHAN UNIVERSITY OF TECHNOLOGY");
+        assert!(west.center.z > 110.7 && west.half.z > 0.);
+    }
     #[test]
     fn all_shopfronts_open_onto_the_east_gate_street() {
         let s = world();

@@ -74,6 +74,7 @@ precision highp float;
 uniform sampler2D Texture;
 uniform float Time;
 uniform float Mood;
+uniform vec3 Sun;
 uniform float Thermal;
 varying vec3 v_dir;
 void main() {
@@ -101,7 +102,7 @@ void main() {
         col = mix(col, vec3(0.95, 0.78, 0.70), horizon * 0.24);
     }
 
-    vec3 sun = normalize(vec3(-1.08, 1.0, 0.64));
+    vec3 sun = normalize(Sun);
     float a = max(0.0, dot(d, sun));
     vec3 sun_col = Mood < 0.5 ? vec3(1.0, 0.78, 0.44) : (Mood < 1.5 ? vec3(1.0, 0.95, 0.80) : vec3(1.0, 0.86, 0.78));
     col += sun_col * (0.26 * pow(a, 10.0) + 0.54 * pow(a, 120.0) + 0.82 * pow(a, 900.0));
@@ -149,6 +150,7 @@ const CUTOUT_FRAG: &str = r#"#version 100
 precision highp float;
 uniform sampler2D Texture;
 uniform float Mood;
+uniform vec3 Sun;
 uniform vec4 View;
 uniform float Thermal;
 uniform float Heat;
@@ -160,7 +162,7 @@ void main() {
     vec4 t = texture2D(Texture, v_uv);
     if (t.a < 0.42) discard;
     vec3 base = t.rgb * v_col.rgb;
-    vec3 sun = normalize(vec3(-1.08, 1.0, 0.64));
+    vec3 sun = normalize(Sun);
     float shade = dot(v_n, v_n) > 0.001
         ? clamp(dot(normalize(v_n), sun) * 0.44 + 0.58, 0.24, 1.0)
         : 0.78;
@@ -1352,6 +1354,7 @@ impl SceneryAssets {
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Sun", UniformType::Float3),
                     UniformDesc::new("Thermal", UniformType::Float1),
                     UniformDesc::new("CamPos", UniformType::Float3),
                 ],
@@ -1375,6 +1378,7 @@ impl SceneryAssets {
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Sun", UniformType::Float3),
                     UniformDesc::new("View", UniformType::Float4),
                     UniformDesc::new("Thermal", UniformType::Float1),
                     UniformDesc::new("Heat", UniformType::Float1),
@@ -1437,6 +1441,8 @@ impl SceneryAssets {
     pub(crate) fn draw_sky(&self, cam: &Camera3D, time: f32, atmosphere: u8, thermal: f32) {
         gl_use_material(&self.sky_mat);
         self.sky_mat.set_uniform("Time", time);
+        self.sky_mat
+            .set_uniform("Sun", crate::light::sun(atmosphere));
         self.sky_mat.set_uniform("Mood", atmosphere as f32);
         self.sky_mat.set_uniform("Thermal", thermal);
         self.sky_mat.set_uniform("CamPos", cam.position);
@@ -1467,6 +1473,8 @@ impl SceneryAssets {
         // Pass 1: Cutout flora, wildlife, and solid 3D furniture.
         gl_use_material(&self.cutout_mat);
         self.cutout_mat.set_uniform("Time", time);
+        self.cutout_mat
+            .set_uniform("Sun", crate::light::sun(atmosphere));
         self.cutout_mat.set_uniform("Mood", mood);
         self.cutout_mat.set_uniform("View", view);
         self.cutout_mat.set_uniform("Thermal", thermal);

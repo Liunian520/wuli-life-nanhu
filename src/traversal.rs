@@ -2501,6 +2501,89 @@ mod tests {
         }
     }
     #[test]
+    fn science_spans_and_meiling_approaches_are_passable() {
+        let scene = world();
+        for (x, z) in [(167.8, 6.), (173.25, -42.)] {
+            let p = pt(x, z);
+            assert!(
+                scene
+                    .contact_candidates(p)
+                    .any(|b| b.overlaps(p, 0.2, 4., 5.))
+            );
+            for offset in [-1., 0., 1.] {
+                let q = p + pt(0., offset);
+                assert!(
+                    !scene
+                        .contact_candidates(q)
+                        .any(|b| b.overlaps(q, 1., 0.16, 3.8))
+                );
+            }
+        }
+        for p in [
+            pt(170.47, -46.76),
+            pt(205., 32.75),
+            pt(202.2, -4.8),
+            pt(225.6, -13.5),
+            pt(149.4, 60.7),
+            pt(255.3, -370.82),
+            pt(259.6, -358.4),
+        ] {
+            assert!(!clear(&scene.walls, p, 0.14), "missing footprint at {p:?}");
+            let h = boxue::grade(p);
+            assert!(
+                scene
+                    .contact_candidates(p)
+                    .any(|b| b.overlaps(p, 0.14, h + 0.12, h + 1.6)),
+                "missing solid at {p:?}"
+            );
+        }
+        for case in 0..5 {
+            let mut g = Game::default();
+            match case {
+                0 => g.mode = PlayMode::Sightseeing,
+                1 => g.mode = PlayMode::Daily,
+                2 => g.start_invasion(0),
+                3 => g.start_extraction(),
+                _ => {
+                    g.deploy_defense(0);
+                    g.step_insertion(0.1, &scene, true);
+                }
+            }
+            for (start, end) in [
+                (pt(158., 6.), pt(180., 6.)),
+                (pt(163., -42.), pt(186., -42.)),
+                (pt(134., 54.), pt(166., 54.)),
+                (pt(258., -383.8), pt(250., -369.)),
+                (pt(268., -383.8), pt(260., -369.)),
+                (pt(241., -366.8), pt(254., -366.8)),
+                (pt(251., -366.8), pt(257., -357.)),
+                (pt(257., -357.), pt(269., -349.)),
+            ] {
+                for (a, b) in [(start, end), (end, start)] {
+                    assert!(
+                        clear_segment(&scene.walls, a, b, 0.41),
+                        "map {a:?} to {b:?}"
+                    );
+                    let delta = b - a;
+                    g.reset_motion();
+                    g.p = a;
+                    g.h = boxue::grade(a);
+                    g.face = delta.x.atan2(-delta.y);
+                    for _ in 0..40 {
+                        g.nearby_solids(&scene);
+                        advance(&mut g, 10, delta.length() * 0.15, false);
+                    }
+                    assert!(
+                        g.p.distance(b) < 0.2 && (g.h - boxue::grade(b)).abs() < 0.15,
+                        "mode {case} from {a:?} to {b:?} stopped at {:?} height {}",
+                        g.p,
+                        g.h
+                    );
+                }
+            }
+        }
+    }
+    #[test]
     fn campus_gates_have_separate_open_lanes_and_solid_landmarks() {
         let scene = world();
         let out = (GATE - pt(359., -323.)).normalize();
@@ -2516,6 +2599,12 @@ mod tests {
             east - Vec2::Y * 17.6,
             west + pt(-10.3, -10.05),
             pt(-484., 93.56),
+            pt(-517., 93.6),
+            pt(-509., 125.52),
+            pt(-501., 115.),
+            pt(-514.3, 75.13),
+            pt(-514.3, 81.26),
+            pt(407., 114.),
         ] {
             assert!(!clear(&scene.walls, p, 0.18), "missing map footprint {p:?}");
             assert!(
@@ -2541,6 +2630,8 @@ mod tests {
                 (east, Vec2::X),
                 (east - Vec2::Y * 7.08, Vec2::X),
                 (west, -Vec2::X),
+                (pt(-509., 110.7), Vec2::X),
+                (pt(-518.5, 120.5), pt(-47., 186.3).normalize()),
                 (west + pt(-10.3, -8.4), -Vec2::X),
             ] {
                 for sign in [-1., 1.] {
@@ -2820,14 +2911,14 @@ mod tests {
     fn zhiyuan_outside_flight_reaches_food_and_returns_without_jumps() {
         let s = world();
         for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
-            let start = pt(-393.3, -82.);
-            let portico = pt(-389.58, -82.);
-            let turn = pt(-389.58, -96.6);
-            let across = pt(-386.86, -96.6);
-            let landing = pt(-386.86, -87.55);
-            let door = pt(-383., -87.55);
-            let side = pt(-383., -81.);
-            let aisle = pt(-354., -81.);
+            let start = pt(-348., -109.);
+            let portico = pt(-348., -102.64);
+            let turn = pt(-335.4, -102.64);
+            let across = pt(-335.4, -99.92);
+            let landing = pt(-344.45, -99.92);
+            let door = pt(-344.45, -96.8);
+            let side = pt(-337., -96.8);
+            let aisle = pt(-337., -88.7);
             let counter = pt(-354., -88.7);
             let mut g = Game {
                 mode,
@@ -2869,14 +2960,19 @@ mod tests {
                 walk(&mut g, stop);
             }
             assert!(g.h.abs() < 0.08);
-            for z in [-75.15, -70.85, -66.55] {
-                g.p = pt(-393.3, z);
-                walk(&mut g, pt(-388.7, z));
-                assert!((g.h - 0.28).abs() < 0.04, "porch at {z}: {}", g.h);
-                walk(&mut g, pt(-383.5, z));
+            for x in [-353.3, -359.5, -365.7] {
+                g.p = pt(x, -109.);
+                walk(&mut g, pt(x, -101.));
+                assert!((g.h - 0.28).abs() < 0.04, "porch at {x}: {}", g.h);
+                walk(&mut g, pt(x, -96.));
                 assert!(g.h.abs() < 0.08);
-                walk(&mut g, pt(-393.3, z));
+                walk(&mut g, pt(x, -109.));
             }
+            // The west entrance should remain accessible at street level.
+            g.p = pt(-395., -81.);
+            walk(&mut g, pt(-380., -81.));
+            assert!(g.h.abs() < 0.08);
+            walk(&mut g, pt(-395., -81.));
         }
     }
     #[test]

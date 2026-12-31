@@ -21,6 +21,15 @@ const RADIUS: f32 = 1.35;
 const TO_BEND: Vec2 = Vec2::new(-261.9, -179.6);
 const TRACE: u32 = 0xb2a482;
 const PALE: u32 = 0xd6c5a6;
+// The stone strips traverse the pebbles to the pavement. Do not extend
+// a continuous paved path underneath their open grass joints.
+const CROSSING: (f32, f32) = (-265., -157.);
+const SLABS: usize = 14;
+const PITCH: f32 = 0.54;
+const GRAVEL: u32 = 0xbdb29d;
+// Visible in the same view from Sirui Road. These sit by the inside
+// kerb, not on the two unresolved colour patches farther into the lawn.
+const BENCHES: [(f32, f32); 3] = [(-264.8, -162.4), (-264.35, -169.1), (-264.55, -175.1)];
 const LINKS: &[&[(f32, f32)]] = &[
     &[
         (-380., -204.),
@@ -52,13 +61,7 @@ const LINKS: &[&[(f32, f32)]] = &[
         (-324., -119.),
         (-324., -122.),
     ],
-    &[
-        (-288., -170.),
-        (-279., -170.),
-        (-273., -159.),
-        (-261.6, -157.),
-        (-256., -157.),
-    ],
+    &[(-288., -170.), (-279., -170.), (-273., -159.), CROSSING],
     &[(-267., -136.), (-255., -145.)],
     &[(-279., -216.), (-278., -224.)],
 ];
@@ -227,8 +230,81 @@ pub(super) fn build(s: &mut Scene) {
             s.scaled_tree(x, z, (i % 9) as i32, 0.91);
         }
     }
-    // The paired light traces flank a darker strip. Leave the cross paths
-    // above them so the joints do not cut across the side entrances.
+    // Photo from Sirui Road: a pale, pebbled middle between the two edges.
+    // Reuse the same mitres for all three strips and their map projection.
+    bend(|a, b, u, v| {
+        let (u, v) = (u * 1.3, v * 1.3);
+        s.quad(
+            [a - u, b - v, b + v, a + u].map(|p| xyz(p, 0.021)),
+            c(GRAVEL),
+            geometry::surface(STONE),
+        );
+        // Small flat chips, with a repeatable distribution and no colliders.
+        let n = (a.distance(b) * 2.9).ceil() as usize;
+        for i in 0..n {
+            for j in 0..7 {
+                let k = (i * 31 + j * 17 + i * j * 5) % 47;
+                let t = (i as f32 + 0.2 + 0.012 * k as f32) / n as f32;
+                let offset = (j as f32 - 3.) * 0.34 + 0.004 * (k as f32 - 23.);
+                let p = a.lerp(b, t) + u.lerp(v, t) * offset;
+                let e = Vec2::from_angle(k as f32 * 1.83) * (0.079 + k as f32 * 0.0015);
+                let d = e.perp() * 0.72;
+                s.face(
+                    [p + e, p + d, p - e, p - d].map(|v| xyz(v, 0.026)),
+                    c([0xe1d7c3, 0x928675, 0xa59a85, 0xd3c3af][k % 4]),
+                );
+            }
+        }
+    });
+    let (x, z) = CROSSING;
+    for j in 0..SLABS {
+        let u = x + PITCH * (j as f32 + 0.5);
+        let shift = [0.04, -0.06, 0., -0.027][j % 4];
+        // A staggered pair of stones in each course, flush enough to walk.
+        let joint = if j % 2 == 0 { 0.18 } else { -0.21 };
+        for (a, b) in [(-0.88, joint), (joint, 0.88)] {
+            let v = z + shift + (a + b) * 0.5;
+            let h = b - a - 0.026;
+            // Follow the raised grass verge at the pavement. Flat decals
+            // disappear under the crown and leave a gap in the crossing.
+            let color = [0xbcbdb4, 0xc9c9c2, 0xb4b5ad][j % 3];
+            for (mid, w, d, y, tint) in [
+                (u, 0.424, h, 0.042, 0x817d72),
+                (u - 0.012, 0.39, h - 0.03, 0.048, color),
+            ] {
+                let vertex = |f, side| {
+                    let p = pt(mid + f * w, v + side * d * 0.5);
+                    xyz(p, grade(p) + y)
+                };
+                let n = if j + 4 >= SLABS { 4 } else { 1 };
+                for i in 0..n {
+                    let a = i as f32 / n as f32 - 0.5;
+                    let b = (i + 1) as f32 / n as f32 - 0.5;
+                    s.quad(
+                        [vertex(a, -1.), vertex(b, -1.), vertex(b, 1.), vertex(a, 1.)],
+                        c(tint),
+                        geometry::surface(STONE),
+                    );
+                }
+            }
+        }
+    }
+    for (x, z) in BENCHES {
+        s.wall(x, z, 0.53, 1.83);
+        for side in [-0.62, 0.62] {
+            s.cube(x, 0.19, z + side, 0.41, 0.38, 0.19, 0x888780);
+        }
+        s.cube(x, 0.425, z, 0.53, 0.12, 1.83, 0xb9b6aa);
+    }
+    // Young roadside trees either side of the stepping stones, set in
+    // the grass beyond the pavement, leaving the tactile strip clear.
+    for (i, z) in [-151.8, -161.3].into_iter().enumerate() {
+        let p = pt(-258.1, z);
+        if clear(&s.walls, p, 0.84) {
+            s.scaled_tree(p.x, p.y, i as i32 + 1, 0.58);
+        }
+    }
+    // Keep edging below intersecting paths and slabs.
     bands(|a, b, u, v| {
         s.quad(
             [a - u, b - v, b + v, a + u].map(|p| xyz(p, 0.023)),
@@ -240,6 +316,18 @@ pub(super) fn build(s: &mut Scene) {
 
 // Use the same joint at both ends of adjoining segments, including on the map.
 fn bands(mut draw: impl FnMut(Vec2, Vec2, Vec2, Vec2)) {
+    bend(|a, b, u, v| {
+        for side in [-1., 1.] {
+            draw(
+                a + u * (side * 1.425),
+                b + v * (side * 1.425),
+                u * 0.125,
+                v * 0.125,
+            );
+        }
+    });
+}
+fn bend(mut draw: impl FnMut(Vec2, Vec2, Vec2, Vec2)) {
     let point = |i: usize| Vec2::from(EAST[i]);
     let normal = |i: usize| (point(i + 1) - point(i)).normalize().perp();
     let joint = |i: usize| {
@@ -248,15 +336,7 @@ fn bands(mut draw: impl FnMut(Vec2, Vec2, Vec2, Vec2)) {
         (a + b) / (1. + a.dot(b))
     };
     for i in 0..EAST.len() - 1 {
-        let (u, v) = (joint(i), joint(i + 1));
-        for side in [-1., 1.] {
-            draw(
-                point(i) + u * side,
-                point(i + 1) + v * side,
-                u * 0.55,
-                v * 0.55,
-            );
-        }
+        draw(point(i), point(i + 1), joint(i), joint(i + 1));
     }
 }
 // Fan out from the roundabout, bow towards Sirui Road, then sweep
@@ -280,10 +360,23 @@ pub(super) fn map(mid: Vec2, k: f32) {
     let b = mid + TO_BEND * k;
     draw_line(a.x, a.y, b.x, b.y, 0.64 * k, c(TRACE));
     draw_circle(a.x, a.y, RADIUS * k, c(PALE));
+    bend(|p, q, _, _| {
+        let (a, b) = (mid + p * k, mid + q * k);
+        draw_line(a.x, a.y, b.x, b.y, (2.6 * k).max(0.6), c(GRAVEL));
+    });
     bands(|p, q, _, _| {
         let (a, b) = (mid + p * k, mid + q * k);
-        draw_line(a.x, a.y, b.x, b.y, (1.1 * k).max(0.6), c(0xe2d2b5));
+        draw_line(a.x, a.y, b.x, b.y, (0.25 * k).max(0.35), c(0xe2d2b5));
     });
+    let cross = mid + Vec2::from(CROSSING) * k;
+    draw_line(
+        cross.x,
+        cross.y,
+        cross.x + SLABS as f32 * PITCH * k,
+        cross.y,
+        (1.76 * k).max(0.7),
+        c(STONE),
+    );
     spans(|p, q| {
         let a = mid + p * k;
         let b = mid + q * k;
@@ -333,7 +426,15 @@ mod tests {
     #[test]
     fn paving_and_tree_pits_leave_the_court_entries_open() {
         let s = world();
+        for p in BENCHES {
+            assert!(!clear(&s.walls, Vec2::from(p), 0.2));
+        }
+        // The final courses rise over the verge before meeting the sidewalk.
+        let end = Vec2::from(CROSSING) + Vec2::X * (SLABS as f32 * PITCH);
+        assert!(grade(end) > 0.08);
+        assert!(grade(end - Vec2::X * 0.88) > grade(end));
         for (a, b) in [
+            (Vec2::from(CROSSING), pt(-254.9, CROSSING.1)),
             (pt(-378., -139.), pt(-362., -138.1)),
             (pt(-324., -125.), pt(-324., -112.)),
             (pt(-345., -170.), pt(-339., -170.)),

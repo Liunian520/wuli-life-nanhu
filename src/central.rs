@@ -1,5 +1,6 @@
 //! Buildings on either side of the library. See docs/SURVEY.md for registration.
 use super::*;
+mod science;
 
 const WHITE_WALL: u32 = 0xedeae1;
 const CREAM_OCHRE: u32 = 0xe3d1a8;
@@ -467,29 +468,6 @@ fn teaching_section(
     wing_facade_z(s, x0 + 0.3, x1 - 0.3, z0, -1., 5, 3.9, bays, false, GLASS);
 }
 
-/// Elevated 1-story glazed connector bridge between two East-of-Library teaching bars.
-fn bar_bridge(s: &mut Scene, x: f32, z0: f32, z1: f32) {
-    let cz = (z0 + z1) * 0.5;
-    let d = z1 - z0;
-    s.cube(x, 4.5, cz, 6.2, 0.48, d, WHITE_WALL);
-    s.cube(x, 8.2, cz, 6.4, 0.42, d, WHITE_WALL);
-    s.floor(x, cz, 5.8, d - 0.2, 8.42, ROOF);
-    for k in [-1., 1.] {
-        s.cube(x + k * 2.95, 6.35, cz, 0.18, 3.3, d, GLASS_TEAL);
-        for j in -2..=2 {
-            s.cube(
-                x + k * 3.02,
-                6.35,
-                cz + j as f32 * (d * 0.22),
-                0.24,
-                3.55,
-                0.28,
-                WHITE_WALL,
-            );
-        }
-    }
-}
-
 // Match each map hit area to a stepped wing or recessed connector.
 // These are footprints; the facing entrances share a separate paved court.
 const HALL: [usize; 4] = zhiyuan::SCIENCE;
@@ -525,7 +503,6 @@ fn teaching_courts(s: &mut Scene) {
         let front = p.approach() + dir(p.angle) * if j < 3 { 6. } else { 4. };
         s.origin = xyz(front, 0.);
         s.yaw = p.angle;
-        let sign = if wide { 0x19555e } else { 0x304d70 };
         s.cube(0., 1.63, 0.06, 6.9, 3.26, 0.52, PLINTH);
         for k in -2..=2 {
             let x = k as f32 * 1.28;
@@ -539,10 +516,11 @@ fn teaching_courts(s: &mut Scene) {
         }
         s.cube(0., 3.38, 0.92, 9.6, 0.24, 2.32, WHITE_WALL);
         s.cube(0., 3.54, 1.99, 9.6, 0.15, 0.19, CREAM_OCHRE);
-        // Keep the lettering visible from eye height in the narrow lane.
-        let fascia = if wide { 0.31 } else { 1.77 };
-        s.cube(0., 4.34, fascia, 8.86, 1.51, 0.56, sign);
-        s.board(p.name, vec3(0., 4.34, fascia + 0.30), 8.74, 1.43, sign);
+        // Physics and Mechanics carry their names on the east end wall.
+        if !wide {
+            s.cube(0., 4.34, 1.77, 8.86, 1.51, 0.56, 0x304d70);
+            s.board(p.name, vec3(0., 4.34, 2.07), 8.74, 1.43, 0x304d70);
+        }
         s.floor(0., 1.67, 8.8, 3.32, 0.037, STONE_DARK);
     }
     s.origin = Vec3::ZERO;
@@ -584,57 +562,7 @@ fn science_bar(s: &mut Scene, i: usize) {
     for (k, &(_, x0, x1, z0, z1)) in a.iter().enumerate() {
         match k {
             0 | 2 => {
-                teaching_section(
-                    s,
-                    pt(x0, x1),
-                    pt(z0, z1),
-                    h,
-                    if k == 0 { 8 } else { 5 },
-                    true,
-                );
-                let (x, side) = if k == 0 { (x0, -1.) } else { (x1, 1.) };
-                let depth = z1 - z0;
-                let cz = (z0 + z1) * 0.5;
-                s.cube(
-                    x + side * 0.06,
-                    h * 0.5,
-                    cz,
-                    0.17,
-                    h - 0.5,
-                    depth - 1.6,
-                    GLASS_DARK,
-                );
-                for f in 1..=5 {
-                    s.cube(
-                        x + side * 0.25,
-                        f as f32 * fh,
-                        cz,
-                        0.68,
-                        0.4,
-                        depth - 0.4,
-                        WHITE_WALL,
-                    );
-                }
-                for j in -3..=3 {
-                    s.cube(
-                        x + side * 0.17,
-                        h * 0.5,
-                        cz + j as f32 * (depth - 1.6) / 6.,
-                        0.29,
-                        h,
-                        0.21,
-                        WHITE_WALL,
-                    );
-                }
-                if k == 2 {
-                    end_portal_frame(s, x + 0.42, pt(z0, z1), h, 1.4, 5, fh);
-                } else {
-                    let x = x0 + 11.;
-                    s.cube(x, h * 0.5, z1 - 0.18, 6.8, h - 0.4, 0.31, GLASS_DARK);
-                    for f in 1..5 {
-                        s.cube(x, f as f32 * fh, z1, 7.1, 0.38, 0.65, WHITE_WALL);
-                    }
-                }
+                science::wing(s, i, k);
             }
             1 => {
                 let cx = (x0 + x1) * 0.5;
@@ -654,51 +582,8 @@ fn science_bar(s: &mut Scene, i: usize) {
                 }
                 s.cube(cx, 3.6, z1 + 1.6, 6.2, 0.36, 3.45, WHITE_WALL);
             }
-            _ => {
-                let x = (x0 + x1) * 0.5;
-                let z = (z0 + z1) * 0.5;
-                s.wall(x, z, x1 - x0, z1 - z0);
-                s.cube(x, 10.6, z, x1 - x0, 21.2, z1 - z0, CREAM_OCHRE);
-                s.cube(x, 21.38, z, 3.4, 0.36, 5.89, WHITE_WALL);
-                s.cube(x1 + 0.04, 10.55, z, 0.13, 20.56, 3.74, GLASS_TEAL);
-                for j in -2..=2 {
-                    s.cube(
-                        x1 + 0.13,
-                        10.5,
-                        z + j as f32 * 0.92,
-                        0.21,
-                        21.,
-                        0.13,
-                        PLINTH,
-                    );
-                }
-                for f in 1..=5 {
-                    s.cube(x1 + 0.12, f as f32 * fh, z, 0.26, 0.34, 3.98, WHITE_WALL);
-                }
-            }
+            _ => science::stair(s, i),
         }
-    }
-    let z = a[2].3 + 6.8;
-    s.cube(185., h + 0.86, z, 22., 0.2, 7.2, GLASS_DARK);
-    for k in [-1., 1.] {
-        s.cube(185., h + 1.4, z + k * 3.55, 22.4, 1.34, 0.42, WHITE_WALL);
-        s.cube(185. + k * 11., h + 1.4, z, 0.4, 1.34, 6.96, WHITE_WALL);
-    }
-    for j in 0..6 {
-        let x = 176.5 + 3.4 * j as f32;
-        s.cube(x, h + 1.26, z, 2.3, 0.74, 3.48, PLINTH);
-        s.oval(x, h + 1.64, z, 0.85, 0.85, GLASS_DARK);
-    }
-    for j in 0..=8 {
-        s.cube(
-            198. + j as f32 * 0.43,
-            h + 1.,
-            a[2].4 - 3.5,
-            0.15,
-            0.41,
-            6.5,
-            WHITE_WALL,
-        );
     }
 }
 
@@ -712,30 +597,17 @@ fn science_gardens(s: &mut Scene) {
             hedge_box(s, 223., z + k * 11.34, 17.6, 0.9, 0.59);
             hedge_box(s, 223. + k * 8.32, z, 0.91, 23., 0.59);
         }
-        s.tree(217., z - 7., 2);
-        s.tree(218., z + 7., 5);
-    }
-    s.tree(226., 26., 3);
-    s.tree(227., 35., 4);
-    s.origin = vec3(225.6, 0., -13.5);
-    s.yaw = -0.44;
-    for x in [-3.65, 3.65] {
-        for z in [-4.2, 4.2] {
-            let p = pt(225.6, -13.5) + Vec2::from_angle(s.yaw).rotate(pt(x, z));
-            s.wall(p.x, p.y, 0.41, 0.41);
-            s.cube(x, 1.86, z, 0.32, 3.72, 0.32, 0x635947);
+        if z < 0. {
+            s.tree(217., z - 7., 2);
         }
-        s.cube(x, 3.68, 0., 0.22, 0.29, 10.9, 0x584d40);
+        // Low clipped crowns at the crossing leave the lab names in view.
+        for i in 0..7 {
+            let x = 216. + 2.24 * i as f32;
+            let q = if z < 0. { z + 9.4 } else { z - 9.4 };
+            s.ball(vec3(x, 0.52, q), vec3(1.25, 0.81, 1.12), HEDGE);
+        }
     }
-    for i in -5..=5 {
-        s.cube(0., 3.86, i as f32 * 1.04, 9.47, 0.21, 0.14, 0x665c4e);
-    }
-    for i in -3..=3 {
-        s.cube(i as f32 * 1.34, 4., 0., 0.115, 0.14, 10.98, 0x62584e);
-    }
-    s.cube(0., 4.09, 0., 9.59, 0.09, 11.03, 0x9eaba0);
-    s.origin = Vec3::ZERO;
-    s.yaw = 0.;
+    science::shelters(s);
     // Wire panels front only the visible section. Keep the cross path open.
     s.wall(232.19, -14., 0.1, 22.);
     for i in -5..=5 {
@@ -762,28 +634,6 @@ fn science_gardens(s: &mut Scene) {
             0xd9ded7,
         );
     }
-    // End elevations read differently from the central road.
-    for z in [-15.25, 32.75] {
-        s.cube(205.18, 9.75, z, 0.38, 19.5, 5.42, GLASS_DARK);
-        s.cube(205.4, 9.75, z, 0.12, 19.5, 0.09, WHITE_WALL);
-        for j in 1..=5 {
-            s.cube(205.42, j as f32 * 3.9, z, 0.19, 0.21, 5.53, WHITE_WALL);
-        }
-    }
-    s.origin = vec3(202.96, 0., -26.71);
-    s.yaw = -std::f32::consts::FRAC_PI_2;
-    s.cube(0., 9.81, 0., 2.73, 19.62, 1.13, WHITE_WALL);
-    for (j, ch) in ["力", "学", "楼"].iter().enumerate() {
-        s.lettering(
-            ch,
-            vec3(0., 10.6 - j as f32 * 1.83, 0.59),
-            1.26,
-            1.45,
-            0x483831,
-        );
-    }
-    s.origin = Vec3::ZERO;
-    s.yaw = 0.;
 }
 
 pub fn east_library_complex(s: &mut Scene) {
@@ -863,15 +713,14 @@ pub fn east_library_complex(s: &mut Scene) {
     }
     s.cube(215., h + 1.28, -92., 9., 2.52, 6.2, CREAM_OCHRE);
     s.cube(215., h + 2.62, -92., 9.6, 0.22, 6.8, WHITE_WALL);
-    // One raised link near the change of width. Leave the court passable underneath.
-    bar_bridge(s, 167.8, TEACHING[5].4, TEACHING[1].3);
+    science::bridges(s);
     // Recessed walk along the former duplicate building's footprint.
     s.floor(141., -38., 47., 12.2, 0.021, GRASS);
     for x in [121., 129., 137., 145., 153., 161.] {
         s.tree(x, -38., 2);
         s.floor(x, -38., 3.45, 3.45, 0.046, HEDGE);
     }
-    // 5. East courtyard plaza, hedged rectangular pergola island & landscaped buffers.
+    // 5. East courtyard plaza, fenced panel canopy & landscaped buffers.
     s.floor(222., 8., 34., 96., 0.014, STONE);
     for z in [-28., -12., 4., 20., 36., 52.] {
         s.floor(222., z, 32., 0.35, 0.019, STONE_DARK);

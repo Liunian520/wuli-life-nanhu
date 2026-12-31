@@ -4,9 +4,20 @@ use macroquad::miniquad::{Comparison, PipelineParams, UniformDesc, UniformType};
 use macroquad::texture::{RenderTargetParams, render_target_ex};
 use std::cell::{Cell, RefCell};
 
+// +X is east, +Z south. Unit elevation makes -sun.xz the ground
+// displacement per metre of height for both shadow cameras. These are
+// representative times of day, independent of the player's wall clock.
+pub(crate) fn sun(mood: u8) -> Vec3 {
+    match mood {
+        1 => vec3(-0.48, 1., 0.68),
+        2 => vec3(1.51, 1., 0.46),
+        _ => vec3(-1.84, 1., 0.53),
+    }
+}
+
 fn shadow_source() -> ShaderSource<'static> {
     ShaderSource::Glsl {
-        vertex: "#version 100\nprecision highp float; attribute vec3 position;uniform vec3 Origin;void main(){gl_Position=vec4((position.xz+position.y*vec2(1.08,-0.64)-Origin.xy)/Origin.z,0.,1.);}",
+        vertex: "#version 100\nprecision highp float; attribute vec3 position;uniform vec3 Origin;uniform vec2 Slope;void main(){gl_Position=vec4((position.xz+position.y*Slope-Origin.xy)/Origin.z,0.,1.);}",
         fragment: "#version 100\nprecision mediump float;void main(){gl_FragColor=vec4(1.);}",
     }
 }
@@ -44,6 +55,7 @@ fn campus_params() -> MaterialParams {
             UniformDesc::new("DamageB", UniformType::Float3),
             UniformDesc::new("CampusDmg", UniformType::Float4).array(8),
             UniformDesc::new("Mood", UniformType::Float1),
+            UniformDesc::new("Sun", UniformType::Float4),
             UniformDesc::new("Thermal", UniformType::Float1),
         ],
         textures: vec![
@@ -59,7 +71,9 @@ fn campus_params() -> MaterialParams {
 pub struct Light {
     material: Material,
     campus: RefCell<Option<stream::Campus>>,
-    _shadow: RenderTarget,
+    shadow: RenderTarget,
+    caster: Material,
+    shadow_mood: Cell<u8>,
     silhouettes: RenderTarget,
     projection: Material,
     reflection: RenderTarget,
@@ -80,8 +94,6 @@ impl Seed {
         self.unit() * 2. - 1.
     }
 }
-// Separable smoothstep-LUT octave accumulation at full 512x512 resolution (~5x faster
-// than per-pixel closure evaluation while matching the original output within ±1 LSB).
 // Both procedural maps are power-of-two. Build the pyramid once, before
 // the shadow bake. The grain is seamless, the leaf cutout has clamped edges.
 fn filtered_map(pixels: &[u8], repeat: bool) -> Texture2D {
@@ -98,6 +110,25 @@ fn filtered_map(pixels: &[u8], repeat: bool) -> Texture2D {
     texture
 }
 
+// A single repeating RGBA tile stays within the existing sampler budget.
+// R and G retain the original noise and broad variation for masks, sky and
+// water. BA store signed tangent slopes from the same fine height field.
+// Central differences wrap on both axes. Mip filtering averages slopes.
+fn finish_map(pixels: &mut [u8]) {
+    const SIDE: usize = 512;
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let i = (y * SIDE + x) * 4;
+            let h = |u: usize, v: usize| i32::from(pixels[((v % SIDE) * SIDE + u % SIDE) * 4]);
+            let dx = h(x + SIDE - 1, y) - h(x + 1, y);
+            let dy = h(x, y + SIDE - 1) - h(x, y + 1);
+            pixels[i + 2] = (128 + dx / 2) as u8;
+            pixels[i + 3] = (128 + dy / 2) as u8;
+        }
+    }
+}
+
+// Separable smoothstep-LUT octave accumulation at full 512x512 resolution.
 fn grain() -> Texture2D {
     let mut rng = Seed(518);
     let mut pixels = vec![255u8; 512 * 512 * 4];
@@ -154,6 +185,7 @@ fn grain() -> Texture2D {
         pixels[p] = (rng.unit() * 255.) as u8;
         pixels[p + 1] = (acc * 255.) as u8;
     }
+    finish_map(&mut pixels);
     filtered_map(&pixels, true)
 }
 // Rasterise a branching twig into an alpha cutout, shared by all tree crowns.
@@ -263,6 +295,72 @@ fn leaves() -> Texture2D {
     }
     filtered_map(&pixels, false)
 }
+// The height pass only needs foliage cutouts. A separate shader avoids
+// sampling the shadow target while rebaking it on a preset change.
+fn shadow_caster(leaves: &Texture2D) -> Material {
+    let caster = load_material(
+        ShaderSource::Glsl {
+            vertex: r#"#version 100
+precision highp float;
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 normal;
+uniform vec2 Slope;
+varying vec4 LeafHeight;
+void main(){
+    LeafHeight=vec4(texcoord,normal.w,position.y);
+    gl_Position=vec4((position.xz+position.y*Slope)/800.,.99-position.y*.018,1.);
+}"#,
+            fragment: r#"#version 100
+precision highp float;
+varying vec4 LeafHeight;
+uniform sampler2D Leaves;
+void main(){
+    float t=LeafHeight.z;
+    if(LeafHeight.w<.14 || (t>26.5 && t<27.5))discard;
+    if(t>5.5 && t<6.5){
+        vec4 mask=texture2D(Leaves,LeafHeight.xy,-.7);
+        if(t>6.15 ? mask.g<.43 : mask.a<.46)discard;
+    }
+    float height=LeafHeight.w*.01;
+    gl_FragColor=vec4(floor(height*255.)/255.,fract(height*255.),0.,1.);
+}"#,
+        },
+        MaterialParams {
+            uniforms: vec![UniformDesc::new("Slope", UniformType::Float2)],
+            textures: vec!["Leaves".into()],
+            pipeline_params: PipelineParams {
+                depth_write: true,
+                depth_test: Comparison::LessOrEqual,
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    caster.set_texture("Leaves", leaves.clone());
+    caster
+}
+
+fn bake_height(scene: &Scene, target: &RenderTarget, caster: &Material, slope: Vec2) {
+    set_camera(&Camera3D {
+        render_target: Some(target.clone()),
+        ..Default::default()
+    });
+    clear_background(BLACK);
+    gl_use_material(caster);
+    caster.set_uniform("Slope", slope);
+    // Keep the staging allocation bounded even when switching at runtime.
+    for batch in scene.parts.chunks(64) {
+        for mesh in batch {
+            draw_mesh(mesh);
+        }
+        // SAFETY: render thread only, after the last draw borrow ended.
+        unsafe { macroquad::window::get_internal_gl() }.flush();
+    }
+    set_default_camera();
+    gl_use_default_material();
+}
+
 impl Light {
     pub fn bake(scene: &Scene) -> Self {
         let material = load_material(
@@ -284,30 +382,12 @@ impl Light {
                 sample_count: 1,
             },
         );
-        set_camera(&Camera3D {
-            render_target: Some(target.clone()),
-            ..Default::default()
-        });
-        clear_background(BLACK);
-        gl_use_material(&material);
-        material.set_uniform("View", vec4(0., 0., 0., -1.));
+        let caster = shadow_caster(&textures[1]);
+        bake_height(scene, &target, &caster, -sun(0).xz());
         material.set_uniform("DamageA", Vec3::ZERO);
         material.set_uniform("DamageB", Vec3::ZERO);
         material.set_uniform_array("CampusDmg", &[Vec4::ZERO; 8]);
-        material.set_uniform("Mood", 0.0_f32);
         material.set_uniform("Thermal", 0.0_f32);
-        // Macroquad retains its largest queued batch, including staging
-        // buffers. Reuse a small batch throughout the one-time shadow bake.
-        // Each flush resumes the same target without clearing its depth.
-        for batch in scene.parts.chunks(64) {
-            for mesh in batch {
-                draw_mesh(mesh);
-            }
-            // SAFETY: render thread only, after the last draw borrow ended.
-            unsafe { macroquad::window::get_internal_gl() }.flush();
-        }
-        set_default_camera();
-        gl_use_default_material();
         // Compare packed heights first. The shader interpolates visibility.
         target.texture.set_filter(FilterMode::Nearest);
         material.set_texture("Shadow", target.texture.clone());
@@ -340,6 +420,7 @@ impl Light {
                     UniformDesc::new("DamageB", UniformType::Float3),
                     UniformDesc::new("CampusDmg", UniformType::Float4).array(8),
                     UniformDesc::new("Mood", UniformType::Float1),
+                    UniformDesc::new("Sun", UniformType::Float4),
                 ],
                 textures: vec!["Leaves".into()],
             },
@@ -360,7 +441,10 @@ impl Light {
         let projection = load_material(
             shadow_source(),
             MaterialParams {
-                uniforms: vec![UniformDesc::new("Origin", UniformType::Float3)],
+                uniforms: vec![
+                    UniformDesc::new("Origin", UniformType::Float3),
+                    UniformDesc::new("Slope", UniformType::Float2),
+                ],
                 ..Default::default()
             },
         )
@@ -384,7 +468,9 @@ impl Light {
             rear,
             mirror,
             projection,
-            _shadow: target,
+            shadow: target,
+            caster,
+            shadow_mood: Cell::new(0),
             _textures: textures,
             actor_scene: RefCell::new(Scene::render_only()),
             mini_shadows: RefCell::new(Scene::render_only()),
@@ -392,6 +478,12 @@ impl Light {
         }
     }
     pub fn render(&self, cam: &Camera3D, g: &Game, scene: &Scene) {
+        let source = sun(g.atmosphere).extend(if g.lite { 0. } else { 1. });
+        let slope = -source.xyz().xz();
+        if self.shadow_mood.get() != g.atmosphere {
+            bake_height(scene, &self.shadow, &self.caster, slope);
+            self.shadow_mood.set(g.atmosphere);
+        }
         let mut moving = self.actor_scene.borrow_mut();
         let origin = cam.target.xz();
         let thermal = if g.firearms_mode() {
@@ -415,7 +507,7 @@ impl Light {
         if wakes.is_none() && !rear_view {
             moving.actor_view = Some(geometry::ActorView {
                 main: geometry::Frustum::new(cam),
-                shadow: dynamic_shadows.then_some(origin),
+                shadow: dynamic_shadows.then_some((origin, slope)),
             });
         }
         actors_into(&mut moving, g, cam);
@@ -434,10 +526,10 @@ impl Light {
             let projection_origin =
                 ((origin / texel + Vec2::splat(0.5)).floor() * texel).extend(radius);
             self.projection.set_uniform("Origin", projection_origin);
-            streamed =
-                self.campus.borrow_mut().as_mut().is_some_and(|campus| {
-                    campus.shadow(&moving, &self.silhouettes, projection_origin)
-                });
+            self.projection.set_uniform("Slope", slope);
+            streamed = self.campus.borrow_mut().as_mut().is_some_and(|campus| {
+                campus.shadow(&moving, &self.silhouettes, projection_origin, slope)
+            });
             if !streamed {
                 moving.draw();
             }
@@ -477,6 +569,7 @@ impl Light {
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
+            self.mirror.set_uniform("Sun", source);
             scene.visible(&reflected);
             moving.draw();
         }
@@ -506,6 +599,7 @@ impl Light {
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
+            self.mirror.set_uniform("Sun", source);
             scene.visible(&behind);
             moving.draw();
         }
@@ -550,6 +644,7 @@ impl Light {
             self.prev_thermal.set(thermal);
         }
         self.material.set_uniform("Mood", g.atmosphere as f32);
+        self.material.set_uniform("Sun", source);
         let [left, right] = models::gait::Gait::contacts(g);
         self.material.set_uniform("FootL", left);
         self.material.set_uniform("FootR", right);
@@ -592,6 +687,7 @@ impl Light {
                     [[0.; 4]; 8]
                 },
                 mood: g.atmosphere as f32,
+                sun: source.to_array(),
                 thermal: self.prev_thermal.get(),
             };
             campus.draw(scene, cam, lighting, streamed.then_some(&moving))
@@ -617,6 +713,45 @@ impl Light {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_texture_wraps_and_preserves_existing_masks() {
+        let mut tile = vec![0; 512 * 512 * 4];
+        tile[0] = 254;
+        tile[1] = 77;
+        finish_map(&mut tile);
+        let pixel = |x: usize, y: usize| &tile[4 * (512 * y + x)..4 * (512 * y + x + 1)];
+        assert_eq!(pixel(0, 0), [254, 77, 128, 128]);
+        assert_eq!(pixel(1, 0), [0, 0, 255, 128]);
+        assert_eq!(pixel(511, 0), [0, 0, 1, 128]);
+        assert_eq!(pixel(0, 1), [0, 0, 128, 255]);
+        assert_eq!(pixel(0, 511), [0, 0, 128, 1]);
+        assert_eq!(pixel(7, 8), [0, 0, 128, 128]);
+    }
+
+    #[test]
+    fn sun_and_cast_shadows_use_the_same_elevation() {
+        let [evening, afternoon, morning] = [sun(0), sun(1), sun(2)];
+        assert!(evening.x < afternoon.x && afternoon.x < 0. && morning.x > 0.);
+        assert!(afternoon.xz().length() < morning.xz().length());
+        assert!(afternoon.xz().length() < evening.xz().length());
+        for dir in [evening, afternoon, morning] {
+            assert_eq!(dir.y, 1.);
+            let p = vec3(205., 18., 32.);
+            let project = |q: Vec3| q.xz() - q.y * dir.xz();
+            assert!(project(p + dir * 5.).distance(project(p)) < 0.0001);
+        }
+    }
+
+    #[test]
+    fn painted_or_mineral_surfaces_do_not_inherit_silver() {
+        for rgb in [0xc4c9c7, 0xbec6c8, 0xb9bec2, 0xc5d0d3, 0xb7c6c9] {
+            assert_eq!(geometry::surface(rgb), 30.);
+        }
+        for rgb in [0xebe9df, 0x45748a, 0x788698, 0x33615c, 0xe9deca, 0x94c876] {
+            assert_ne!(geometry::surface(rgb), 30.);
+        }
+    }
 
     #[test]
     fn perspective_depth_is_independent_of_map_translation() {

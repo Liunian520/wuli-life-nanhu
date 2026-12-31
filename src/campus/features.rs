@@ -459,13 +459,12 @@ pub(super) fn ascent(s: &mut Scene) {
     for j in 0..100 {
         let a = band(j);
         let b = band(j + 1);
-        let shine = 0.84 + 0.27 * (j as f32 * 0.14).cos();
         for (k, col) in [0xbda681, 0x70533b, 0xab9275, 0xf1ddaf]
             .into_iter()
             .enumerate()
         {
             let l = (k + 1) % 4;
-            s.face([a[k], b[k], b[l], a[l]], shade(col, shine));
+            s.quad([a[k], b[k], b[l], a[l]], c(col), 30.);
         }
     }
     s.cube(0., 0.24, 3.26, 1.6, 0.43, 0.19, GRANITE);

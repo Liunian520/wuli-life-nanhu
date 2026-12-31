@@ -8,6 +8,8 @@ varying float Ruin;
 uniform sampler2D Leaves;
 uniform float RearPass;
 uniform float Mood;
+uniform vec4 Sun;
+uniform vec4 View;
 void main(){
  if(RearPass<.5 && (P.y<.026 || (ST.z>3.5 && ST.z<4.5))) discard;
  vec3 base=C.rgb;
@@ -21,7 +23,9 @@ void main(){
    base*=.43+leaf.r*.86;
   }
  }
- float direct=dot(N,normalize(vec3(-1.08,1.,.64)));
- vec3 tint=Mood<0.5?vec3(1.06,.92,.84):(Mood<1.5?vec3(1.,1.,1.):vec3(1.04,.96,1.));
- gl_FragColor=vec4(base*tint*(.78+.22*direct),1.);
+ vec3 n=dot(N,P-View.xyz)>0.?-N:N;
+ float direct=max(dot(n,normalize(Sun.xyz)),0.);
+ vec3 fill=Mood<.5?vec3(.55,.59,.70):(Mood<1.5?vec3(.61,.68,.77):vec3(.66,.65,.74));
+ vec3 key=Mood<.5?vec3(.72,.49,.29):(Mood<1.5?vec3(.56,.50,.40):vec3(.53,.39,.32));
+ gl_FragColor=vec4(base*(fill+key*direct),1.);
 }

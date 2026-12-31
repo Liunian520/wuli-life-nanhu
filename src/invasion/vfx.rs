@@ -37,8 +37,6 @@ const UV_SMOKE: Rect = Q_TR;
 const UV_MAGMA: Rect = Q_BL;
 const UV_HEX_SHATTER: Rect = Q_BR;
 
-pub(super) const LIGHT_DIR: Vec3 = Vec3::new(-1.08, 1.0, 0.64);
-
 const ADDITIVE_VERT: &str = r#"#version 100
 precision highp float;
 attribute vec3 position;
@@ -2424,6 +2422,7 @@ impl VfxAssets {
         cam: &Camera3D,
         lite: bool,
         first_person: bool,
+        sunlight: Vec3,
     ) {
         let t = raid.time;
         let leader = raid.leader_rig();
@@ -2439,7 +2438,7 @@ impl VfxAssets {
 
         // 1. Opaque sculpted soft-clay Milk-Frog skin pass (zero per-frame heap realloc).
         gl_use_material(&self.frog_skin_mat);
-        self.frog_skin_mat.set_uniform("LightDir", LIGHT_DIR);
+        self.frog_skin_mat.set_uniform("LightDir", sunlight);
         self.frog_skin_mat.set_uniform("CamPos", cam_pos);
         self.frog_skin_mat.set_uniform("HitFlash", rig.hit_flash);
         self.frog_skin_mat.set_uniform("Enrage", enrage_f);
@@ -2495,6 +2494,7 @@ impl VfxAssets {
                     world_to_local,
                     vec4(closed, open, units, if detail { 1. } else { 0. }),
                     thermal,
+                    sunlight,
                 );
             } else {
                 fill_frog_skin_mesh(&mut skin_batch, &rig, detail);
@@ -2509,7 +2509,7 @@ impl VfxAssets {
                 .filter(|(mf, _)| visible_sphere(mf.center(), 2. * mf.height()));
             let swarm = self.swarm.get_or_init(little::Swarm::new);
             if let Some(gpu) = swarm {
-                gpu.draw(cam, raid, &self.frog_skin, visible.clone());
+                gpu.draw(cam, raid, &self.frog_skin, sunlight, visible.clone());
             }
             if swarm.is_none() || raid.defending() {
                 self.frog_skin_mat.set_uniform("HitFlash", 0.0f32);
@@ -2557,7 +2557,7 @@ impl VfxAssets {
 
         // 2b. PBR-lit textured 3D firearms, tactical crates & distance-culled collapsing rubble slabs.
         gl_use_material(&self.lit_tex_mat);
-        self.lit_tex_mat.set_uniform("LightDir", LIGHT_DIR);
+        self.lit_tex_mat.set_uniform("LightDir", sunlight);
         self.lit_tex_mat.set_uniform("CamPos", cam_pos);
         self.lit_tex_mat.set_uniform("SpecPower", 34.0f32);
         self.lit_tex_mat.set_uniform("Thermal", thermal);
@@ -4231,7 +4231,7 @@ impl VfxAssets {
                 gl.quad_context.clear(None, Some(1.0), None);
             }
             gl_use_material(&self.frog_skin_mat);
-            self.frog_skin_mat.set_uniform("LightDir", LIGHT_DIR);
+            self.frog_skin_mat.set_uniform("LightDir", sunlight);
             self.frog_skin_mat.set_uniform("CamPos", cam_pos);
             self.frog_skin_mat.set_uniform("HitFlash", 0.0f32);
             self.frog_skin_mat.set_uniform("Enrage", 0.0f32);
@@ -4243,7 +4243,7 @@ impl VfxAssets {
             arms_batch.return_to(&mut scratch.general);
 
             gl_use_material(&self.lit_tex_mat);
-            self.lit_tex_mat.set_uniform("LightDir", LIGHT_DIR);
+            self.lit_tex_mat.set_uniform("LightDir", sunlight);
             self.lit_tex_mat.set_uniform("CamPos", cam_pos);
             self.lit_tex_mat.set_uniform("SpecPower", 38.0f32);
             self.lit_tex_mat.set_uniform("Thermal", thermal);

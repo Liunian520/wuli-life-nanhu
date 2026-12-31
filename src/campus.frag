@@ -26,6 +26,7 @@ uniform vec4 Player;
 uniform vec4 FootL;
 uniform vec4 FootR;
 uniform float Mood;
+uniform vec4 Sun; // xyz points to the sun, y=1. w enables close surface detail.
 uniform float Thermal;
 vec3 thermal_ramp(float h){
  h=clamp(h,0.,1.);
@@ -157,21 +158,25 @@ vec3 squareStone(vec2 p,vec2 span,vec3 stone){
  walk*=1.-.16*grid*(1.-north);
  return mix(walk,field,court);
 }
-float visibility(vec2 texel){
+float visibility(vec2 texel,float offset){
  vec2 h=texture2D(Shadow,(texel+.5)/2048.).rg;
- float bias=mix(.09,.84,1.-smoothstep(.1,.65,abs(N.y)));
- return smoothstep(-.24,.09,P.y-dot(h,vec2(100.,100./255.))+bias);
+ return smoothstep(-.21,.07,P.y+offset-dot(h,vec2(100.,100./255.))+.087);
 }
 float shadowLight(){
  // Bilinear PCF avoids inventing tall occluders between roof and pavement.
  vec2 st=lightUv*2048.-.5;
  vec2 p=floor(st), f=fract(st);
- float a=mix(visibility(p),visibility(p+vec2(1.,0.)),f.x);
- float b=mix(visibility(p+vec2(0.,1.)),visibility(p+vec2(1.,1.)),f.x);
+ // Compare each tap at the receiver plane rather than at the centre
+ // height. Shorter noon projections otherwise stripe vertical walls.
+ float den=dot(N,Sun.xyz);
+ vec2 gradient=clamp(-N.xz*(1600./2048.)*sign(den)/max(abs(den),.16),vec2(-1.8),vec2(1.8));
+ float y=-dot(gradient,f);
+ float a=mix(visibility(p,y),visibility(p+vec2(1.,0.),y+gradient.x),f.x);
+ float b=mix(visibility(p+vec2(0.,1.),y+gradient.y),visibility(p+vec2(1.,1.),y+gradient.x+gradient.y),f.x);
  return mix(a,b,f.y);
 }
 vec3 sky(vec3 ray){
- vec3 sun=normalize(vec3(-1.08,1.,.64));
+ vec3 sun=normalize(Sun.xyz);
  float a=max(0.,dot(ray,sun));
  vec3 horizon=Mood<0.5?vec3(.96,.79,.70):(Mood<1.5?vec3(.82,.90,.96):vec3(.96,.83,.88));
  vec3 zenith=Mood<0.5?vec3(.24,.38,.66):(Mood<1.5?vec3(.19,.48,.82):vec3(.42,.56,.78));
@@ -200,6 +205,53 @@ float keyFret(vec2 p) {
  d=min(d,max(abs(p.x-.58),abs(p.y-.5)-.08));
  return 1.-smoothstep(.038,.060,d);
 }
+// Use the existing world projection, including its handedness. Project the
+// gradient into the tangent plane so slopes and reversed quads shade alike.
+vec3 perturb(vec3 n, vec2 gradient){
+ vec3 u=abs(n.y)>.55 || abs(n.x)<=.5 ? vec3(1.,0.,0.) : vec3(0.,0.,1.);
+ vec3 v=abs(n.y)>.55 ? vec3(0.,0.,1.) : vec3(0.,1.,0.);
+ vec3 g=u*gradient.x+v*gradient.y;
+ vec3 q=n+(g-n*dot(g,n));
+ return q*inversesqrt(max(.0001,dot(q,q)));
+}
+// A filtered slope at each side of the same mortar lines as the colour pass.
+vec2 jointSlope(vec2 st,vec2 span,float width){
+ vec2 d=fract(st+.5)-.5;
+ vec2 w=vec2(width)+span*.55;
+ return sign(d)*smoothstep(vec2(0.),w*.48,abs(d))*
+        (1.-smoothstep(w*.48,w,abs(d)))*(1.-smoothstep(vec2(.015),vec2(.12),span));
+}
+float fifth(float a){float s=a*a;return s*s*a;}
+// Split the diffuse pigment and the reflected sky. A rough surface sees
+// a broader horizon, with a much wider and dimmer lobe under direct light.
+vec3 finishLight(vec3 lit,vec3 pigment,vec3 n,vec3 ray,vec3 sun,vec3 key,vec3 fill,
+                 float shade,float rough,float metal,float envAmount){
+ float nv=clamp(dot(n,-ray),.001,1.);
+ float nl=max(0.,dot(n,sun));
+ vec3 reflected=reflect(ray,n);
+ float width=.11+.69*rough;
+ vec3 earth=vec3(.235,.235,.196)+.055*key;
+ vec3 env=mix(earth,fill*1.24,smoothstep(-width,width,reflected.y));
+ vec3 f0=mix(vec3(.04),pigment*.86,metal);
+ vec3 f=f0+(max(vec3(1.-rough),f0)-f0)*fifth(1.-nv);
+ vec3 color=mix(lit,env*f+lit*(1.-metal)*(1.-f),envAmount);
+ if(nl>0. && shade>.001) {
+    vec3 h=sun-ray;
+    h*=inversesqrt(max(.0001,dot(h,h)));
+    float nh=clamp(dot(n,h),0.,1.);
+    float vh=clamp(dot(-ray,h),0.,1.);
+    float a=rough*rough;
+    float d=1.-nh*nh*(1.-a*a);
+    float distribution=a*a/max(.00001,d*d);
+    float k=.5*a;
+    float vis=.25/(mix(nv,1.,k)*mix(nl,1.,k));
+    vec3 spec=(f0+(1.-f0)*fifth(1.-vh))*distribution*vis*nl;
+    // Preserve the colour of the highlight at subpixel solar angles.
+    color+=key*shade*spec/(1.+1.18*max(spec.x,max(spec.y,spec.z)));
+ }
+ return color;
+}
+
 void main(){
  float t=ST.z;
  vec3 base=C.rgb;
@@ -212,12 +264,6 @@ void main(){
    if(leaf.a<.46)discard;
    base*=.43+leaf.r*.86;
   }
- }
- if(View.w<0.){
-  if(P.y<.14 || (t>26.5 && t<27.5))discard;
-  float h=P.y*.01;
-  gl_FragColor=vec4(floor(h*255.)/255.,fract(h*255.),0.,1.);
-  return;
  }
  // The invasion boss has its own textured pass. Keep the coarse proxy
  // for shadow and water reflection passes without drawing it over the skin.
@@ -258,9 +304,9 @@ void main(){
     vec3 normal=normalize(N);
     float rim=pow(1.-clamp(abs(dot(normal,ray)),0.,1.),3.);
     vec3 bounce=reflect(ray,normal);
-    float sun=max(0.,dot(bounce,normalize(vec3(-1.08,1.,.64))));
-    vec3 shell=base*(.74+.24*normal.y+.11*normal.z);
-    shell+=vec3(.85,.92,.97)*(.04+.16*rim+.29*pow(sun,38.));
+    float sun=max(0.,dot(bounce,normalize(Sun.xyz)));
+    vec3 shell=base*(.66+.18*normal.y+.26*max(0.,dot(normal,normalize(Sun.xyz))));
+    shell+=vec3(.85,.92,.97)*(.04+.16*rim+.29*pow(sun,38.)*shadowLight());
     if(Thermal>0.001) shell=apply_thermal(shell,eye,dist,normal,0.,0.42,0.);
     gl_FragColor=vec4(shell,1.);
     return;
@@ -290,30 +336,37 @@ void main(){
  float groundDetail=fade*smoothstep(.025,.23,abs(ray.y));
  float grain=pattern.r*mix(fade,groundDetail,step(.8,abs(N.y)));
  float broad=pattern.g*mix(1.,.26,smoothstep(75.,280.,dist));
+ // RG are shared with Grain; BA encode the two signed normal components.
+ // Resolve material coverage before applying any directional light.
+ vec2 bevelSlope=vec2(0.);
+ float recess=0.;
+ float film=0.;
+ float paneMask=0.;
  float shade=shadowLight();
  if(P.y>.15 && abs(t-6.)>.01 && abs(t-10.)>.01 && abs(N.y)<.55){
     // Back off self-shadowing on vertical faces at oblique angles.
     vec3 wall=N*inversesqrt(max(dot(N,N),.0001));
     // Quads can be wound either way. Use the visible side for daylight.
     if(dot(wall,ray)>0.)wall=-wall;
-    float facing=dot(wall,normalize(vec3(-1.08,1.,.64)));
-    shade=mix(shade,.59+.30*facing,.47);
+    float facing=dot(wall,normalize(Sun.xyz));
+    shade=mix(shade,1.,.23*smoothstep(.08,.65,facing));
     float foot=1.-smoothstep(.15,1.65,P.y);
     base*=1.-.13*foot*fade;
  }
- if(t>28.5){
+ if(t>29.5){
+    film=1.;
+ }else if(t>28.5){
     vec2 rock=vec2(P.x*.44-P.z*.9,P.y);
     float strata=noise(rock*vec2(36.,83.))-.5;
     float quartz=noise(rock*504.)-.5;
     float grit=noise(rock*142.)-.5;
-    base*=1.+.42*strata+.35*grit+.44*quartz+.16*grain;
+    base*=1.+(.29*strata+.29*grit+.37*quartz)*fade+.16*grain;
     base*=.76+.24*smoothstep(.35,1.53,P.y);
  }else if(t>27.5){
     // Standing seams run from the lantern to the eaves, one group per sheet.
     float seam=1.-smoothstep(.006,.026,min(ST.x,1.-ST.x));
     float detail=1.-smoothstep(65.,245.,dist);
     base*=1.+.17*broad+.12*grain+.019*cos(6.283*ST.x)+detail*(.037*cos(18.85*ST.x)-.14*seam);
-    base+=vec3(.075,.056,.029)*max(.0,-N.x);
  }else if(t>26.5){
     vec2 net=ST.xy*vec2(abs(N.x)>.6?10.:39.,abs(N.y)>.6?4.:13.);
     if(tile(net,.065)<.32)discard;
@@ -331,6 +384,8 @@ void main(){
     grid.x+=mod(floor(grid.y),2.)*.5;
     base=vec3(.715,.701,.670)*(.91+stone*.16+.10*broad+.108*grain);
     float joint=jointMask(grid,span,.034);
+    bevelSlope=jointSlope(grid,span,.034)*groundDetail;
+    recess=joint*groundDetail;
     float bevel=jointMask(grid+vec2(.012,-.017),span,.035)-joint;
     base*=1.+groundDetail*(.115*bevel-.24*joint);
     base*=1.-.105*smoothstep(.85,.89,fract(p.x*.125+.5))*fade;
@@ -339,8 +394,6 @@ void main(){
     base=mix(vec3(.164,.254,.123),vec3(.651,.598,.317),.5+1.05*broad+grain*.32);
     if(t>24.5)base=base*vec3(.97,1.17,.82)+vec3(.054,.047,.003);
     base*=.926+.21*grain+.29*(texture2D(Grain,p*.021).g-.5);
-    // Daylight on the sloped turf. Flat lawns keep their original palette.
-    base*=1.+clamp(dot(N.xz,vec2(-.55,.49)),-.24,.24);
     // Mown strips follow broad patches of growth instead of uniform stripes.
     float grass=texture2D(Grain,p*vec2(.006,.009)).g-.5;
     base*=vec3(.97,1.04,.98)+vec3(.14,.055,-.06)*grass;
@@ -350,7 +403,7 @@ void main(){
     base=vec3(.303,.305,.312)*(.93+.17*broad+.29*grain);
     float wear=texture2D(Grain,p*.008).g-.5;
     base*=1.+.22*wear+.14*broad-.065*groundDetail*pow(abs(sin(uv.x*1.1)),8.);
-    base+=vec3(.028,.033,.041)*shade*(1.-smoothstep(.03,.48,abs(ray.y)));
+
  }else if(t>3.5 && t<4.5){
     float depth=C.r*7.96875-2.;
     if(depth<-.63) discard;
@@ -382,21 +435,24 @@ void main(){
       crest+=ring*sin(distToRing*16.);
       foam+=ring*(.72+.61*b);
     }
-    vec3 reflected=vec3(.61,.72,.78);
+    vec3 reflected;
     if(abs(WakeA.x)>.01){
       crest+=.56*(wake(WakeA,p)+wake(WakeB,p)+wake(WakeC,p));
       slope+=crest*vec2(.089,.15);
       vec2 st=.5+.5*clip.xy/clip.z*vec2(1.,-1.);
       vec2 uv=st+slope*vec2(.24,.35)*(.4+.6*fade);
       reflected=texture2D(Reflection,clamp(uv,.001,.999)).rgb;
+    }else{
+      reflected=mix(vec3(.36,.42,.40),sky(reflect(ray,vec3(0.,1.,0.))),.64);
     }
     vec3 n=normalize(vec3(slope.x,1.,slope.y));
     float fresnel=pow(1.-clamp(dot(n,-ray),0.,1.),4.);
     float column=smoothstep(-.08,3.85,depth+0.13*b);
     vec3 bed=mix(vec3(.38,.39,.268)+.094*grain,vec3(.071,.236,.213)+.06*broad,column);
     base=mix(bed,reflected,(.25+.64*fresnel)*(.48+.52*smoothstep(-.03,.77,depth)));
-    float sun=max(0.,dot(reflect(ray,n),normalize(vec3(-1.08,1.,.64))));
-    base+=vec3(1.,.91,.74)*(.24*pow(sun,98.)+1.8*pow(sun,870.))*shade;
+    float sun=max(0.,dot(reflect(ray,n),normalize(Sun.xyz)));
+    vec3 glint=Mood<.5?vec3(1.,.71,.41):(Mood<1.5?vec3(1.,.96,.84):vec3(1.,.82,.74));
+    base+=glint*(.24*pow(sun,98.)+1.8*pow(sun,870.))*shade;
     base+=vec3(.74,.89,.94)*(.045*a+.064*b+.106*crest+.013*c)*fade;
     base=mix(base,vec3(.83,.948,.94),clamp(foam*(.6+grain),0.,.89));
     base=mix(vec3(.39,.35,.26)+.13*grain,base,smoothstep(-.18,.05,depth+.11*grain));
@@ -409,15 +465,20 @@ void main(){
     vec3 bounce=reflect(ray,n);
     float fresnel=pow(1.-clamp(abs(dot(ray,n)),0.,1.),3.);
     vec3 refl=mix(vec3(.095,.154,.17),vec3(.58,.68,.78),smoothstep(-.33,.58,bounce.y+delta*.12));
-    refl=mix(refl,sky(bounce),.075+.37*fresnel);
+    // A ground-facing pane must not reflect imaginary clouds below the horizon.
+    refl=mix(refl,sky(bounce),(.18+.51*fresnel)*smoothstep(-.1,.22,bounce.y));
+    refl=mix(refl,base*.74,.17);
     refl+=.08*broad;
     refl*=.63+.46*delta;
     refl*=1.-.55*jointMask(pane,footprint*vec2(.71,.88),.055)*(1.-smoothstep(48.,155.,dist));
-    float warm_glow=(Mood<0.5?1.0:(Mood<1.5?0.35:0.65))*glassState.y;
+    float warm_glow=(Mood<0.5?.52:(Mood<1.5?0.:.18))*glassState.y;
     base=refl+vec3(.26,.18,.085)*warm_glow;
  }else if(t>9.5 && t<10.5){
     // Fine, low-contrast fibres. Lighting is evaluated once below.
     base*=1.+.066*grain*(1.-smoothstep(1.,8.,dist));
+ }else if(t>24.325){
+    // Meiling uses individual flagstone geometry, without a second square grid.
+    base*=1.+.11*grain+.094*broad;
  }else if(t>23.5){
     // Boxue paving. Retain the individual inlay colours and keep the
     // library's longitudinal joints out of the radial forecourt.
@@ -426,7 +487,9 @@ void main(){
     vec2 grid=p*scale;
     float stone=blockTone(grid,footprint*scale,2.37,0.)-.5;
     base*=.99+.092*broad+.12*grain+.094*stone*fade;
-    base*=1.-fade*.17*jointMask(grid,footprint*scale,.027);
+    bevelSlope=jointSlope(grid,footprint*scale,.027)*groundDetail;
+    recess=fade*jointMask(grid,footprint*scale,.027);
+    base*=1.-.17*recess;
     float pores=texture2D(Grain,p*.42).g-.5;
     base*=1.+.16*pores*fade-.06*jointMask(grid+.017,footprint*vec2(1.11,1.67),.034)*fade;
  }else if(t>22.5){
@@ -453,7 +516,7 @@ void main(){
     vec3 reflection=mix(vec3(.22,.32,.30),vec3(.57,.72,.8),smoothstep(-.08,.42,bounce.y+.05*broad));
     float rim=pow(1.-clamp(abs(dot(ray,normalize(N))),0.,1.),3.);
     base=mix(base*(.73+.55*part),reflection,.135+.34*rim+.12*part);
-    float boxue_glow=(Mood<0.5?1.0:(Mood<1.5?0.35:0.6))*lamp*clamp(.5+(q.y-.20)/width.y,0.,1.);
+    float boxue_glow=(Mood<0.5?.56:(Mood<1.5?0.:.18))*lamp*clamp(.5+(q.y-.20)/width.y,0.,1.);
     base+=vec3(.30,.22,.11)*boxue_glow;
     base*=.70+.30*smoothstep(.0,.14,min(q.x,1.-q.x));
     base*=1.-.29*smoothstep(.74,1.,q.y);
@@ -462,7 +525,7 @@ void main(){
     vec2 cover=clamp((.5*(width+bar)-d)/width,vec2(0.),min(vec2(1.),bar/width));
     base=mix(vec3(.09,.13,.14),base,(1.-cover.x)*(1.-cover.y));
  }else if(t>21.5){
-    // Orthogonal fretwork in the copper-coloured screen on the east and west walls.
+    // Orthogonal fretwork in the wood-coloured metal screen on the east and west walls.
     // Two by two tiles per panel. Curved elbows and crossings share the
     // same mid-edge anchors so the cuts continue over the panel joints.
     vec2 cell=(uv-vec2(-14.75,15.7))/vec2(1.375,39.85/26.);
@@ -480,9 +543,12 @@ void main(){
     base*=1.06+.16*noise(floor(cell))+.08*grain;
     vec3 glass=mix(vec3(.128,.098,.087),vec3(.36,.51,.61),smoothstep(.42,.81,noise(floor(uv*vec2(1.,1.85)))));
     base=mix(base,glass,cut);
+    // The wood-colour finish is far less reflective than the exposed ribbon.
+    film=(1.-cut)*.32;
+    paneMask=cut;
  }else if(t>15.5){
     vec3 n=normalize(N);
-    float sun=dot(n,normalize(vec3(-1.08,1.,.64)));
+    float sun=dot(n,normalize(Sun.xyz));
     float rim=pow(1.-clamp(abs(dot(n,ray)),0.,1.),3.);
     vec2 local=ST.xy;
     float coat=texture2D(Grain,local*vec2(3.6,1.4)).r-.5;
@@ -524,7 +590,7 @@ void main(){
     float pane=edge.x*edge.y;
     float glass=(.29+tint*.38)*(.71+.42*smoothstep(-.2,.7,ray.y));
     vec3 interior=vec3(.55,.705,.76)*glass;
-    float dorm_glow=(Mood<0.5?1.0:(Mood<1.5?0.35:0.6))*step(.76,tint);
+    float dorm_glow=(Mood<0.5?.56:(Mood<1.5?0.:.18))*step(.76,tint);
     interior+=vec3(.32,.23,.12)*dorm_glow;
     interior*=.53+.47*smoothstep(.21,.34,q.y);
     float mullion=clamp(.5+(.0175-d.x)/width.x,0.,min(1.,.035/width.x));
@@ -535,6 +601,7 @@ void main(){
     base*=.89+.16*noise(floor(bay)*2.34)+.15*broad+.14*grain;
     base*=.91+.09*step(.06,q.y);
     base=mix(base,interior,pane);
+    paneMask=pane;
  }else if(t>12.5){
     base*=.60+.84*broad+.44*grain+.47*abs(N.y);
  }else if(t>10.5){
@@ -548,6 +615,8 @@ void main(){
     base*=.95+.065*blockTone(block,footprint*vec2(1.15,2.3),3.17,0.)+.16*grain+.1*broad;
     vec2 span=footprint*vec2(1.15,2.3);
     float joint=jointMask(block,span,.035);
+    bevelSlope=jointSlope(block,span,.035)*fade;
+    recess=joint*fade;
     float lip=jointMask(block+vec2(.013,-.029),span,.04);
     base*=1.-.21*joint*(.28+.72*fade)+.048*(lip-joint)*fade;
  }else if(t>7.5 && t<8.5){
@@ -568,7 +637,29 @@ void main(){
  // exactly the inverse of the projection used by both shadow maps.
  vec3 norm=N*inversesqrt(max(.0001,dot(N,N)));
  if(dot(norm,ray)>0.)norm=-norm;
- vec3 sunlight=normalize(vec3(-1.08,1.,.64));
+ vec3 sunlight=normalize(Sun.xyz);
+ bool road=t>2.5 && t<3.5;
+ bool tileWall=t>6.5 && t<7.5;
+ bool rock=t>28.5 && t<29.5;
+ bool stone=(t>.5 && t<1.5) || (t>23.5 && t<24.5);
+ bool enamel=t>21.5 && t<22.5;
+ bool silver=t>29.5;
+ bool hard=road||stone||tileWall||rock||enamel||silver;
+ float rough=road?.84:(rock?.79:(tileWall?.64:(silver?.34:(enamel?.49:.68))));
+ float metal=film*.94;
+ float grazing=smoothstep(.045,.36,abs(dot(norm,ray)));
+ float micro=fade*grazing*Sun.w;
+ if(hard && micro>.002){
+    // World-anchored and trilinearly filtered. Only tagged metal surfaces
+    // may read metal coverage. Never turn bright mineral grains into metal.
+    vec2 scale=silver?vec2(.17,1.42):(road?vec2(.84):vec2(.46));
+    vec4 map=texture2D(Grain,uv*scale);
+    vec2 slope=(map.ba-vec2(128./255.))*2.;
+    float strength=road?.30:(rock?.32:(tileWall?.072:(silver?.048:(enamel?.037:.154))));
+    norm=perturb(norm,micro*(slope*strength+.165*bevelSlope));
+    rough=clamp(rough+micro*((map.r-.5)*.22+(map.g-.5)*.16)+.18*recess,.24,.98);
+    metal*=mix(1.,.90+.18*map.g,micro);
+ }
  float facing=dot(norm,sunlight);
  float skyWeight=clamp(.5+.5*norm.y,0.,1.);
  float edge=1.-clamp(abs(dot(norm,ray)),0.,1.);
@@ -584,7 +675,7 @@ void main(){
       // Project the receiver as well as the caster on sloped terrain.
       float texel=2.*radius/1024.;
       vec2 origin=floor(Player.xy/texel+.5)*texel;
-      vec2 coord=(p-origin+P.y*vec2(1.08,-.64))/(2.*radius)+.5;
+      vec2 coord=(p-origin-P.y*Sun.xz)/(2.*radius)+.5;
       float silhouette=texture2D(Dynamic,coord).r;
       if(dist<40.){
         vec2 d=vec2(.84,.32)/1024.;
@@ -609,27 +700,34 @@ void main(){
       }else if(Player.w>1.)base*=1.-.34*exp(-dot(v,v)*1.6/(Player.w+.17));
     }
  }
- vec3 cool=Mood<.5?vec3(.56,.57,.70):(Mood<1.5?vec3(.55,.645,.765):vec3(.615,.59,.715));
- vec3 warm=Mood<.5?vec3(1.19,.998,.846):(Mood<1.5?vec3(1.115,1.065,.985):vec3(1.14,1.01,.974));
- vec3 bounce=mix(vec3(.475,.407,.345),cool,skyWeight);
- float direct=smoothstep(-.22,.88,facing);
+ // Cool diffuse sky, a restrained warm ground return and one sun shared
+ // by the sky dome, static height map, moving silhouettes and reflections.
+ vec3 cool=Mood<.5?vec3(.536,.593,.725):(Mood<1.5?vec3(.585,.673,.79):vec3(.68,.662,.776));
+ vec3 key=Mood<.5?vec3(.94,.645,.38):(Mood<1.5?vec3(.721,.61,.45):vec3(.62,.46,.4));
+ vec3 warm=Mood<.5?vec3(1.,.765,.521):(Mood<1.5?vec3(1.,.954,.87):vec3(1.,.842,.79));
+ vec3 bounce=mix(vec3(.459,.401,.361),cool,.33+.67*skyWeight);
+ float direct=max(0.,facing);
  if(leaf){
-    // Transmit a little amber light through the back of thin leaves.
-    direct=.51+.45*abs(facing);
+    direct=.32+.53*abs(facing);
     base+=base*vec3(.43,.29,.06)*shade*max(-facing,0.)*max(dot(ray,sunlight),0.);
  }
- vec3 light=bounce+(warm-cool)*shade*(.16+.98*direct);
- if(glass || (t>3.5 && t<4.5))light=mix(light,vec3(1.),.52);
+ vec3 light=bounce+key*shade*direct;
+ if(glass || (t>3.5 && t<4.5))light=mix(light,vec3(1.),.56);
  vec3 result=base*light;
  if(cloth){
     result+=base*vec3(.125,.155,.205)*fres*(.35+.65*skyWeight);
- }else if(glass || paving || (t>6.5 && t<7.5)){
-    float spec=max(dot(reflect(ray,norm),sunlight),0.);
-    // Aggregate scatters the highlight. Glazing has a tighter sun image.
-    float grit=clamp(.56+grain+.55*broad,.08,1.);
-    float shine=glass ? .38*pow(spec,112.) : (.016+.053*grit)*pow(spec,5.+7.*grit);
-    result+=warm*shine*shade*max(facing,0.);
-    if(paving && t>2.5 && t<3.5)result+=cool*.05*fres*skyWeight;
+ }else if(glass || paneMask>.001){
+    vec3 bounceRay=reflect(ray,norm);
+    float spec=max(dot(bounceRay,sunlight),0.);
+    float mask=glass?1.:paneMask;
+    float band=smoothstep(-.16,.38,bounceRay.y);
+    vec3 env=mix(vec3(.12,.164,.15),cool*1.12,band);
+    result=mix(result,env,mask*(.057+.30*fres)*(.57+.43*shade));
+    result+=warm*mask*shade*direct*(.14*pow(spec,63.)+.68*pow(spec,344.));
+ }
+ if(hard && (Sun.w>.5 || silver || enamel)){
+    float amount=silver?.88:(enamel?.64*(1.-paneMask):(road?.34:.49));
+    result=finishLight(result,base,norm,ray,sunlight,warm,cool,shade*(1.-paneMask),rough,metal,amount);
  }
  // Diffuse skylight under the library roof. The exterior shadow map
  // alone would treat this whole court as a closed concrete slab.

@@ -29,6 +29,7 @@ pub(super) struct Lighting {
     pub damage: [[f32; 3]; 2],
     pub campus: [[f32; 4]; 8],
     pub mood: f32,
+    pub sun: [f32; 4],
     pub thermal: f32,
 }
 
@@ -97,7 +98,10 @@ impl Actors {
                 shadow_source(),
                 mq::ShaderMeta {
                     uniforms: mq::UniformBlockLayout {
-                        uniforms: vec![UniformDesc::new("Origin", UniformType::Float3)],
+                        uniforms: vec![
+                            UniformDesc::new("Origin", UniformType::Float3),
+                            UniformDesc::new("Slope", UniformType::Float2),
+                        ],
                     },
                     images: vec![],
                 },
@@ -269,7 +273,13 @@ impl Campus {
         split
     }
 
-    pub(super) fn shadow(&mut self, moving: &Scene, target: &RenderTarget, origin: Vec3) -> bool {
+    pub(super) fn shadow(
+        &mut self,
+        moving: &Scene,
+        target: &RenderTarget,
+        origin: Vec3,
+        slope: Vec2,
+    ) -> bool {
         let Some(actors) = self.actors.as_mut().filter(|_| Actors::fits(moving)) else {
             return false;
         };
@@ -290,7 +300,9 @@ impl Campus {
         }
         ctx.begin_pass(Some(pass), mq::PassAction::Nothing);
         ctx.apply_pipeline(&actors.pipeline);
-        ctx.apply_uniforms(mq::UniformsSource::table(&origin.to_array()));
+        ctx.apply_uniforms(mq::UniformsSource::table(&[
+            origin.x, origin.y, origin.z, slope.x, slope.y,
+        ]));
         actors.draw(ctx, moving, self.index, &[]);
         ctx.end_render_pass();
         true
@@ -435,6 +447,7 @@ mod tests {
                 "DamageB" => std::mem::offset_of!(Lighting, damage) + 12,
                 "CampusDmg" => std::mem::offset_of!(Lighting, campus),
                 "Mood" => std::mem::offset_of!(Lighting, mood),
+                "Sun" => std::mem::offset_of!(Lighting, sun),
                 "Thermal" => std::mem::offset_of!(Lighting, thermal),
                 other => panic!("unmapped uniform {other}"),
             };

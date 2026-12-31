@@ -6,6 +6,42 @@ use super::*;
 const ROCK: Vec2 = Vec2::new(312., -326.);
 const BARK: u32 = 0x584033;
 
+fn magnolia(s: &mut Scene, p: Vec2, seed: &mut Seed, hue: u32) {
+    let base = xyz(p, height(p) - 0.08);
+    s.wall(p.x, p.y, 0.34, 0.34);
+    s.collider(base + Vec3::Y * 0.91, vec3(0.29, 1.9, 0.29));
+    let fork = base + Vec3::Y * 1.34;
+    s.rod(base, fork, 0.146, 0.092, 0x82745d, 6);
+    for j in 0..8 {
+        let d = dir(j as f32 * 2.4);
+        let elbow = fork + xyz(d * (0.4 + seed.unit() * 0.64), 0.46 + seed.unit() * 0.93);
+        s.rod(fork, elbow, 0.069, 0.042, BARK, 5);
+        for k in -1..=1 {
+            let tip = elbow
+                + xyz(
+                    d * (0.3 + seed.unit() * 0.44) + d.perp() * k as f32 * 0.48,
+                    0.91 + seed.signed() * 0.43,
+                );
+            s.rod(elbow, tip, 0.036, 0.012, BARK, 4);
+            for l in 0..3 {
+                let a = dir(l as f32 * 2.4 + j as f32);
+                let q = elbow.lerp(tip, 1. - l as f32 * 0.26);
+                let bud = q + xyz(a * 0.16, 0.21);
+                s.rod(q, bud, 0.016, 0.006, BARK, 3);
+                for n in 0..4 {
+                    let u = xyz(dir(n as f32 * PI * 0.5), 0.);
+                    let v = vec3(-u.z, 0., u.x) * 0.076;
+                    let b = bud + u * 0.058 + Vec3::Y * 0.135;
+                    s.face(
+                        [bud, b + v, b + Vec3::Y * 0.113 + u * 0.063, b - v],
+                        shade(hue, 0.88 + n as f32 * 0.066),
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn plum(s: &mut Scene, p: Vec2, seed: &mut Seed, hue: u32) {
     let k = 0.82 + seed.unit() * 0.5;
     let base = xyz(p, height(p) - 0.065);
@@ -175,6 +211,10 @@ fn stone(s: &mut Scene) {
     s.yaw = 0.;
 }
 
+fn walk(s: &mut Scene, width: f32, knots: &[(f32, f32)]) {
+    trail(s, width, knots, true);
+}
+
 pub(super) fn build(s: &mut Scene) {
     land(s, pt(192., -380.), 102, 121);
     let start = s.roads.len();
@@ -190,7 +230,11 @@ pub(super) fn build(s: &mut Scene) {
             (274., -300.),
         ],
     );
-    walk(s, 3.4, &[(251., -366.8), (266., -384.)]);
+    // Paired approaches from Meiling Road meet the flared lakeside apron.
+    for x in [250., 260.] {
+        super::walk(s, 3.15, &[(x, -369.), (x + 8., -383.8)]);
+    }
+    paving::apron(s);
     walk(
         s,
         2.9,
@@ -204,6 +248,7 @@ pub(super) fn build(s: &mut Scene) {
             (254., -335.),
         ],
     );
+    let grove_end = s.roads.len();
     walk(s, 2.4, &[(269., -349.), (257., -357.), (251., -366.8)]);
     walk(
         s,
@@ -231,7 +276,50 @@ pub(super) fn build(s: &mut Scene) {
         junction(s, p, 2.12);
     }
     stone(s);
+    paving::verge(s);
     let mut seed = Seed(10337);
+    // White and mauve magnolia buds below the pink and pale plum canopy.
+    for (j, (x, z)) in [
+        (259., -376.),
+        (269., -374.),
+        (269., -369.),
+        (273., -370.),
+        (276., -365.),
+        (279., -369.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = pt(x, z);
+        if margin(&s.roads, p, 1.58) && clear(&s.walls, p, 2.7) && !lake::reserved(p) {
+            magnolia(
+                s,
+                p,
+                &mut seed,
+                if j % 3 == 0 { 0xcd83ae } else { 0xfff6f2 },
+            );
+        }
+    }
+    // Low groups on the bank opposite the trail lights. Leave the gap
+    // immediately above the lake open to the stone court.
+    for (j, (x, z)) in [
+        (260., -351.),
+        (264., -348.),
+        (268., -354.),
+        (275., -344.),
+        (290., -338.),
+        (294., -335.),
+        (298., -332.),
+        (302., -330.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = pt(x, z);
+        if margin(&s.roads, p, 1.24) && clear(&s.walls, p, 2.68) {
+            plum(s, p, &mut seed, [0xef8bae, 0xe47d96, 0xfff7e8][j % 3]);
+        }
+    }
     let mut n = 0;
     for (x, z, rx, rz, count) in [
         (263., -342., 39., 28., 160),
@@ -256,9 +344,10 @@ pub(super) fn build(s: &mut Scene) {
             n += 1;
         }
     }
-    // Frame the approach from both sides, keeping a gap over the walk.
-    let road_edges: Vec<_> = s.roads[start..].iter().copied().take(23).collect();
-    for (j, r) in road_edges.into_iter().enumerate() {
+    // Keep the first two hillside walks planted, independently of how
+    // finely their centerlines are sampled for the map.
+    for (j, index) in (start..grove_end).enumerate() {
+        let r = s.roads[index];
         let n = (r.b - r.a).normalize().perp();
         for k in [-1., 1.] {
             let q = r.a.lerp(r.b, seed.unit()) + n * k * (3.3 + seed.unit() * 0.72);

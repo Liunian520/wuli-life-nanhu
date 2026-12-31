@@ -7,6 +7,7 @@ use light::Seed;
 
 mod flight;
 mod meiling;
+mod paving;
 mod sculpture;
 const STOPS: [Vec2; 2] = [Vec2::new(151., -166.), Vec2::new(182., -152.)];
 
@@ -21,7 +22,13 @@ fn relief(p: Vec2) -> f32 {
         // Leave the east bank and the two exits of the stone court level.
         let t = ((p.x - 250.) / 17.).clamp(0., 1.);
         let edge = t * t * (3. - 2. * t);
-        return edge * (hill(262., -343., 45., 36., 6.35) + hill(287., -338., 31., 29., 3.30))
+        // Ease into the paved fork at the foot of Meiling. The apron is
+        // level with the lakeside path; the slope resumes behind its kerb.
+        let t = ((p.y + 364.) / 15.).clamp(0., 1.);
+        let ramp = t * t * (3. - 2. * t);
+        return ramp
+            * edge
+            * (hill(262., -343., 45., 36., 6.35) + hill(287., -338., 31., 29., 3.30))
             + hill(234., -260., 31., 30., 3.7)
             + hill(212., -273., 19., 18., 1.42);
     }
@@ -69,6 +76,10 @@ fn land(s: &mut Scene, origin: Vec2, cols: i32, rows: i32) {
 }
 
 fn walk(s: &mut Scene, width: f32, knots: &[(f32, f32)]) {
+    trail(s, width, knots, false);
+}
+
+fn trail(s: &mut Scene, width: f32, knots: &[(f32, f32)], flagstone: bool) {
     // Interpolate the traced waypoints, with a single normal shared by
     // the strips on both sides of each station. Short spans follow the hill.
     let at = |i: usize| Vec2::from(knots[i.min(knots.len() - 1)]);
@@ -98,8 +109,13 @@ fn walk(s: &mut Scene, width: f32, knots: &[(f32, f32)]) {
     let mut prev = row(0);
     for i in 1..=last {
         let next = row(i);
+        if flagstone {
+            paving::course(s, i, [prev[2], prev[4]], [next[2], next[4]]);
+        }
         for j in 0..6 {
             let color = match j {
+                2 | 3 if flagstone => continue,
+                1 | 4 if flagstone => 0x84796b,
                 0 | 5 => 0x91846d,
                 1 | 4 => 0xbfa780,
                 _ => 0xe2d4b9,
@@ -123,12 +139,18 @@ fn junction(s: &mut Scene, p: Vec2, r: f32) {
     for j in 0..24 {
         let a = dir(j as f32 * TAU / 24.);
         let b = dir((j + 1) as f32 * TAU / 24.);
-        let f = |q: Vec2| xyz(q, height(q) + 0.047);
-        for t in [0., 0.5] {
+        // The flagstones have a higher crown than the sand-coloured paths.
+        // Follow the grade in smaller rings so they cannot pierce the junction.
+        let raised = p.y < -229.;
+        let rings = if raised { 5 } else { 2 };
+        let f = |q: Vec2| xyz(q, height(q) + if raised { 0.073 } else { 0.047 });
+        for i in 0..rings {
+            let t = i as f32 / rings as f32;
+            let next = (i + 1) as f32 / rings as f32;
             s.quad(
                 [
-                    f(p + a * r * (t + 0.5)),
-                    f(p + b * r * (t + 0.5)),
+                    f(p + a * r * next),
+                    f(p + b * r * next),
                     f(p + b * r * t),
                     f(p + a * r * t),
                 ],
@@ -377,6 +399,29 @@ pub(crate) fn east_garden(s: &mut Scene) {
         bench(s, pt(x, z), a);
     }
     plant(s, start);
+    // Looking west at the East Building circle, the opposite bank has
+    // dark purple ground cover below a broken row of clipped green crowns.
+    let mut seed = Seed(975);
+    for row in 0..3 {
+        for i in 0..16 {
+            let p = pt(
+                224. - i as f32 * 2.08,
+                -201. + row as f32 * 2.4 + seed.signed() * 0.56,
+            );
+            if !margin(&s.roads, p, 1.52) || !clear(&s.walls, p, 0.83) {
+                continue;
+            }
+            let color = if i < 9 && row != 2 {
+                0x583646
+            } else {
+                0x557337
+            };
+            s.ball(xyz(p, height(p) + 0.22), vec3(1.54, 0.6, 1.58), color);
+            if (i + 2 * row) % 4 == 1 {
+                s.ball(xyz(p, height(p) + 0.62), vec3(1.27, 1.12, 1.24), 0x709143);
+            }
+        }
+    }
     meiling::build(s);
 }
 #[cfg(test)]

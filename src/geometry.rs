@@ -35,6 +35,9 @@ pub fn surface(n: u32) -> f32 {
         0x795443 | 0xe19052 | 0xbf6841 => 8.,
         0x4b652f => 13.,
         0xc6bfac | 0xb9b3aa | 0xaba69e | 0xb39580 => 14.,
+        // Existing dedicated silver finishes: sculpture base, gate rails,
+        // dining handrails and cycle hardware. Painted steel stays dielectric.
+        0xc4c9c7 | 0x9ca6a7 | 0xbec6c8 | 0xb9bec2 | 0xc5d0d3 | 0xb7c6c9 => 30.,
         _ => 0.,
     }
 }
@@ -142,7 +145,11 @@ impl Scene {
         let Some(mut u) = rim.next() else { return };
         let kind = surface(n);
         for v in rim {
-            let k = 0.77 + 0.23 * ((u + v) * 0.5).dot(vec3(-0.6, 0.65, 0.45));
+            let k = if kind == 30. {
+                0.91
+            } else {
+                0.77 + 0.23 * ((u + v) * 0.5).dot(vec3(-0.6, 0.65, 0.45))
+            };
             self.quad(
                 [p + u * r, p + v * r, q + v * top, q + u * top],
                 shade(n, k),
@@ -356,7 +363,7 @@ impl Frustum {
 
 pub(crate) struct ActorView {
     pub main: Frustum,
-    pub shadow: Option<Vec2>,
+    pub shadow: Option<(Vec2, Vec2)>,
 }
 
 impl Scene {
@@ -368,8 +375,8 @@ impl Scene {
         };
         let center = feet + Vec3::Y;
         view.main.intersects((center, Vec3::splat(3.)))
-            || view.shadow.is_some_and(|origin| {
-                let projected = center.xz() + center.y * pt(1.08, -0.64);
+            || view.shadow.is_some_and(|(origin, slope)| {
+                let projected = center.xz() + center.y * slope;
                 (projected - origin).abs().max_element() <= 33.
             })
     }
@@ -446,7 +453,7 @@ mod tests {
         let mut scene = Scene::render_only();
         scene.actor_view = Some(ActorView {
             main: Frustum([(Vec4::X, Vec3::X); 6]),
-            shadow: Some(Vec2::ZERO),
+            shadow: Some((Vec2::ZERO, -light::sun(0).xz())),
         });
         assert!(scene.needs_walker(Vec3::X * 90.));
         assert!(scene.needs_walker(-Vec3::X * 25.));

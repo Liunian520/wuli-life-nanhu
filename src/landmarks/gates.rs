@@ -378,14 +378,16 @@ fn wenhui_east(s: &mut Scene) {
     s.cube(11.045, 1.5, 0.7, 0.51, 2.98, 0.45, FRAME);
     s.cube(12.39, 2., 0.22, 2.6, 4., 1.98, stone);
     stone_cap(s, vec3(11.09, 4., 1.21), vec3(13.69, 6.9, 1.21), 4., 1.98);
-    for y in [0.63, 1.8, 2.97] {
+    for y in [0.46, 1.83, 2.97] {
         s.cube(12.39, y, 0.22, 2.612, 0.016, 1.994, 0x777679);
     }
     for y in [5.74, 5.99, 6.24] {
         let w = (6.81 - y) * 2.6 / 2.9;
         s.cube(13.69 - w * 0.5, y, 0.22, w + 0.008, 0.098, 1.993, FRAME);
     }
-    gilt(s, "南湖校区", vec3(12.39, 1.22, 1.249), 2.29, 0.75);
+    for (name, y) in [("南湖校区", 1.46), ("文荟东门", 0.84)] {
+        gilt(s, name, vec3(12.39, y, 1.249), 2.32, 0.66);
+    }
     // Stop at the cross path to Yueyuan. The fence is independent of the
     // campus-name marker and does not run through the dining entrance.
     footprint(s, 17.6, 0., 7.8, 0.18);
@@ -410,7 +412,194 @@ fn wenhui_east(s: &mut Scene) {
     s.yaw = 0.;
 }
 
+// The square building across Wenhui Street has a much wider overhang
+// than its upper storey. The inscription on its belt is unresolved.
+fn east_corner(s: &mut Scene) {
+    s.origin = xyz(PLACES[36].center + pt(-9., 20.), 0.);
+    let stone = 0xbfbebe;
+    let dark = 0x283f49;
+    footprint(s, 0., 0., 6.4, 6.4);
+    // The paved corner connects to the crossing. Keep the road-facing
+    // approach open, with the railings returning down the side street.
+    s.floor(2.8, -5.3, 16.6, 19.6, 0.032, 0xa09e98);
+    s.floor(7.1, 9.9, 8., 11., 0.032, 0xa09e98);
+    s.floor(0., 0., 7.52, 7.52, 0.039, 0xb8b7b4);
+    s.yaw = PI * 0.5;
+    for i in 1..=4 {
+        let x = 3.2 + i as f32 * 3.;
+        pier(s, x, -3.18);
+        railing(s, x - 1.6, -3.18, 2.77, 0.49);
+    }
+    s.yaw = 0.;
+    s.cube(0., 0.33, 0., 6.58, 0.66, 6.58, 0x646467);
+    s.cube(0., 4.03, 0., 6.4, 6.74, 6.4, stone);
+    for i in 1..=7 {
+        s.cube(
+            0.,
+            0.66 + i as f32 * 0.84,
+            0.,
+            6.414,
+            0.018,
+            6.414,
+            0x8a8b8b,
+        );
+    }
+    for (y, w, h, t) in [
+        (6.43, 6.58, 0.14, 0x888988),
+        (7.38, 6.84, 0.17, 0xd2d1cd),
+        (7.52, 6.17, 0.13, FRAME),
+        (8.58, 5.92, 2.04, stone),
+        (9.63, 7.98, 0.16, FRAME),
+        (9.78, 8.14, 0.16, 0xc1bfbc),
+    ] {
+        s.cube(0., y, 0., w, h, w, t);
+    }
+    // North-facing tall window. The shorter slots on the side are split
+    // by a projecting hood, below the corner glazing of the upper room.
+    s.cube(0., 3.48, -3.24, 2.18, 5.72, 0.11, dark);
+    for i in -2..=2 {
+        s.cube(i as f32 * 0.52, 3.48, -3.31, 0.054, 5.72, 0.054, FRAME);
+    }
+    for i in 0..=6 {
+        s.cube(0., 0.64 + i as f32 * 0.94, -3.31, 2.15, 0.055, 0.054, FRAME);
+    }
+    for y in [1.67, 4.93] {
+        s.cube(3.24, y, 0., 0.11, 2.28, 1.96, dark);
+        for z in [-0.94, 0., 0.94] {
+            s.cube(3.31, y, z, 0.054, 2.29, 0.064, FRAME);
+        }
+        s.cube(3.31, y + 0.44, 0., 0.054, 0.061, 1.93, FRAME);
+    }
+    s.cube(3.71, 3.13, 0., 1.2, 0.25, 3.96, 0x979693);
+    s.cube(3.76, 3.3, 0., 1.28, 0.1, 4.08, 0xd5d3cf);
+    for k in [-1., 1.] {
+        s.cube(k * 2.97, 8.71, 0., 0.07, 1.53, 4.76, dark);
+        s.cube(0., 8.71, k * 2.97, 4.76, 1.53, 0.07, dark);
+        for i in -3..=3 {
+            let a = i as f32 * 0.78;
+            s.cube(k * 3.02, 8.71, a, 0.06, 1.54, 0.08, 0x898a8c);
+            s.cube(a, 8.71, k * 3.02, 0.08, 1.54, 0.06, 0x898a8c);
+        }
+    }
+    s.origin = Vec3::ZERO;
+    for (i, z) in [119.5, 125.6].into_iter().enumerate() {
+        if clear(&s.walls, pt(408., z), 1.27) {
+            s.scaled_tree(408., z, 2 + i as i32, 0.87);
+        }
+    }
+}
+
+// Short masonry returns and black vertical bars. Use continuous physical
+// strips for the railings so the fine spacing is independent of player radius.
+fn railing(s: &mut Scene, x: f32, z: f32, w: f32, base: f32) {
+    footprint(s, x, z, w, 0.25);
+    s.collider(vec3(x, 1., z), vec3(w, 2., 0.12));
+    if base > 0. {
+        s.cube(x, base * 0.5, z, w, base, 0.32, 0x999a98);
+        s.cube(x, base, z, w, 0.075, 0.38, 0xd4d3cb);
+        for j in 0..4 {
+            let dx = x + (j as f32 - 1.5) * w * 0.25;
+            s.cube(
+                dx,
+                base * 0.5,
+                z,
+                w * 0.25 - 0.018,
+                base - 0.054,
+                0.345,
+                0xadadab,
+            );
+        }
+    }
+    let metal = 0x262c2c;
+    for y in [base + 0.12, 1.71, 1.92] {
+        s.cube(x, y, z, w, 0.049, 0.073, metal);
+    }
+    let n = (w / 0.174).round() as usize;
+    for j in 0..n {
+        let u = x + w * ((j as f32 + 0.5) / n as f32 - 0.5);
+        let h = 2.06 - base;
+        s.cube(u, base + h * 0.5, z, 0.034, h, 0.038, metal);
+    }
+}
+
+fn pier(s: &mut Scene, x: f32, z: f32) {
+    footprint(s, x, z, 0.57, 0.57);
+    s.cube(x, 1.16, z, 0.57, 2.32, 0.57, 0xb5b7b7);
+    for j in 1..8 {
+        s.cube(x, 0.26 * j as f32, z, 0.582, 0.019, 0.582, 0x919494);
+    }
+    for (y, w, h, t) in [
+        (2.32, 0.63, 0.12, 0xd6d4ce),
+        (2.5, 0.47, 0.24, FRAME),
+        (2.66, 0.68, 0.09, 0xc5c6c4),
+        (2.74, 0.46, 0.08, 0xaaa9a7),
+    ] {
+        s.cube(x, y, z, w, h, w, t);
+    }
+}
+
+fn west_name_wall(s: &mut Scene) {
+    // Face the side street on the south bank. The diagonal road begins
+    // at (-516,110.7); its junction and both campus lanes stay open.
+    s.origin = vec3(-509., 0., 115.);
+    s.yaw = PI * 0.5;
+    for x in [0., 3.12, 6.24, 14.8, 17.92] {
+        pier(s, x, 0.);
+    }
+    railing(s, 1.56, 0., 2.66, 0.51);
+    railing(s, 4.68, 0., 2.66, 0.);
+    railing(s, 16.36, 0., 2.66, 0.51);
+    let x = 10.52;
+    footprint(s, x, 0., 8.02, 0.5);
+    s.cube(x, 0.27, 0., 8.06, 0.54, 0.52, 0x888b8a);
+    s.cube(x, 1.36, 0., 8.04, 1.74, 0.4, 0x909393);
+    for i in 0..8 {
+        let u = x + i as f32 - 3.5;
+        s.cube(
+            u,
+            1.36,
+            0.,
+            0.99,
+            1.71,
+            0.424,
+            [0xc5c5c0, 0xcac9c5, 0xc2c3c2][i % 3],
+        );
+        s.cube(u, 0.26, 0., 0.984, 0.47, 0.54, 0xa1a19e);
+    }
+    s.cube(x, 2.25, 0., 8.04, 0.08, 0.47, 0xd6d4cb);
+    for (i, g) in ["武", "汉", "理", "工", "大", "学"].iter().enumerate() {
+        gilt(
+            s,
+            g,
+            vec3(x + (i as f32 - 2.5) * 1.23, 1.56, 0.24),
+            1.15,
+            1.28,
+        );
+    }
+    gilt(
+        s,
+        "WUHAN UNIVERSITY OF TECHNOLOGY",
+        vec3(x, 0.812, 0.24),
+        7.28,
+        0.39,
+    );
+    s.yaw = 0.;
+    for i in 0..5 {
+        let end = (i + 1) as f32 * 3.1;
+        pier(s, end, 0.);
+        railing(s, end - 1.55, 0., 2.64, 0.51);
+    }
+    s.origin = Vec3::ZERO;
+    // The planted side of the fence is on campus.
+    for (i, x) in [-506.6, -501.6, -495.8].into_iter().enumerate() {
+        if clear(&s.walls, pt(x, 117.7), 1.25) {
+            s.scaled_tree(x, 117.7, 2 + i as i32, 0.82);
+        }
+    }
+}
+
 fn wenhui_west(s: &mut Scene) {
+    west_name_wall(s);
     // The long light strip lies ALONG the edge of the forecourt. It does
     // not span the campus lane or stand on the tunnel parapet.
     let p = PLACES[38].center;
@@ -450,6 +639,26 @@ fn wenhui_west(s: &mut Scene) {
     }
     s.floor(x, z, 28., 6.9, 0.032, 0xb9b5ab);
     s.floor(x, z, 17., 4.4, 0.041, 0x999994);
+    // Glazed shopfront and dark continuous fascia under the pale eaves.
+    // Keep the pedestrian strip unobstructed in front of the columns.
+    s.wall(x, z - 2.87, 15.92, 3.46);
+    s.cube(x, 1.45, z - 2.87, 15.92, 2.9, 3.46, 0xbdb7a7);
+    for i in -2..2 {
+        let u = x + (i as f32 + 0.5) * 3.89;
+        s.cube(u, 1.21, z - 1.1, 3.54, 2.27, 0.11, 0x334b53);
+        for j in [-1., 0., 1.] {
+            s.cube(u + j * 0.89, 1.19, z - 1.03, 0.05, 2.27, 0.06, 0x90989b);
+        }
+        s.cube(u, 1.95, z - 1.03, 3.55, 0.05, 0.06, FRAME);
+    }
+    s.cube(x, 2.59, z - 0.87, 15.93, 0.49, 0.49, 0x342f2e);
+    for i in 0..=5 {
+        let end = x - 7.8 + i as f32 * 3.12;
+        pier(s, end, 81.26);
+        if i > 0 {
+            railing(s, end - 1.56, 81.26, 2.66, 0.49);
+        }
+    }
     s.cube(x, 2.91, z, 16., 0.15, 2.73, 0xbab6aa);
     s.cube(x, 3.02, z, 16.13, 0.093, 2.83, 0xe2ded1);
     for k in [-1., 1.] {
@@ -497,5 +706,6 @@ fn wenhui_west(s: &mut Scene) {
 pub(crate) fn build(s: &mut Scene) {
     xiongchu(s);
     wenhui_east(s);
+    east_corner(s);
     wenhui_west(s);
 }

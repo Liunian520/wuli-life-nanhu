@@ -7,6 +7,7 @@ attribute vec4 normal;
 uniform mat4 Model;
 uniform mat4 Projection;
 uniform vec4 View;
+uniform vec4 Sun;
 uniform vec2 DepthRow;
 uniform vec3 DamageA;
 uniform vec3 DamageB;
@@ -97,7 +98,7 @@ void main(){
    Ruin=max(Ruin,clamp(fall*1.25+leanPhase*0.30,0.0,1.0));
   }
  }
- if(normal.w==4. && View.w>=0.){
+ if(normal.w==4.){
     float waves=sin(dot(P.xz,vec2(.68,.8))+View.w*1.5)
                +.55*sin(dot(P.xz,vec2(-.46,1.22))-View.w*1.86);
     P.y+=.013*waves*smoothstep(.25,.75,color0.r/255.);
@@ -105,18 +106,15 @@ void main(){
  N=normal.xyz;
  C=color0/255.;
  ST=vec3(texcoord,normal.w);
- lightUv=(P.xz+P.y*vec2(1.08,-0.64))/1600.+0.5;
- if(View.w<0.) gl_Position=vec4(lightUv*2.-1.,0.99-P.y*0.018,1.);
- else {
-    vec4 world=Model*vec4(P,1.);
-    if(DepthRow.x>0.){
-        // Subtract before rotating, especially for near geometry far from
-        // the origin. w=0 omits the already-applied camera translation.
-        gl_Position=Projection*vec4(world.xyz-View.xyz,0.);
-        gl_Position.z=DepthRow.x*gl_Position.w+DepthRow.y;
-    }else gl_Position=Projection*world;
-    clip=gl_Position.xyw;
-    // Leave room for depth rounding on clipped sky triangles in WebGL.
-    if(normal.w==9.) gl_Position.z=gl_Position.w*.99999;
- }
+ lightUv=(P.xz-P.y*Sun.xz)/1600.+0.5;
+ vec4 world=Model*vec4(P,1.);
+ if(DepthRow.x>0.){
+     // Subtract before rotating, especially for near geometry far from
+     // the origin. w=0 omits the already-applied camera translation.
+     gl_Position=Projection*vec4(world.xyz-View.xyz,0.);
+     gl_Position.z=DepthRow.x*gl_Position.w+DepthRow.y;
+ }else gl_Position=Projection*world;
+ clip=gl_Position.xyw;
+ // Leave room for depth rounding on clipped sky triangles in WebGL.
+ if(normal.w==9.) gl_Position.z=gl_Position.w*.99999;
 }

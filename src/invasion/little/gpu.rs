@@ -210,6 +210,7 @@ impl Swarm {
         cam: &Camera3D,
         raid: &Raid,
         tex: &Texture2D,
+        sunlight: Vec3,
         visible: impl Iterator<Item = (&'a MiniFrog, usize)>,
     ) {
         let view = geometry::Frustum::new(cam);
@@ -241,7 +242,7 @@ impl Swarm {
                 rotation: pose.rot.to_array(),
                 arms: pose.arms.map(|q| q.to_array()),
                 skin: pose.skin.to_array(),
-                light: vfx::LIGHT_DIR.to_array(),
+                light: sunlight.to_array(),
                 eye: cam.position.to_array(),
                 flash: 0.,
                 enrage: 0.,

@@ -131,11 +131,13 @@ impl Scene {
         let a = Vec3::X * w * 0.5;
         let b = Vec3::Y * h * 0.5;
         let e = Vec3::Z * d * 0.5;
+        // Leave the key direction to the current sky. Keep only the
+        // distinction between the top, the four sides and the soffit.
         for (o, u, v, k) in [
-            (a, e, b, 0.72),
-            (-a, e, b, 0.94),
-            (e, a, b, 0.89),
-            (-e, a, b, 0.78),
+            (a, e, b, 0.86),
+            (-a, e, b, 0.86),
+            (e, a, b, 0.86),
+            (-e, a, b, 0.86),
             (b, a, e, 1.),
             (-b, a, e, 0.6),
         ] {
@@ -2636,6 +2638,8 @@ async fn main() {
     let mut g = Game::default();
     let mut frame = 0usize;
     #[cfg(not(target_arch = "wasm32"))]
+    let light_survey = has_survey && std::env::args().any(|a| a == "--lighting");
+    #[cfg(not(target_arch = "wasm32"))]
     let contact_survey = std::env::args().any(|a| a == "--collisions");
     #[cfg(not(target_arch = "wasm32"))]
     let shots = if sortie_bench {
@@ -2914,6 +2918,10 @@ async fn main() {
         if !recording {
             g.navigate(&scene.walls);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if light_survey && !shots.is_empty() {
+            g.atmosphere = survey::lighting_mood(frame / 2);
+        }
         clear_background(match g.atmosphere {
             0 => c(0xe8c7be),
             1 => c(0x89c6e1),
@@ -2974,7 +2982,7 @@ async fn main() {
         campus_scenery.draw_campus(cam, g.time, g.atmosphere, g.lite, g.calm, thermal);
         if g.mode == PlayMode::Invasion && !g.raid.planning() {
             let vfx = invasion_vfx.get_or_insert_with(invasion::vfx::VfxAssets::new);
-            vfx.draw_invasion(&g.raid, cam, g.lite, g.eye_view());
+            vfx.draw_invasion(&g.raid, cam, g.lite, g.eye_view(), light::sun(g.atmosphere));
         }
         g.lite = saved_lite;
         set_default_camera();

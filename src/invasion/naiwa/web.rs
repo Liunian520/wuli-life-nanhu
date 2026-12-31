@@ -231,6 +231,7 @@ impl Skin {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::invasion) fn draw(
         &self,
         cam: &Camera3D,
@@ -239,6 +240,7 @@ impl Skin {
         inverse: Mat4,
         portrait: Vec4,
         thermal: f32,
+        sunlight: Vec3,
     ) {
         let pose = Pose::new(rig);
         let arms = pose.arms.map(|arm| {
@@ -284,7 +286,7 @@ impl Skin {
             legs,
             inverse: inverse.to_cols_array(),
             portrait: portrait.to_array(),
-            light: vfx::LIGHT_DIR.to_array(),
+            light: sunlight.to_array(),
             camera: cam.position.to_array(),
             flash: rig.hit_flash,
             enrage: if rig.enraged { 1. } else { 0. },

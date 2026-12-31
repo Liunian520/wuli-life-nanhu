@@ -140,7 +140,9 @@ pub(super) fn build(s: &mut Scene) {
     s.collider(vec3(LID, 1.2, Z), vec3(0.22, 2.4, 13.7));
     // The near-side campus lane runs along the concrete parapet, then bends
     // around the portal to join the existing north/south crossing.
-    s.floor(-460., 110.69, 107., 5.85, 0.029, 0x82888c);
+    // The approach to the name wall runs along the side street.
+    s.floor(-513.5, 124., 9., 23., 0.027, 0x98958e);
+    s.floor(-463.5, 110.69, 114., 5.85, 0.029, 0x82888c);
     road(s, pt(-516., 110.7), pt(-407., 110.7), 4.4);
     s.floor(-457., 79., 98., 4.5, 0.031, STONE);
     for x in [-498., -474., -451., -427.] {
@@ -156,6 +158,39 @@ pub(super) fn build(s: &mut Scene) {
     for x in [-484., -450.] {
         gantry(s, x);
     }
+    // Dark display on the frame. No inferred message or clearance value.
+    s.cube(-484.19, 3.38, Z, 0.25, 1.39, 9.16, 0x4b5354);
+    s.cube(-484.33, 3.38, Z, 0.063, 1.25, 8.98, 0x222628);
+    // Striped clearance bar at the mouth, clear of both side roads.
+    for z in [NORTH - 0.4, SOUTH + 0.4] {
+        s.wall(-517., z, 0.28, 0.28);
+        for i in 0..8 {
+            s.cube(
+                -517.,
+                0.28 + i as f32 * 0.56,
+                z,
+                0.28,
+                0.56,
+                0.28,
+                stripe(i),
+            );
+        }
+    }
+    for i in 0..24 {
+        s.cube(
+            -517.,
+            4.62,
+            Z + (i as f32 - 11.5) * 0.61,
+            0.28,
+            0.28,
+            0.61,
+            stripe(i),
+        );
+    }
+}
+
+fn stripe(i: i32) -> u32 {
+    if i % 2 == 0 { 0x2c2d2b } else { 0xe8ad30 }
 }
 
 fn gantry(s: &mut Scene, x: f32) {
