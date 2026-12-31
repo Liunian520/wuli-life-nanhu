@@ -163,7 +163,26 @@ impl Scene {
     pub fn tree(&mut self, x: f32, z: f32, i: i32) {
         self.scaled_tree(x, z, i, 1.);
     }
+    // Square stone kerb around the soil. Follow the street angle and
+    // keep the low lip clear of wheel and foot collisions.
+    pub fn tree_well(&mut self, p: Vec2, y: f32, yaw: f32) {
+        let solids = self.solids.take();
+        let frame = (self.origin, self.yaw);
+        self.origin = xyz(p, y);
+        self.yaw = yaw;
+        self.floor(0., 0., 1.13, 1.13, 0.012, 0x70543e);
+        for side in [-0.61, 0.61] {
+            self.cube(side, -0.01, 0., 0.104, 0.17, 1.32, 0xbeb6a5);
+            self.cube(0., -0.01, side, 1.12, 0.17, 0.104, 0xbeb6a5);
+        }
+        (self.origin, self.yaw) = frame;
+        self.solids = solids;
+    }
     pub fn scaled_tree(&mut self, x: f32, z: f32, i: i32, scale: f32) {
+        self.grow_tree(pt(x, z), i, scale, false);
+    }
+    pub fn grow_tree(&mut self, p: Vec2, i: i32, scale: f32, washed: bool) {
+        let (x, z) = (p.x, p.y);
         let mut rng = Seed(x.to_bits().rotate_left(11) ^ z.to_bits() ^ i as u32);
         let tall = i % 6 == 0;
         let h = (if tall { 11. } else { 7.8 } + rng.unit() * 4.) * scale;
@@ -173,9 +192,22 @@ impl Scene {
         let trunk = o + vec3(rng.signed() * 0.34, h * 0.54, rng.signed() * 0.34);
         let detail = x.abs() < 90. && (-310. ..220.).contains(&z);
         self.wall(x, z, 0.46, 0.46);
-        self.rod(o, trunk, 0.235, 0.08, 0x795443, if detail { 7 } else { 4 });
-        if detail {
-            self.rod(o, o + Vec3::Y * 1.22, 0.24, 0.208, 0xc3bfb1, 7);
+        if washed {
+            // Split the bark at the paint line. A second upright cylinder
+            // around a leaning sapling would show through on the other side.
+            let t = (1.13 / trunk.y).min(0.72);
+            let joint = o.lerp(trunk, t);
+            let radius = 0.235 - 0.155 * t;
+            self.collider((o + trunk) * 0.5, vec3(0.423, trunk.y, 0.423));
+            let solids = self.solids.take();
+            self.rod(o, joint, 0.235, radius, 0xd9d6ca, 7);
+            self.rod(joint, trunk, radius, 0.08, 0x795443, 7);
+            self.solids = solids;
+        } else {
+            self.rod(o, trunk, 0.235, 0.08, 0x795443, if detail { 7 } else { 4 });
+            if detail {
+                self.rod(o, o + Vec3::Y * 1.22, 0.24, 0.208, 0xc3bfb1, 7);
+            }
         }
         let hue = [
             0x516438, 0x48562b, 0x84843d, 0xb19745, 0x435c37, 0x74843d, 0x546337, 0x4c5932,

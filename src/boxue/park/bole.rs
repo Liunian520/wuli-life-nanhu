@@ -159,7 +159,69 @@ fn racks(s: &mut Scene) {
     }
 }
 
+// The plaza-facing walk reaches the grass through a break in the hedge.
+// The opposite verge sits behind the raised pavement of the science road.
+pub(super) const HEDGES: [(f32, f32, f32, f32); 4] = [
+    (95.25, -150.3, -96.7, 0.52),
+    (95.25, -88.94, -85., 0.52),
+    (242.3, -171., -119.5, 0.79),
+    (242.3, -110.5, -102., 0.65),
+];
+
+fn side_walks(s: &mut Scene) {
+    for (x, a, b, h) in HEDGES {
+        let n = ((b - a) * 1.4) as usize;
+        hedge(
+            s,
+            n,
+            |i| {
+                let z = a + (b - a) * i as f32 / n as f32;
+                [x - 0.5, x + 0.5].map(|u| {
+                    let q = pt(u, z);
+                    xyz(q, level(q))
+                })
+            },
+            h,
+            if x < 100. { 0x708838 } else { 0x425b2e },
+        );
+    }
+    // Two wells flank the fork. The long row to the north belongs to the
+    // raised verge, where the footway must remain unobstructed.
+    for (i, z) in [-99., -87.8].into_iter().enumerate() {
+        let p = pt(91.38, z);
+        if margin(&s.roads, p, 0.82) && clear(&s.walls, p, 1.3) {
+            s.grow_tree(p, [4, 7][i], 1.02, true);
+            s.tree_well(p, 0.01, 0.);
+        }
+    }
+    // Fill the layer beneath the larger crowns behind the east hedge.
+    for (i, (x, z)) in [
+        (237., -166.),
+        (239., -159.),
+        (235., -154.),
+        (238., -146.),
+        (237., -141.),
+        (239., -133.),
+        (238., -126.),
+        (237., -105.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = pt(x, z);
+        if margin(&s.roads, p, 1.95) && clear(&s.walls, p, 1.3) {
+            let r = 1.12 + 0.23 * (i % 3) as f32;
+            s.clipped_crown(
+                xyz(p, level(p) + 0.72 * r),
+                vec3(r, 1.16 * r, r),
+                [0x475d2c, 0x354e29, 0x627637][i % 3],
+            );
+        }
+    }
+}
+
 pub(super) fn verge(s: &mut Scene) {
+    side_walks(s);
     racks(s);
     for (x, n) in [(108., 42), (156., 32), (181., 37)] {
         hedge(

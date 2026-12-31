@@ -1,20 +1,68 @@
 //! Physical cycle-lane separators. Extents and gaps are fitted to the game
 //! junctions, not surveyed coordinates. See docs/SURVEY.md for the footage.
+use super::roads::RAMP;
 use super::*;
 
 const WHITE: u32 = 0xe9edeb;
 const RUBBER: u32 = 0x30343b;
 const EDGE: f32 = 3.55;
-pub(crate) const CYCLE: f32 = 4.45;
+// Relative widths traced from the kerbs, not including the footways.
+// Keep the through lanes a constant width as the triangular island opens.
+pub(super) const PAVED: f32 = 12.2;
+pub(super) const SPLAY: f32 = 0.15;
+pub(crate) const CYCLE: f32 = (EDGE + PAVED * 0.5) * 0.5;
+pub(crate) fn spread(x: f32) -> f32 {
+    (x - 196.).clamp(0., 36.) * SPLAY * ((260. - x) / 16.).clamp(0., 1.)
+}
+pub(super) fn flared(r: Road) -> bool {
+    r.a.y == 87. && r.b.y == 87. && r.a.x >= 196. && r.b.x <= 254.
+}
+pub(super) fn avenue(s: &mut Scene) {
+    road(s, pt(84., 87.), pt(196., 87.), PAVED);
+    // Road also feeds ground classification, the overhead map and lane tests.
+    // Inscribe short samples between the kerbs so the inset never
+    // classifies raised paving as a driving lane.
+    for x in 196..254 {
+        let t = x as f32;
+        s.roads.push(Road {
+            a: pt(t, 87.),
+            b: pt(t + 1., 87.),
+            width: PAVED + 2. * spread(t).min(spread(t + 1.)),
+        });
+    }
+    for (a, b) in [(196., 232.), (232., 244.), (244., 254.)] {
+        let at = |t, sign, extra| pt(t, 87. + sign * (PAVED * 0.5 + spread(t) + extra));
+        for (extra, y, col) in [(2.2, 0.008, STONE), (0., 0.022, TAR)] {
+            terraces::paving(
+                s,
+                [
+                    at(a, -1., extra),
+                    at(b, -1., extra),
+                    at(b, 1., extra),
+                    at(a, 1., extra),
+                ],
+                y,
+                col,
+            );
+        }
+        if a < 244. {
+            for sign in [-1., 1.] {
+                roads::marking(s, at(a, sign, -0.37), at(b, sign, -0.37), 0.125, LINE);
+            }
+        }
+    }
+}
 const HEIGHT: f32 = 0.96;
 const BASE: f32 = 0.023;
 
 // Leave the lab service lane, cross streets and roundabout approaches open.
-pub(crate) fn runs(mut draw: impl FnMut(Vec2, Vec2)) {
+fn side_rails(mut draw: impl FnMut(Vec2, Vec2)) {
     for side in [-1., 1.] {
         let z = 87. + side * EDGE;
         draw(pt(109., z), pt(180., z));
-        draw(pt(196., z), pt(230., z));
+        // Allow for the length of a car at the oblique entry to the bend.
+        let turn = z + side * 0.29;
+        draw(pt(196., turn), pt(230., turn + side * spread(230.)));
 
         let x = 254. + side * EDGE;
         // The west verge also breaks at the service aprons beside the labs.
@@ -33,6 +81,26 @@ pub(crate) fn runs(mut draw: impl FnMut(Vec2, Vec2)) {
     draw(at(110., 6.48), bend);
     draw(bend, straight);
     draw(straight, at(47., 12.37));
+}
+
+// The ramp separates opposing traffic, unlike the two cycle lanes above.
+// Stop before the Dachuang junction, where the game road rejoins the surface.
+fn median() -> impl Iterator<Item = [Vec2; 2]> {
+    RAMP[1..=3].windows(2).map(|w| [w[0], w[1]])
+}
+
+pub(crate) fn runs(mut draw: impl FnMut(Vec2, Vec2)) {
+    side_rails(&mut draw);
+    for [a, b] in median() {
+        draw(a, b);
+    }
+}
+
+pub(crate) fn westbound() -> impl Iterator<Item = Vec2> {
+    (1..=3).rev().map(|i| {
+        let axis = (RAMP[i + 1] - RAMP[i - 1]).normalize();
+        RAMP[i] - axis.perp() * 2.25
+    })
 }
 
 // The white loops are open wirework. Use a narrow ribbon around each bend
@@ -75,7 +143,7 @@ fn bay(s: &mut Scene, x: f32, width: f32) {
     }
 }
 
-fn rail(s: &mut Scene, a: Vec2, b: Vec2, shared_start: bool) {
+fn rail(s: &mut Scene, a: Vec2, b: Vec2, shared_start: bool, median: bool) {
     let d = b - a;
     let length = d.length();
     let mid = (a + b) * 0.5;
@@ -103,8 +171,13 @@ fn rail(s: &mut Scene, a: Vec2, b: Vec2, shared_start: bool) {
     let pitch = length / count as f32;
     for i in i32::from(shared_start)..=count {
         let x = i as f32 * pitch - length * 0.5;
-        s.cube(x, 0.033, 0., 0.26, 0.066, 0.47, RUBBER);
-        s.cube(x, 0.097, 0., 0.149, 0.08, 0.18, 0x414753);
+        if median {
+            s.cube(x, 0.042, 0., 0.47, 0.084, 0.38, 0xd49829);
+            s.cube(x, 0.102, 0., 0.32, 0.046, 0.28, 0xeeb139);
+        } else {
+            s.cube(x, 0.033, 0., 0.26, 0.066, 0.47, RUBBER);
+            s.cube(x, 0.097, 0., 0.149, 0.08, 0.18, 0x414753);
+        }
         s.cube(x, 0.52, 0., 0.068, 0.83, 0.068, WHITE);
         s.cube(x, 0.94, 0., 0.078, 0.032, 0.078, 0xbec6c8);
         if i > 0 {
@@ -182,13 +255,109 @@ fn marker(s: &mut Scene, p: Vec2, drum: bool) {
     s.solids = solids;
 }
 
+// At the end of the hatching the two kerbs enclose a widening planted island.
+pub(crate) const BED: [Vec2; 2] = [Vec2::new(202., 87.), Vec2::new(232., 87.)];
+fn planted_strip(s: &mut Scene) {
+    let [a, b] = BED;
+    let radius = |x| spread(x) - 0.30;
+    let at = |x, side| pt(x, 87. + side * radius(x));
+    let corners = [at(a.x, -1.), at(b.x, -1.), at(b.x, 1.), at(a.x, 1.)];
+    s.face(corners.map(|q| xyz(q, 0.175)), c(0x748442));
+    for j in 0..4 {
+        let p = corners[j];
+        let q = corners[(j + 1) % 4];
+        s.face(
+            [xyz(p, 0.02), xyz(q, 0.02), xyz(q, 0.175), xyz(p, 0.175)],
+            c(0xb6b2a4),
+        );
+        strip(s, p, q, 0.19, 0.18, 0xd4ceba);
+    }
+    for j in 0..30 {
+        let x = a.x + j as f32 + 0.5;
+        let d = radius(x) * 2.;
+        s.wall(x, 87., 1., d);
+        s.collider(vec3(x, 0.42, 87.), vec3(1., 0.81, d));
+    }
+    let solids = s.solids.take();
+    for j in 0..24 {
+        let x = a.x + 0.75 + j as f32 * 1.23;
+        let h = 0.45 + 0.07 * (j as f32 * 1.7).sin();
+        let n = (radius(x) / 0.82).ceil() as i32;
+        for k in 0..n {
+            let z = 87. + (radius(x) - 0.38) * ((2 * k + 1) as f32 / n as f32 - 1.);
+            s.clipped_crown(
+                vec3(x, 0.49, z),
+                vec3(1., h, 0.71),
+                [0x566631, 0x647535, 0x526533][(j + k) as usize % 3],
+            );
+        }
+    }
+    s.solids = solids;
+    let tip = a - Vec2::X * 6.;
+    for sign in [-1., 1.] {
+        let bend = a + Vec2::Y * sign * spread(a.x);
+        roads::marking(s, tip, bend, 0.104, 0xe5b34f);
+        roads::marking(s, bend, b + Vec2::Y * sign * spread(b.x), 0.11, WHITE);
+    }
+    for i in 1..=6 {
+        let q = tip + Vec2::X * i as f32;
+        let arm = pt(0.33, SPLAY * 0.94) * i as f32;
+        roads::marking(
+            s,
+            q - pt(arm.x * 0.5, arm.y),
+            q + pt(arm.x * 0.5, arm.y),
+            0.102,
+            0xe5b34f,
+        );
+    }
+    // Turn arrow in the eastbound motor lane, before the zebra.
+    let elbow = pt(224., 88.91 + spread(224.));
+    roads::marking(s, elbow - pt(1., SPLAY) * 3.45, elbow, 0.22, WHITE);
+    let head = elbow + pt(0.42, -0.76);
+    roads::marking(s, elbow, head, 0.23, WHITE);
+    for sign in [-1., 1.] {
+        roads::marking(s, head, head + pt(sign * 0.49, 0.54), 0.21, WHITE);
+    }
+    marker(s, b + Vec2::X * 0.65, true);
+}
+
 pub(super) fn build(s: &mut Scene) {
     // A common foot at each bend keeps the two base plates from overlapping.
     let mut previous = None;
-    runs(|a, b| {
-        rail(s, a, b, previous == Some(a));
+    side_rails(|a, b| {
+        rail(s, a, b, previous == Some(a), false);
         previous = Some(b);
     });
+    // The solid line continues beyond the last black foot to the zebra.
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
+    let hub = pt(359., -323.);
+    let out = (GATE - hub).normalize();
+    let line = |d| hub + out * d - out.perp() * 12.37;
+    roads::marking(s, line(43.2), line(65.), 0.14, WHITE);
+    for (i, [a, b]) in median().enumerate() {
+        rail(s, a, b, i != 0, true);
+        s.origin = Vec3::ZERO;
+        s.yaw = 0.;
+        let edge = (b - a).normalize().perp() * 4.16;
+        for offset in [-edge, edge] {
+            roads::marking(s, a + offset, b + offset, 0.13, WHITE);
+        }
+    }
+    let axis = (RAMP[2] - RAMP[1]).normalize();
+    let diamond = RAMP[1] + axis * 12. - axis.perp() * 2.25;
+    for u in [-1., 1.] {
+        for v in [-1., 1.] {
+            roads::marking(
+                s,
+                diamond + axis * u * 1.46,
+                diamond + axis.perp() * v * 0.55,
+                0.13,
+                WHITE,
+            );
+        }
+    }
+    planted_strip(s);
     for (x, z) in [
         (109., 87.),
         (254. - EDGE, 56.),
@@ -196,6 +365,7 @@ pub(super) fn build(s: &mut Scene) {
         (254. - EDGE, 13.),
         (254. - EDGE, 1.),
         (254. - EDGE, -175.),
+        (254. + EDGE, -175.),
     ] {
         marker(s, pt(x, z), true);
     }
@@ -208,6 +378,25 @@ pub(super) fn build(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_branch_keeps_its_width_and_rider_clearance_through_the_split() {
+        let s = world();
+        for i in 0..=36 {
+            let x = 196. + i as f32;
+            let r = s.roads.iter().find(|r| flared(**r) && r.a.x == x).unwrap();
+            assert!((r.width - 2. * spread(x) - PAVED).abs() < 0.01);
+            for sign in [-1., 1.] {
+                let center = pt(x, 87. + sign * (spread(x) + CYCLE));
+                assert!(clear(&s.walls, center, 0.69));
+                assert!(on_road(&s, center) && grade(center) < 0.003);
+            }
+        }
+        for z in [78.55, 95.45] {
+            assert!(street::ground(pt(234., z)) > 0.05);
+        }
+        assert_eq!(street::ground(pt(234., 87.)), 0.);
+    }
 
     #[test]
     fn physical_rows_match_navigation_and_leave_crossings_and_side_streets_open() {
@@ -250,6 +439,23 @@ mod tests {
                 "side street {z}"
             );
         }
+        assert!(!clear_segment(
+            &scene.walls,
+            pt(214., 85.),
+            pt(214., 89.),
+            0.38
+        ));
+        for side in [-1., 1.] {
+            let z = 87. + side * 1.77;
+            for [x, y] in [[194., 196.], [196., 232.], [232., 233.]] {
+                assert!(clear_segment(
+                    &scene.walls,
+                    pt(x, z + side * spread(x)),
+                    pt(y, z + side * spread(y)),
+                    1.5
+                ));
+            }
+        }
         for x in [98., 188., 240.] {
             assert!(
                 clear_segment(&scene.walls, pt(x, 82.), pt(x, 92.), 0.72),
@@ -265,6 +471,42 @@ mod tests {
                 .all(|e| clear_segment(&scene.walls, e[0], e[1], 0.38)),
             "{path:?}"
         );
+    }
+
+    #[test]
+    fn roundabout_crossings_and_both_ramp_lanes_stay_open() {
+        let scene = world();
+        for p in [
+            pt(239., 87.),
+            pt(254., -183.5),
+            pt(279.6, -199.4),
+            pt(378.131, -359.391),
+        ] {
+            let (_, d) = crosswalks().find(|&(q, _)| q == p).unwrap();
+            for step in -10..=10 {
+                let shift = step as f32 * 0.25;
+                let q = p + d.normalize().perp() * shift;
+                assert!(
+                    clear_segment(&scene.walls, q - d, q + d, 0.42),
+                    "crossing {q:?}"
+                );
+            }
+        }
+        for [a, b] in median() {
+            let road = (b - a).normalize().perp();
+            for sign in [-1., 1.] {
+                let offset = road * sign * 2.25;
+                assert!(clear_segment(&scene.walls, a + offset, b + offset, 1.1));
+            }
+            let p = (a + b) * 0.5;
+            assert!(!clear_segment(&scene.walls, p - road, p + road, 0.37));
+        }
+        assert!(clear_segment(
+            &scene.walls,
+            pt(369., -217.),
+            pt(373., -207.),
+            1.1
+        ));
     }
 
     #[test]
@@ -287,7 +529,10 @@ mod tests {
         };
         for side in [-1., 1.] {
             let z = 87. + side * CYCLE;
-            track(pt(104., z), pt(235., z));
+            for [x, y] in [[104., 196.], [196., 232.], [232., 235.]] {
+                let at = |t| pt(t, z + side * spread(t));
+                track(at(x), at(y));
+            }
             let x = 254. + side * CYCLE;
             track(pt(x, -178.), pt(x, 60.));
         }

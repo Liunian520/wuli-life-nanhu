@@ -1,5 +1,6 @@
 //! Traced wings in campus metres. See docs/SURVEY.md for evidence and uncertainty.
 use super::*;
+mod civil;
 pub mod hongshan;
 mod park;
 mod site;
@@ -86,16 +87,16 @@ pub const ACADEMIC: &[Wing] = &[
     wing(473.1, -117.1, 46.4, 18.7, 0.39, 4),
     wing(467.7, -86.5, 51.6, 17.9, 0.326, 5),
     wing(433.5, -64.7, 54.5, 16.9, 0.25, 4),
-    // D1: align the north wing with the lab footprint. Retain the two
-    // southern bars from the local survey; the reference omits these.
+    // Phase I north elbow, then phase II's two courtyard wings. The
+    // projecting ends face inward. Keep the alley south of phase I.
     wing(116., 129., 24., 30., 0., 6),
-    wing(142., 181., 81., 19., 0., 6),
-    wing(142., 226., 81., 19., 0., 6),
-    wing(110.5, 157.75, 13., 27.5, 0., 5),
-    wing(176., 203.5, 13., 26., 0., 5),
-    // D2 and D3: long and short laboratory buildings, department unconfirmed.
+    wing(142., 170., 81., 24., 0., 6),
+    wing(142., 216., 81., 24., 0., 6),
+    wing(110., 190., 17., 16., 0., 6),
+    wing(176., 199., 13., 10., 0., 6),
+    // Phase I: large-span experimental halls. No implied room numbering.
     wing(216., 173., 41., 107., 0., 4),
-    wing(216., 263., 38., 57., 0., 4),
+    wing(216., 263., 41., 55., 0., 4),
     // Roof breaks, set-back returns and the spine of the business park.
     wing(332., -170., 33., 20., -0.232, 5),
     wing(355.75, -45., 19., 17., 0., 4),
@@ -171,11 +172,8 @@ pub fn academic_wings() -> impl Iterator<Item = (usize, Wing)> {
 }
 
 fn academic_entrances(s: &mut Scene) {
-    for i in zhiyuan::LABS
-        .into_iter()
-        .chain([zhiyuan::CIVIL_SOUTH])
-        .chain(zhiyuan::EAST)
-    {
+    civil::approaches(s);
+    for i in zhiyuan::EAST {
         let p = PLACES[i];
         let front = p.center + p.along().perp() * (p.depth * 0.5);
         let datum = if zhiyuan::PARK.contains(&i) {
@@ -185,12 +183,8 @@ fn academic_entrances(s: &mut Scene) {
         };
         s.origin = xyz(front, datum);
         s.yaw = p.angle;
-        let w = if i == zhiyuan::LABS[0] { 17. } else { 12. };
-        let blue = if zhiyuan::EAST.contains(&i) {
-            0x255960
-        } else {
-            0x234864
-        };
+        let w = 12.;
+        let blue = 0x255960;
         s.cube(0., 1.8, 0.3, 9., 3.6, 0.64, 0x244860);
         for x in [-4.5, -2.25, 0., 2.25, 4.5] {
             s.cube(x, 1.8, 0.66, 0.12, 3.6, 0.1, 0xd8cbbb);
@@ -198,11 +192,7 @@ fn academic_entrances(s: &mut Scene) {
         s.cube(0., 3.69, 1.34, w + 0.9, 0.28, 3.1, 0xece5d6);
         // Mount the name on the canopy lip so it remains legible from street level.
         s.cube(0., 4.72, 2.56, w, 1.81, 0.65, blue);
-        let sign = if i == zhiyuan::LABS[0] {
-            "土木工程教学实验中心"
-        } else {
-            p.name
-        };
+        let sign = p.name;
         s.board(sign, vec3(0., 4.72, 2.92), w - 0.12, 1.72, blue);
         if datum > 0. {
             let across = p.along() * 5.15;
@@ -244,9 +234,13 @@ pub fn districts(s: &mut Scene) {
                 0x9c9c96,
             );
         }
-        landmarks::wing(s, 0., 0., b.size.x, b.size.y, b.floors);
-        elevation(s, i, *b);
-        park::facade(s, i, *b);
+        if matches!(i, 16..=22 | 32) {
+            civil::build(s, i, *b);
+        } else {
+            landmarks::wing(s, 0., 0., b.size.x, b.size.y, b.floors);
+            elevation(s, i, *b);
+            park::facade(s, i, *b);
+        }
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
     }
@@ -516,36 +510,6 @@ fn elevation(s: &mut Scene, i: usize, b: Wing) {
             }
             s.cube(-w * 0.34, h * 0.5, z + 0.87, 3.74, h, 1.74, 0x45748a);
         }
-        17 | 18 | 32 => {
-            for side in [-1., 1.] {
-                let x = side * (w * 0.5 - 6.);
-                s.cube(x, 0.5 * h, z + 0.77, 7.6, h + 1.6, 2., 0xb39580);
-                s.cube(x, 0.5 * h, z + 1.81, 4.1, h - 0.26, 0.09, 0x45748a);
-                s.cube(x, top + 0.36, z - 1.44, 8.23, 0.32, 7.2, 0xebe9df);
-                s.wall(b.center.x + x, b.center.y + z + 0.77, 7.6, 2.);
-            }
-        }
-        21 | 22 => {
-            // Long workshop sides face the approach road. Break up blank end
-            // walls with glazed bands, projecting portal ribs and rooflights.
-            for k in [-1., 1.] {
-                let x = k * (w * 0.5 + 0.64);
-                for y in [6.7, 11.7] {
-                    s.cube(x, y, 0., 0.19, 2.55, d - 1.22, 0x45748a);
-                    s.cube(x, y + 1.37, 0., 0.76, 0.18, d - 1.22, 0xebe9df);
-                }
-                let n = (d / 7.2).round() as i32;
-                for j in 0..=n {
-                    let u = (d - 1.) * (j as f32 / n as f32 - 0.5);
-                    s.cube(x, h * 0.5, u, 1.32, h + 0.5, 0.62, 0xebe9df);
-                }
-                for j in 0..n / 2 {
-                    let u = (d - 12.) * ((j as f32 + 0.5) / (n / 2) as f32 - 0.5);
-                    s.cube(k * w * 0.24, top + 0.47, u, 9.2, 0.96, 4.32, 0x45748a);
-                    s.cube(k * w * 0.24, top + 1.01, u, 9.54, 0.14, 4.63, 0xc7c0b1);
-                }
-            }
-        }
         _ => {}
     }
 }
@@ -577,11 +541,6 @@ fn courtyards(s: &mut Scene) {
         (358., -108.7),
         (284., -1.6),
         (340., -1.),
-        (121., 205.),
-        (141., 205.),
-        (155., 205.),
-        (154., 158.),
-        (174., 158.),
     ]
     .into_iter()
     .enumerate()

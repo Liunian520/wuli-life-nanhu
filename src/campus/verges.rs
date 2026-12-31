@@ -47,6 +47,18 @@ const fn lane(
         ..side(edge, sign, 2.05, turf, spans)
     }
 }
+const fn flare(sign: f32, turf: f32) -> Verge {
+    let drift = sign * dividers::SPLAY;
+    Verge {
+        drift,
+        ..avenue(
+            87. + sign * dividers::PAVED * 0.5 + drift * (412. - 196.),
+            sign,
+            turf,
+            &[(196., 232.)],
+        )
+    }
+}
 const LABS: &[(f32, f32)] = &[
     (112., 136.),
     (149., 184.),
@@ -77,7 +89,6 @@ const VERGES: &[Verge] = &[
             (-379., -266.),
             (-234., -182.),
             (-163., -101.),
-            (108., 234.),
             (268., 333.),
         ],
     ),
@@ -91,11 +102,16 @@ const VERGES: &[Verge] = &[
             (-231., -102.),
             (-68., -7.),
             (7., 69.),
-            (108., 182.),
-            (194., 235.),
             (269., 333.),
         ],
     ),
+    avenue(87. - dividers::PAVED * 0.5, -1., 4.65, &[(108., 196.)]),
+    avenue(87. + dividers::PAVED * 0.5, 1., 5.7, &[(108., 182.)]),
+    // A verge's drift is measured from station 412. Use the same
+    // diverging kerb as the road surface, including walking height.
+    // The northern footpath converges here. Keep the turf out of it.
+    flare(-1., 0.92),
+    flare(1., 5.7),
     // North of the square, keep entry walks and crosswalks open.
     avenue(
         -223.,
@@ -146,14 +162,14 @@ const VERGES: &[Verge] = &[
         ],
     ),
     side(
-        248.5,
+        254. - dividers::PAVED * 0.5,
         -1.,
         2.35,
         3.05,
-        &[(-183., -121.), (-109., -75.), (-56., -2.), (15., 54.)],
+        &[(-183., -121.), (-109., -78.), (-55., -2.), (15., 54.)],
     ),
     side(
-        259.5,
+        254. + dividers::PAVED * 0.5,
         1.,
         2.35,
         4.8,
@@ -557,17 +573,41 @@ impl Verge {
             }
             if landscape::free(s, p, 2.45) {
                 let scale = if self.turf >= 3.5 { 0.88 } else { 0.67 };
-                landscape::tree(s, p, i, scale);
-                if self.along_x && (156. ..215.).contains(&p.x) && (-207. ..-203.).contains(&p.y) {
-                    // The Boxue East pavement has square tree wells. Keep
-                    // their lips within the verge, clear of the tactile strip.
+                let east = !self.along_x
+                    && self.edge == 254. - dividers::PAVED * 0.5
+                    && (-178. ..-108.).contains(&t);
+                let west = !self.along_x && self.edge == 90. && (-147. ..-101.).contains(&t);
+                if east || west {
                     let y = self.cross(w + self.turf * 0.48);
-                    s.floor(p.x, p.y, 1.13, 1.13, y + 0.012, 0x70543e);
-                    for side in [-0.61, 0.61] {
-                        s.cube(p.x + side, y - 0.01, p.y, 0.104, 0.17, 1.32, 0xbeb6a5);
-                        s.cube(p.x, y - 0.01, p.y + side, 1.12, 0.17, 0.104, 0xbeb6a5);
+                    s.origin.y = y - 0.045;
+                    s.grow_tree(p, [1, 4, 7][i % 3], if east { 0.59 } else { 1.04 }, true);
+                    s.origin.y = 0.;
+                    s.tree_well(p, y, 0.);
+                    if !east {
+                        continue;
                     }
-                    s.rod(xyz(p, y), xyz(p, y + 1.08), 0.239, 0.215, 0xd7d3c8, 7);
+                    // Three braces stay inside the pit and below the canopy.
+                    for j in 0..3 {
+                        let d = dir(j as f32 * TAU / 3.);
+                        s.rod(
+                            xyz(p + d * 0.59, y),
+                            xyz(p + d * 0.14, y + 1.44),
+                            0.034,
+                            0.03,
+                            0x74624c,
+                            5,
+                        );
+                    }
+                } else {
+                    landscape::tree(s, p, i, scale);
+                    if self.along_x
+                        && (156. ..215.).contains(&p.x)
+                        && (-207. ..-203.).contains(&p.y)
+                    {
+                        let y = self.cross(w + self.turf * 0.48);
+                        s.tree_well(p, y, 0.);
+                        s.rod(xyz(p, y), xyz(p, y + 1.08), 0.239, 0.215, 0xd7d3c8, 7);
+                    }
                 }
             }
             if self.turf >= 3. && (i % 3 != 1 || self.along_x) {

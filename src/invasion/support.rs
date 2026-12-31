@@ -53,15 +53,17 @@ impl Raid {
             self.mobility_from = start;
             self.mobility_to = start;
         }
-        let mut posts = std::array::from_fn::<_, { street::POSTS.len() }, _>(|i| i);
-        posts.sort_by(|&a, &b| {
-            street::door(a)
-                .distance_squared(self.frog_pos)
-                .total_cmp(&street::door(b).distance_squared(self.frog_pos))
-        });
-        for id in posts.into_iter().take(2) {
-            if let Some(p) = grid.spawn(street::door(id), false) {
-                self.support.actors.push(Actor::new(Role::Guard(id), p));
+        if !self.defending() {
+            let mut posts = std::array::from_fn::<_, { street::POSTS.len() }, _>(|i| i);
+            posts.sort_by(|&a, &b| {
+                street::door(a)
+                    .distance_squared(self.frog_pos)
+                    .total_cmp(&street::door(b).distance_squared(self.frog_pos))
+            });
+            for id in posts.into_iter().take(2) {
+                if let Some(p) = grid.spawn(street::door(id), false) {
+                    self.support.actors.push(Actor::new(Role::Guard(id), p));
+                }
             }
         }
         self.mini_walls = Some(grid);

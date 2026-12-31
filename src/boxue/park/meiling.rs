@@ -215,6 +215,100 @@ fn walk(s: &mut Scene, width: f32, knots: &[(f32, f32)]) {
     trail(s, width, knots, true);
 }
 
+// East of the lake bridge the two sides of Meiling Road are quite
+// different. Fit the paving and the trees to the local road normal.
+const WEST: Vec2 = Vec2::new(155., -407.);
+const EAST: Vec2 = Vec2::new(215., -389.);
+pub(super) fn frontage(p: Vec2) -> bool {
+    let d = (EAST - WEST).normalize();
+    let q = p - WEST;
+    (1. ..59.).contains(&q.dot(d)) && (5. ..16.5).contains(&q.dot(d.perp()))
+}
+
+fn lakeside(s: &mut Scene) {
+    let d = (EAST - WEST).normalize();
+    let at = |along, across| WEST + d * along + d.perp() * across;
+    let yaw = d.y.atan2(d.x);
+    s.origin = xyz(at(30., 7.1), 0.);
+    s.yaw = yaw;
+    s.floor(0., 0., 56., 4.18, 0.023, 0xc6bdae);
+    for i in 0..=14 {
+        s.floor(-27.88 + i as f32 * 3.98, 0., 0.18, 4.18, 0.027, 0xa88270);
+    }
+    for k in [-1., 1.] {
+        s.floor(0., k * 1.91, 56., 0.19, 0.028, 0xa88270);
+    }
+    s.origin = Vec3::ZERO;
+    s.yaw = 0.;
+    for i in 0..7 {
+        let q = at(5. + i as f32 * 7.96, 7.35);
+        if margin(&s.roads, q, 1.) && clear(&s.walls, q, 1.8) {
+            s.grow_tree(q, [6, 4, 0][i % 3], 0.66, true);
+            s.tree_well(q, 0.03, yaw);
+        }
+    }
+    // Open lawn with alternating tall and low fans. Keep clear of the
+    // path around the cove, which is laid out later by lake::gardens.
+    for (t, u, h) in [
+        (23., 13., 0.23),
+        (26., 14., 2.44),
+        (28., 11., 0.33),
+        (31., 14., 0.26),
+        (33., 12., 2.86),
+        (36., 14., 0.23),
+        (39., 12., 0.42),
+        (41., 13., 2.24),
+        (44., 11., 0.27),
+        (47., 12., 0.4),
+        (50., 12., 2.7),
+        (54., 11., 0.21),
+    ] {
+        let q = at(t, u);
+        if !margin(&s.roads, q, 1.2) || !clear(&s.walls, q, 1.27) {
+            continue;
+        }
+        if h > 1. {
+            s.wall(q.x, q.y, 0.32, 0.32);
+            s.rod(xyz(q, -0.04), xyz(q, h), 0.18, 0.14, 0x665039, 7);
+        }
+        bole::fronds(s, xyz(q, h));
+    }
+    for (t, u, r) in [
+        (15., 12.5, 1.51),
+        (18., 14., 1.3),
+        (25., 11., 0.85),
+        (46., 13., 0.91),
+        (56., 12., 0.88),
+    ] {
+        let q = at(t, u);
+        s.clipped_crown(xyz(q, r * 0.64), vec3(r, r * 0.87, r), 0x506e32);
+    }
+    // Shaded bank behind the opposite pavement. Leave irregular gaps
+    // between the crowns instead of filling the whole slope with flowers.
+    let mut seed = Seed(19261);
+    for i in 0..31 {
+        let q = at(i as f32 * 2.8 + seed.signed(), -19. - 3.4 * seed.signed());
+        if margin(&s.roads, q, 2.5) && clear(&s.walls, q, 2.2) {
+            let r = 1.35 + 1.19 * seed.unit();
+            s.clipped_crown(
+                xyz(q, r * 0.81),
+                vec3(r, 1.15 * r, r),
+                [0x405a31, 0x384f2e, 0x4a6230][i % 3],
+            );
+            if i % 3 == 0 {
+                s.grow_tree(q, [1, 7, 4][i / 3 % 3], 1.15, true);
+            }
+        }
+    }
+    for i in 0..25 {
+        let q = at(i as f32 * 3.55 + seed.signed(), -13. - 3.2 * seed.signed());
+        if margin(&s.roads, q, 2.2) && clear(&s.walls, q, 2.4) {
+            s.grow_tree(q, [4, 1, 7, 4][i % 4], 0.91 + 0.23 * seed.signed(), true);
+            thicket(s, q + d.perp() * 1.13, 1.12, 0x506e2f, &mut seed);
+        }
+    }
+}
+
 pub(super) fn build(s: &mut Scene) {
     land(s, pt(192., -380.), 102, 121);
     let start = s.roads.len();
@@ -277,6 +371,7 @@ pub(super) fn build(s: &mut Scene) {
     }
     stone(s);
     paving::verge(s);
+    lakeside(s);
     let mut seed = Seed(10337);
     // White and mauve magnolia buds below the pink and pale plum canopy.
     for (j, (x, z)) in [

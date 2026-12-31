@@ -63,6 +63,17 @@ pub(crate) fn inset(g: &Game, scene: &Scene, font: &Font) {
         );
     }
     campus::dividers::runs(|a, b| stroke(a, b, 1.35, 0xece9d9));
+    let [a, b] = campus::dividers::BED;
+    for i in 0..16 {
+        let p = a.lerp(b, i as f32 / 16.);
+        let q = a.lerp(b, (i + 1) as f32 / 16.);
+        stroke(
+            p,
+            q,
+            (2. * campus::dividers::spread(p.x) * scale).max(1.),
+            0x789546,
+        );
+    }
     for (p, d) in campus::crosswalks() {
         if p.distance_squared(g.p) < 70. * 70. {
             for i in -3..=3 {

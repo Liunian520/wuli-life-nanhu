@@ -15,7 +15,9 @@ const STOPS: [Vec2; 2] = [Vec2::new(151., -166.), Vec2::new(182., -152.)];
 // Generic groves also extend into this park. Keep their full-size trees
 // off the stair, the clipped beds and the young trees on the open slope.
 pub(crate) fn east_planting_reserved(p: Vec2) -> bool {
-    flight::reserved(p) || ((154. ..226.).contains(&p.x) && (-206. ..-180.).contains(&p.y))
+    flight::reserved(p)
+        || meiling::frontage(p)
+        || ((154. ..226.).contains(&p.x) && (-206. ..-180.).contains(&p.y))
 }
 
 fn relief(p: Vec2) -> f32 {
@@ -128,7 +130,15 @@ fn trail(s: &mut Scene, width: f32, knots: &[(f32, f32)], flagstone: bool) {
                 1 | 4 => 0xbfa780,
                 _ => 0xe2d4b9,
             };
-            s.quad([prev[j], prev[j + 1], next[j + 1], next[j]], c(color), 24.);
+            let mut strip = [prev[j], prev[j + 1], next[j + 1], next[j]];
+            // At the west fork both paths share their first few metres.
+            // Let the paving cover the overlapping kerb of the other leg.
+            if knots[0] == (90., -93.) && matches!(j, 2 | 3) {
+                for p in &mut strip {
+                    p.y += (98. - p.x).clamp(0., 1.) * 0.013;
+                }
+            }
+            s.quad(strip, c(color), 24.);
         }
         prev = next;
     }
@@ -421,6 +431,47 @@ pub(crate) fn east_garden(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hill_planting_preserves_both_forks_and_the_lake_walk() {
+        let scene = world();
+        for (a, b) in [
+            (pt(90., -93.), pt(102., -95.)),
+            (pt(90., -155.), pt(103., -149.5)),
+            (pt(246., -115.), pt(228., -115.)),
+            (pt(165., -366.), pt(182., -367.)),
+            (pt(182., -367.), pt(195., -370.)),
+            (pt(195., -370.), pt(206., -366.8)),
+        ] {
+            assert!(
+                clear_segment(&scene.walls, a, b, 0.65),
+                "blocked path {a:?} to {b:?}"
+            );
+        }
+        // Low hedges have no solid wall. Check the foliage itself against
+        // both branches of the fork and the walk beside the science block.
+        for (x, a, b, _) in bole::HEDGES {
+            for i in 0..=100 {
+                let p = pt(x, a + (b - a) * (i as f32 / 100.));
+                assert!(margin(&scene.roads, p, 0.65), "hedge on path {p:?}");
+            }
+        }
+        for p in [
+            pt(91.38, -99.),
+            pt(91.38, -87.8),
+            pt(155., -407.) + pt(1., 0.3).normalize() * 5. + pt(-0.3, 1.).normalize() * 7.35,
+        ] {
+            assert!(
+                scene.trees.iter().any(|(q, _)| p.distance(*q) < 0.01),
+                "missing tree {p:?}"
+            );
+            assert!(
+                scene
+                    .contact_candidates(p)
+                    .any(|v| v.overlaps(p, 0.08, 0.22, 1.3)),
+                "missing trunk {p:?}"
+            );
+        }
+    }
     #[test]
     fn paths_clear_plantings_and_roads_remain_at_grade() {
         let s = world();

@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(PLACES[civil].name, "土建楼西侧");
         assert_eq!(PLACES[south].name, "土建楼南侧");
         assert!(PLACES[civil].approach().distance(pt(98., 129.)) < 0.1);
-        assert_eq!(PLACES[south].approach(), pt(142., 241.5));
+        assert_eq!(PLACES[south].approach(), pt(142., 234.));
         assert_eq!(PLACES[long].name, "工科实验楼");
         assert_eq!(PLACES[short].name, "工科实验楼");
         for i in [civil, south, long, short] {
@@ -666,7 +666,7 @@ mod tests {
             pt(425., -153.),
             pt(375., -190.),
             pt(82., 129.),
-            pt(188., 241.5),
+            pt(188., 234.),
         ]) {
             let p = PLACES[id];
             let end = p.approach();

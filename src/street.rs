@@ -19,7 +19,7 @@ const fn hump(x: f32, z: f32, span: f32, angle: f32) -> Hump {
 const E: f32 = PI * 0.5;
 // The first two are gameplay fixtures on the Z approach. The next three
 // follow the visible yellow/black bands on the axial road (56889 B and D).
-pub const HUMPS: [Hump; 73] = [
+pub const HUMPS: [Hump; 74] = [
     hump(-395.086, 68., 7.1, -0.01075),
     hump(-395.946, -12., 7.1, -0.01075),
     hump(82., 110.8, 10.04, 0.),
@@ -28,7 +28,7 @@ pub const HUMPS: [Hump; 73] = [
     // Other approaches are simulated unless annotated below.
     hump(-417., 87., 10.4, E),
     hump(-270., 87., 10.4, E),
-    hump(234., 87., 10.4, E),
+    hump(234., 78.55, 5.55, E),
     hump(-80., 68., 11.4, 0.),
     // Library east approach. Fainter candidate in 56889 B (2326,3811).
     // Keep the model lane centre and span, adjust only along the street.
@@ -107,6 +107,8 @@ pub const HUMPS: [Hump; 73] = [
     hump(379.789, -127.395, 7.9, -0.054002),
     hump(381.323, -80.764, 7.9, -0.013333),
     hump(381.560, -62.965, 7.9, -0.013333),
+    // Keep the previous band IDs stable when splitting the approach.
+    hump(234., 95.45, 5.55, E),
 ];
 // A raised cosine has a continuous slope at both joins.
 fn profile(d: f32) -> f32 {

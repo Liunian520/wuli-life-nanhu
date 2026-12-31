@@ -532,6 +532,9 @@ impl Crowd {
 }
 impl Game {
     pub fn step_people(&mut self, dt: f32, scene: &Scene) {
+        if !self.campus_npcs() {
+            return;
+        }
         let retaliation = {
             let crowd = &mut self.crowd;
             let invasion = self.mode == PlayMode::Invasion;

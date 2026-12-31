@@ -279,7 +279,12 @@ fn divided_lane(a: Vec2, b: Vec2, distance: f32, offset: f32) -> (Vec2, f32) {
         } else {
             ((q.x - a.x.max(88.)).min(b.x - q.x) / 16.).clamp(0., 1.)
         };
-        offset * t * t * (3. - 2. * t)
+        let extra = if a.y == b.y {
+            campus::dividers::spread(q.x)
+        } else {
+            0.
+        };
+        (offset + extra) * t * t * (3. - 2. * t)
     };
     let tangent = forward + right * (shift(p + 0.5 * forward) - shift(p - 0.5 * forward));
     (p + right * shift(p), tangent.x.atan2(-tangent.y))
@@ -370,6 +375,9 @@ fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waitin
 
 pub(crate) fn draw_traffic(s: &mut Scene, g: &Game, focus: Vec2, eye: Vec2, clearance: f32) {
     parking::parked(s, g, focus);
+    if !g.campus_npcs() {
+        return;
+    }
     for i in 0..=RIDES.len() {
         let (p, yaw, waiting, spin, _) = g.traffic.pose(i, g.time);
         if p.distance_squared(focus) < 63. * 63. && p.distance_squared(eye) > clearance {

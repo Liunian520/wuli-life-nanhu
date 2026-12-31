@@ -229,9 +229,14 @@ const ZEBRAS: &[Crossing] = &[
     zebra(-80., 74., 11.2, 0.),
     zebra(WEST, 103., 10.25, 0.),
     zebra(EAST, 103., 10.25, 0.),
-    zebra(98., 87., 10.5, EW),
-    zebra(254., 7., 10.5, 0.),
-    zebra(254., 74., 10.5, 0.),
+    zebra(98., 87., dividers::PAVED - 0.6, EW),
+    zebra(239., 87., dividers::PAVED + 72. * dividers::SPLAY - 0.6, EW),
+    // South approach, east arm and the inbound side of the north gate.
+    zebra(254., -183.5, dividers::PAVED - 0.6, 0.),
+    zebra(279.6, -199.4, 8.8, 2.05913),
+    zebra(378.131, -359.391, 9.6, 0.71718),
+    zebra(254., 7., dividers::PAVED - 0.6, 0.),
+    zebra(254., 74., dividers::PAVED - 0.6, 0.),
     zebra(254., 102., 10.5, 0.),
     zebra(-80., -199., 11.5, 0.),
     zebra(84., -199., 11.5, 0.),
@@ -264,7 +269,7 @@ pub(crate) fn export_markings(csv: &mut String) {
     }
 }
 
-fn marking(s: &mut Scene, a: Vec2, b: Vec2, w: f32, col: u32) {
+pub(super) fn marking(s: &mut Scene, a: Vec2, b: Vec2, w: f32, col: u32) {
     // Split longitudinal stripes at the same slope breaks as the mesh.
     // A chord between two grades can pass right through the asphalt.
     let axial =
@@ -320,7 +325,11 @@ fn clear_line(r: Road, p: Vec2, roads: &[Road]) -> bool {
 fn paint(s: &mut Scene, r: Road) {
     let d = (r.b - r.a).normalize();
     let len = r.a.distance(r.b);
-    if len < 5. || r.width < 9.5 || (r.a.x == lake::CENTER.x && r.a.y < -355.) {
+    if dividers::flared(r)
+        || len < 5.
+        || r.width < 9.5
+        || (r.a.x == lake::CENTER.x && r.a.y < -355.)
+    {
         return;
     }
     if r.a == pt(-7., 548.) {
@@ -429,6 +438,20 @@ pub(crate) const DACHUANG: [Vec2; 6] = [
     Vec2::new(382., 94.),
 ];
 
+// From the small circle towards the underpass. The surface, central
+// separator and westbound commute share these bends.
+pub(super) const RAMP: [Vec2; 9] = [
+    Vec2::new(254., -213.),
+    Vec2::new(286., -196.),
+    Vec2::new(311., -193.),
+    Vec2::new(345., -198.),
+    Vec2::new(379., -216.),
+    Vec2::new(402., -232.),
+    Vec2::new(458., -266.),
+    Vec2::new(487., -253.),
+    Vec2::new(501., -219.),
+];
+
 pub(super) fn districts(s: &mut Scene) {
     // Campus service roads, through links and the return behind the east labs.
     chain(s, 8.4, &[(-250., -32.), (-80., -32.)]);
@@ -437,21 +460,7 @@ pub(super) fn districts(s: &mut Scene) {
         8.6,
         &[(84., -74.), (194., -74.), (236., -74.), (254., -65.)],
     );
-    curve_road(
-        s,
-        &[
-            pt(254., -213.),
-            pt(286., -196.),
-            pt(311., -193.),
-            pt(345., -198.),
-            pt(379., -216.),
-            pt(402., -232.),
-            pt(458., -266.),
-            pt(487., -253.),
-            pt(501., -219.),
-        ],
-        9.,
-    );
+    curve_road(s, &RAMP, 9.);
     curve_road(s, &DACHUANG, 8.4);
     chain(
         s,
@@ -470,7 +479,11 @@ pub(super) fn districts(s: &mut Scene) {
         (lixing, pt(425., -153.), 5.),
         (lixin, pt(375., -190.), 4.),
         (zhiyuan::LABS[0], pt(82., 129.), 4.),
-        (zhiyuan::CIVIL_SOUTH, pt(188., 241.5), 4.),
+        (
+            zhiyuan::CIVIL_SOUTH,
+            pt(188., zhiyuan::PLACES[zhiyuan::CIVIL_SOUTH].approach().y),
+            4.,
+        ),
     ] {
         road(s, from, zhiyuan::PLACES[id].approach(), width);
     }
@@ -797,14 +810,22 @@ mod tests {
                 // Sample the actual carriageways. On the divided section
                 // the former road centre runs through the delineators.
                 let whole = [0., 0.24 * r.width, -0.24 * r.width];
-                let separated = [-2.08, -1.77, -1.47, 1.47, 1.77, 2.08];
+                let separated = [-2.08_f32, -1.77, -1.47, 1.47, 1.77, 2.08]
+                    .map(|z| z + z.signum() * dividers::spread(m.x));
                 let bypass = [-2.08, -1.77, 0., 1.77, 2.08];
                 // The inbound cycle lane occupies only the right edge of
                 // the fork. The other carriageway keeps its full width.
                 let fork = [0., 1.32, 2.64];
                 let gate = [0., -3.8, 4.56];
-                let tracks: &[f32] = if a == pt(84., 87.) && (106. ..233.).contains(&m.x) {
+                let tracks: &[f32] = if (a == pt(84., 87.) || dividers::flared(*r))
+                    && (106. ..254.).contains(&m.x)
+                {
                     &separated
+                } else if RAMP[..5].windows(2).any(|pair| pair == [a, b])
+                    && (285. ..347.).contains(&m.x)
+                {
+                    // Check the inside, centre and outside of both ramp lanes.
+                    &[-3.1, -2.25, -1.62, 1.62, 2.25, 3.1]
                 } else if a == pt(254., -213.) && (-177. ..58.).contains(&m.y) {
                     &bypass
                 } else if r.width == 11.

@@ -119,12 +119,8 @@ pub(super) fn ride(w: &[Block], start: Vec2, dorm: usize, dest: usize) -> Vec<Ve
                 // Continue north on Dachuang, then take the south arc of
                 // the small roundabout rather than cutting the island.
                 v.extend(campus::DACHUANG.into_iter().rev());
-                v.extend([
-                    pt(345., -198.),
-                    pt(311., -193.),
-                    pt(286., -196.),
-                    pt(270., -205.),
-                ]);
+                v.extend(campus::dividers::westbound());
+                v.push(pt(270., -205.));
             }
         }
         27..=31 => join_bend(&mut v, &[(249., 728.), (254., 412.)], z),
@@ -141,7 +137,14 @@ pub(super) fn ride(w: &[Block], start: Vec2, dorm: usize, dest: usize) -> Vec<Ve
             // Pass the westbound side of the dividers, then leave via the
             // opening at the zebra, before turning in to the library.
             let z = 87. - campus::dividers::CYCLE;
-            v.extend([pt(254., 87.), pt(244., z), pt(102., z), pt(94., 87.)]);
+            v.extend([
+                pt(254., 87.),
+                pt(244., z - campus::dividers::spread(244.)),
+                pt(232., z - campus::dividers::spread(232.)),
+                pt(196., z),
+                pt(102., z),
+                pt(94., 87.),
+            ]);
         } else if dorm >= 39 {
             v.push(pt(-250., 87.));
         }
@@ -284,15 +287,15 @@ mod tests {
                 let path = g.path.clone();
                 let bands = crossings(start, &path);
                 assert!(!bands.is_empty());
-                let new_bands: Vec<_> = bands
+                let dachuang: Vec<_> = bands
                     .iter()
                     .map(|&(id, _)| id)
-                    .filter(|&id| id >= 67)
+                    .filter(|&id| (67..=72).contains(&id))
                     .collect();
                 if i >= zhiyuan::YUE_EAST && dest == 3 {
-                    assert_eq!(new_bands, [72, 71, 70, 69, 68, 67]);
+                    assert_eq!(dachuang, [72, 71, 70, 69, 68, 67]);
                 } else {
-                    assert!(new_bands.is_empty());
+                    assert!(dachuang.is_empty());
                 }
                 if matches!(d.residence, Some(27..=31)) {
                     assert_eq!(

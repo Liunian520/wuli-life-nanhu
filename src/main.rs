@@ -490,6 +490,12 @@ impl Game {
     fn event_active(&self) -> bool {
         self.downed > 0. || self.pursuit.as_ref().is_some_and(|p| p.caught > 0.)
     }
+    // Only the library defense sortie clears the campus. Ordinary raids
+    // and solo extraction still share the roaming population and traffic.
+    fn campus_npcs(&self) -> bool {
+        !self.raid.defending()
+    }
+
     fn reset_round(&mut self, trial: bool) {
         let free = self.chase.free;
         let records = self.journal.records;
@@ -1960,7 +1966,9 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
         return;
     }
     g.props.draw(s, cam.target.xz());
-    life::staff(s, cam);
+    if g.campus_npcs() {
+        life::staff(s, cam);
+    }
     if !g.raid.extracting() {
         #[cfg(local_guest)]
         if let Some(visitor) = &g.guest {
@@ -1976,7 +1984,9 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     if g.wildlife.watching {
         return;
     }
-    g.draw_deliveries(s, cam);
+    if g.campus_npcs() {
+        g.draw_deliveries(s, cam);
+    }
     g.activity_props(s);
     let delivery = g.deliveries.tracking.is_some();
     if (g.trial || delivery || g.running() || g.commuting) && !g.map && !g.event_active() {

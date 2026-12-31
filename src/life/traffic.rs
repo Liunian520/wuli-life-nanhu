@@ -519,11 +519,14 @@ impl Game {
         };
         let player = Body::new(Role::Player, self.p, yaw, Some(kind));
         let near = |b: &Body| player.obstacle(*b).is_none();
+        let racks_clear = self.traffic.slots().iter().all(|b| {
+            matches!(b.role,Role::Parked(_,id) if taking==Some(id) || self.borrowed==Some(id))
+                || near(b)
+        });
+        if !racks_clear || !self.campus_npcs() {
+            return racks_clear;
+        }
         (0..LANES).all(|i| near(&self.traffic.lane(i, self.time)))
-            && self.traffic.slots().iter().all(|b| {
-                matches!(b.role,Role::Parked(_,id) if taking==Some(id) || self.borrowed==Some(id))
-                    || near(b)
-            })
             && self
                 .pursuit
                 .iter()
@@ -564,32 +567,36 @@ impl Game {
             }
         }
         active.push(player);
-        if self.traffic.lanes.is_empty() {
-            self.traffic.lanes = (0..LANES).map(|i| Body::lane(i, from.time)).collect();
-        }
-        for &body in &self.traffic.lanes {
-            let mut b = body;
-            b.prepare(dt);
-            active.push(b);
-        }
-        for (post, p, yaw) in self
-            .pursuit
-            .iter()
-            .flat_map(incident::Pursuit::team)
-            .filter_map(|g| g.car_pose())
-        {
-            let mut car = Body::new(Role::Cruiser(post), p, yaw, Some(VehicleKind::Car));
-            if let Some(&(_, old, heading)) = from
-                .patrol
-                .iter()
-                .find(|(id, q, _)| *id == post && p.distance(*q) < dt * 40. + 0.1)
-            {
-                car.p = old;
-                car.yaw = heading;
-                car.velocity = (p - old) / dt;
-                car.turn = angle(yaw - heading) / dt;
+        // Empty lanes must not fall back to synthetic poses during a defense.
+        let populated = self.campus_npcs();
+        if populated {
+            if self.traffic.lanes.is_empty() {
+                self.traffic.lanes = (0..LANES).map(|i| Body::lane(i, from.time)).collect();
             }
-            active.push(car);
+            for &body in &self.traffic.lanes {
+                let mut b = body;
+                b.prepare(dt);
+                active.push(b);
+            }
+            for (post, p, yaw) in self
+                .pursuit
+                .iter()
+                .flat_map(incident::Pursuit::team)
+                .filter_map(|g| g.car_pose())
+            {
+                let mut car = Body::new(Role::Cruiser(post), p, yaw, Some(VehicleKind::Car));
+                if let Some(&(_, old, heading)) = from
+                    .patrol
+                    .iter()
+                    .find(|(id, q, _)| *id == post && p.distance(*q) < dt * 40. + 0.1)
+                {
+                    car.p = old;
+                    car.yaw = heading;
+                    car.velocity = (p - old) / dt;
+                    car.turn = angle(yaw - heading) / dt;
+                }
+                active.push(car);
+            }
         }
         if self.traffic.parked.is_empty() {
             self.traffic.parked = racks().to_vec();
@@ -684,21 +691,23 @@ impl Game {
                 Role::Player => unreachable!(),
             }
         }
-        // Walkers step aside using the same final positions as drawing and hits.
-        let nearby = &mut self.traffic.nearby;
-        nearby.clear();
-        for b in active[..moving].iter().chain(&self.traffic.parked) {
-            if b.p.distance_squared(self.p) > 81. * 81. {
-                continue;
+        if populated {
+            // Walkers step aside using the same final positions as drawing and hits.
+            let nearby = &mut self.traffic.nearby;
+            nearby.clear();
+            for b in active[..moving].iter().chain(&self.traffic.parked) {
+                if b.p.distance_squared(self.p) > 81. * 81. {
+                    continue;
+                }
+                match b.role {
+                    Role::Player if kind.is_none() => continue,
+                    Role::Parked(_, id) if self.borrowed == Some(id) => continue,
+                    _ => nearby.push(b.solid()),
+                }
             }
-            match b.role {
-                Role::Player if kind.is_none() => continue,
-                Role::Parked(_, id) if self.borrowed == Some(id) => continue,
-                _ => nearby.push(b.solid()),
-            }
+            self.crowd
+                .yield_to_traffic(nearby, self.p, self.time, dt, &scene.walls);
         }
-        self.crowd
-            .yield_to_traffic(nearby, self.p, self.time, dt, &scene.walls);
         self.traffic.active = active;
     }
 }
@@ -722,6 +731,43 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn library_defense_clears_npcs_but_keeps_racks_and_restores_traffic_on_exit() {
+        let scene = Scene::stage();
+        let mut g = facing_car();
+        simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+        assert_eq!(g.traffic.lanes.len(), LANES);
+        g.deploy_defense(0);
+        assert!(!g.campus_npcs());
+        g.p = Body::lane(FIRST_CAR, g.time).p;
+        g.h = 0.;
+        assert!(g.traffic_room(false, None));
+        let start = g.p;
+        for _ in 0..20 {
+            simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+            assert!(g.traffic.lanes.is_empty() && g.traffic.nearby.is_empty());
+            assert!(
+                g.traffic
+                    .active
+                    .iter()
+                    .all(|b| matches!(b.role, Role::Player | Role::Parked(..)))
+            );
+        }
+        assert_eq!(g.p, start);
+        let (id, at, _) = g.traffic.parked().next().unwrap();
+        g.p = at;
+        assert_eq!(g.traffic.nearest(at), Some(id));
+        assert!(!g.traffic_room(false, None));
+        g.leave_extraction();
+        assert!(g.campus_npcs());
+        g.start_extraction();
+        assert!(g.campus_npcs());
+        g.p = Body::lane(FIRST_CAR, g.time).p;
+        assert!(!g.traffic_room(false, None));
+        simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+        assert_eq!(g.traffic.lanes.len(), LANES);
+    }
+
     #[test]
     fn approaching_car_brakes_and_pushes_a_stationary_player_in_each_mode() {
         for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {

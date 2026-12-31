@@ -253,6 +253,12 @@ fn scripted_lobby_burst_hits_the_garrison_without_touching_the_save() {
     assert!(game.raid.dropping() && game.raid.defending());
     game.assault_photo(202, &scene);
     assert!(game.raid.defending() && !game.raid.dropping());
+    assert!(!game.campus_npcs());
+    assert!((0..street::POSTS.len()).all(|i| game.raid.responder(i).is_none()));
+    let mut actors = Scene::stage();
+    game.draw_people(&mut actors, game.p, |_| {
+        panic!("ambient NPC during defense")
+    });
     assert!(game.raid.mini_frogs_defeated > 0);
     assert!(game.raid.magazine.reloading());
     assert_eq!(game.store, stock);

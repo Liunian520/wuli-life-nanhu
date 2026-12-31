@@ -1721,6 +1721,9 @@ impl Game {
         }
     }
     pub fn draw_people(&self, s: &mut Scene, eye: Vec2, in_sight: impl Fn(Vec2) -> bool) {
+        if !self.campus_npcs() {
+            return;
+        }
         if let Some(stone) = self.thrown {
             s.origin = Vec3::ZERO;
             s.yaw = 0.;
