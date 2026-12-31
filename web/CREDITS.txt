@@ -38,3 +38,7 @@ https://creativecommons.org/publicdomain/zero/1.0/
 
 原模型《蜘蛛侠爱慕杰mj 四色优化版》由 朕 制作，改编自《四色优化版蜘蛛侠mj.3mf》。原件标记为 Standard Digital File License - Community Use，不适用项目的 MIT 许可。
 改动包括四色网格重建、拆分手臂及重建袖子、绑定关节、三级细节和顶香蕉的跑动及摆荡动画。
+
+图书馆攻防与守馆布防贡献者
+Blueberry（Blueb1rry） · https://github.com/Blueb1rry
+https://github.com/Liunian520/wuli-life-nanhu/pull/29
