@@ -52,7 +52,9 @@ pub const HUMPS: [Hump; 74] = [
         campus::SOUTH_LANE - 0.6,
         0.,
     ),
-    hump(411.5, -383.2, 18.4, 0.717),
+    // The simulated gate hump spans the motor lanes after the median
+    // ends, leaving the narrow cycle lane outside the inbound rail clear.
+    hump(428.871, -400.988, 15.2, 0.71718),
     hump(278., -238.14, campus::LINK_WIDTH - 0.6, 0.762),
     // Inferred approaches, grouped by route. Keep the three image anchors
     // above separate from these estimates in the survey and map.
@@ -74,10 +76,10 @@ pub const HUMPS: [Hump; 74] = [
     hump(84., -192., 11.4, 0.),
     hump(-80., -15., 11.4, 0.),
     hump(84., -55., 11.4, 0.),
-    hump(-208., -217., 11.4, E),
-    hump(-99., -217., 11.4, E),
-    hump(103., -216.553, 11.4, E + 0.02353),
-    hump(216., -213.894, 11.4, E + 0.02353),
+    hump(-208., -217., campus::BOXUE_DRIVE - 0.6, E),
+    hump(-99., -217., campus::BOXUE_DRIVE - 0.6, E),
+    hump(103., -216.553, campus::BOXUE_DRIVE - 0.6, E + 0.02353),
+    hump(216., -213.894, campus::BOXUE_DRIVE - 0.6, E + 0.02353),
     // West loop, library service road and west side of the central lawn.
     hump(-250., -177., 10., 0.),
     hump(-250., -94., 10., 0.),
@@ -712,7 +714,8 @@ pub const POSTS: [Vec2; 8] = [
     Vec2::new(18., 79.),
     Vec2::new(-267., 405.),
     Vec2::new(30., 710.),
-    Vec2::new(398., -411.),
+    // Game post beside the crossing: the approach clears the rail end.
+    Vec2::new(370., -379.),
     Vec2::new(239., 112.),
     Vec2::new(92., 337.),
 ];

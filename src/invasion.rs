@@ -678,7 +678,7 @@ const AMMO_STATIONS: [Vec2; 13] = [
     Vec2::new(GATE.x - 17., GATE.y + 18.),
     Vec2::new(-267., 411.),
     Vec2::new(239., 118.),
-    Vec2::new(398., -405.),
+    Vec2::new(370., -373.),
 ];
 const REFILL_RADIUS: f32 = 3.5;
 const REFILL_DELAY: f32 = 25.;

@@ -784,7 +784,7 @@ mod tests {
     #[test]
     fn planting_does_not_enter_the_ring_lanes() {
         for (bed, r) in [
-            (Island::North, 20.),
+            (Island::North, 25.),
             (Island::East, 11.5),
             (Island::West, 16.5),
         ] {

@@ -1,6 +1,6 @@
 //! Physical cycle-lane separators. Extents and gaps are fitted to the game
 //! junctions, not surveyed coordinates. See docs/SURVEY.md for the footage.
-use super::roads::RAMP;
+use super::roads::{RAMP, entrance};
 use super::*;
 
 const WHITE: u32 = 0xe9edeb;
@@ -69,14 +69,9 @@ fn side_rails(mut draw: impl FnMut(Vec2, Vec2)) {
     }
     // Xiongchu: follow the inbound edge as the road splits around the
     // planted island. End on the straight, before the crossing at the circle.
-    let hub = pt(359., -323.);
-    let out = (GATE - hub).normalize();
-    let at = |along, right| hub + out * along - out.perp() * right;
-    let bend = at(79., 7.85);
-    let straight = at(65., 12.37);
-    draw(at(110., 6.48), bend);
-    draw(bend, straight);
-    draw(straight, at(47., 12.37));
+    for pair in entrance::TRACK.windows(2) {
+        draw(entrance::rail(pair[0]), entrance::rail(pair[1]));
+    }
 }
 
 fn science_rails(mut draw: impl FnMut(Vec2, Vec2)) {
@@ -360,10 +355,7 @@ pub(super) fn build(s: &mut Scene) {
     // The solid line continues beyond the last black foot to the zebra.
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
-    let hub = pt(359., -323.);
-    let out = (GATE - hub).normalize();
-    let line = |d| hub + out * d - out.perp() * 12.37;
-    roads::marking(s, line(43.2), line(65.), 0.14, WHITE);
+    roads::marking(s, entrance::rail(49.), entrance::rail(82.), 0.14, WHITE);
     for (i, [a, b]) in median().enumerate() {
         rail(s, a, b, i != 0, true);
         s.origin = Vec3::ZERO;
@@ -510,7 +502,11 @@ mod tests {
             pt(254., -172.5),
             pt(272., -231.86),
             pt(279.6, -199.4),
-            pt(378.131, -359.391),
+            pt(387.1992, -359.443),
+            pt(323.79535, -355.6287),
+            pt(188., 96.),
+            pt(188., 285.),
+            pt(84., 74.),
         ] {
             let (_, d) = crosswalks().find(|&(q, _)| q == p).unwrap();
             for step in -10..=10 {
@@ -605,16 +601,12 @@ mod tests {
             let x = 254. + side * CYCLE;
             track(pt(x, -178.), pt(x, 60.));
         }
-        let hub = pt(359., -323.);
-        let axis = (GATE - hub).normalize();
-        let at = |s, r| hub + axis * s - axis.perp() * r;
-        for [a, b] in [
-            [at(110., 7.65), at(79., 8.98)],
-            [at(79., 8.98), at(65., 13.5)],
-            [at(65., 13.5), at(42., 13.5)],
-        ] {
-            track(a, b);
+        let axis = (GATE - entrance::HUB).normalize();
+        let rider = |d| entrance::rail(d) - axis.perp() * 1.21;
+        for pair in entrance::TRACK.windows(2) {
+            track(rider(pair[0]), rider(pair[1]));
         }
+        track(rider(53.), rider(42.));
     }
 
     #[test]

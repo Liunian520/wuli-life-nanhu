@@ -1,8 +1,13 @@
 //! Ground traces from 56889 B / R / D / L / F and the later roof mosaic.
 //! X/Z are campus metres. Road profiles are estimates, not measured levels.
 use super::*;
+pub(super) mod entrance;
 mod wayfinding;
 
+// The drive between the two roundabouts excludes the tiled teaching
+// forecourts. The west lab lane is classed by its use, not its width.
+pub(crate) const BOXUE_DRIVE: f32 = 8.2;
+const COURT_DRIVE: f32 = 5.8;
 // Kerb-to-kerb fits. The east service drive stops at the southern link,
 // and the two halves of Zhuoyue Avenue flank a 10.2 m planted strip.
 pub(crate) const LAB_DRIVE: f32 = 6.2;
@@ -20,7 +25,7 @@ const KERB: f32 = 0.145;
 const ISLANDS: [(f32, f32, f32, f32); 4] = [
     (-250., -217., 26., 16.5),
     (254., -213., 23., 11.5),
-    (359., -323., 34., 20.),
+    (359., -323., 35., 25.),
     (-426., 416., 14., 6.35),
 ];
 
@@ -29,7 +34,7 @@ pub(super) fn distance(r: Road, p: Vec2) -> f32 {
     let t = (p - r.a).dot(v) / v.length_squared();
     // The parking strip starts at a straight transverse edge. A round cap
     // here would classify the first two tree wells as part of the junction.
-    if r.width == LINK_WIDTH && !(0. ..=1.).contains(&t) {
+    if !(0. ..=1.).contains(&t) && (r.width == LINK_WIDTH || entrance::section(r)) {
         let u = v.normalize();
         let past = p - if t < 0. { r.a } else { r.b };
         let half = 0.5 * r.width;
@@ -45,6 +50,9 @@ pub fn on_road(s: &Scene, p: Vec2) -> bool {
         if r <= outer * outer {
             return r >= inner * inner;
         }
+    }
+    if let Some(on_avenue) = entrance::carriageway(p) {
+        return on_avenue;
     }
     if (p.x + 7.).abs() <= 6.8 && ((500. ..517.).contains(&p.y) || (711. ..734.).contains(&p.y)) {
         return true;
@@ -247,13 +255,20 @@ const ZEBRAS: &[Crossing] = &[
     zebra(-80., 74., 11.2, 0.),
     zebra(WEST, 103., 10.25, 0.),
     zebra(EAST, 103., 10.25, 0.),
+    zebra(84., 74., 11.4, 0.),
     zebra(98., 87., dividers::PAVED - 0.6, EW),
     zebra(239., 87., dividers::PAVED + 72. * dividers::SPLAY - 0.6, EW),
-    // South approach, east arm and the inbound side of the north gate.
+    // The inset crossing across the north mouth, then the short hall's
+    // southwest corner. The latter is distinct from the southern zebra.
+    zebra(188., 96., COURT_DRIVE - 0.45, 0.),
+    zebra(188., 285., COURT_DRIVE - 0.45, 0.),
     zebra(254., CIRCLE_ZEBRA, dividers::PAVED - 0.6, 0.),
     zebra(272., -231.86, LINK_WIDTH - 0.7, 0.76214),
     zebra(279.6, -199.4, 8.8, 2.05913),
-    zebra(378.131, -359.391, 9.6, 0.71718),
+    // Xiongchu: across BOTH directions before the nose, then the narrow
+    // crossing on the northwest spur leading towards the lake.
+    zebra(387.1992, -359.443, entrance::SPAN - 0.8, 0.71718),
+    zebra(323.79535, -355.6287, 9.4, -0.82335),
     zebra(254., 7., dividers::PAVED - 0.6, 0.),
     zebra(254., 74., dividers::PAVED - 0.6, 0.),
     zebra(254., 102., LAB_DRIVE - 0.5, 0.),
@@ -261,8 +276,8 @@ const ZEBRAS: &[Crossing] = &[
     zebra(229., 298., 5.1, EW),
     zebra(-80., -199., 11.5, 0.),
     zebra(84., -199., 11.5, 0.),
-    zebra(-219., -217., 11.5, EW),
-    zebra(224., -213.7, 11.5, EW - 0.0235),
+    zebra(-219., -217., BOXUE_DRIVE - 0.55, EW),
+    zebra(224., -213.7, BOXUE_DRIVE - 0.55, EW - 0.0235),
     zebra(-255., 400., 10.5, 0.),
     zebra(-106., 412.1, 9.6, EW),
     zebra(WEST, 404., 10.3, 0.),
@@ -347,6 +362,7 @@ fn paint(s: &mut Scene, r: Road) {
     let d = (r.b - r.a).normalize();
     let len = r.a.distance(r.b);
     if dividers::flared(r)
+        || entrance::section(r)
         || len < 5.
         || r.width < 9.5
         || (r.a.x == lake::CENTER.x && r.a.y < -355.)
@@ -587,17 +603,12 @@ pub(super) fn districts(s: &mut Scene) {
             (425., -153.),
         ],
     );
-    chain(
-        s,
-        5.,
-        &[
-            (188., 87.),
-            (188., 103.),
-            (188., 242.),
-            (188., 322.),
-            (82., 322.),
-        ],
-    );
+    // The north-south link has two marked crossings. Stop at the
+    // southern street rather than extending the asphalt into the site.
+    for (start, end) in [(87., 103.), (103., 231.), (231., 298.)] {
+        pave(s, pt(188., start), pt(188., end), COURT_DRIVE, true);
+    }
+    chain(s, 5., &[(188., 298.), (188., 322.), (82., 322.)]);
     // Follow the short hall's south wall. The construction apron to the
     // south is not a second, parallel road.
     pave(s, pt(188., 298.), pt(254., 298.), 5.6, true);
@@ -664,43 +675,8 @@ pub(super) fn districts(s: &mut Scene) {
         ],
         7.5,
     );
-    // Diagonal from the main gate. Add the formerly missing west island.
-    let hub = pt(359., -323.);
-    let aim = (GATE - hub).normalize();
-    circle_link(s, hub);
-    // The entrance avenue splits around a long planted island before the checkpoint.
-    for side in [-1., 1.] {
-        let v = aim.perp() * side;
-        let lane = [
-            hub + aim * 24. + v * 9.,
-            hub + aim * 39. + v * 9.,
-            hub + aim * 65. + v * 9.,
-            hub + aim * 79. + v * 5.3,
-        ];
-        curve_road(s, &lane, 11.);
-        for i in 0..6 {
-            let p = hub + aim * (36. + i as f32 * 6.) + v * 2.43;
-            s.oval(p.x, 0.045, p.y, 0.81, 0.81, 0xaeafa0);
-            s.origin.y = grade(p);
-            s.scaled_tree(p.x, p.y, i + 1, 0.62);
-            s.origin.y = 0.;
-        }
-    }
-    road(s, hub + aim * 79., GATE, 19.);
-    let center = hub + aim * 51.;
-    let yaw = aim.y.atan2(aim.x);
-    s.origin = xyz(center, 0.);
-    s.yaw = yaw;
-    s.floor(0., 0., 28., 6.8, 0.035, STONE);
-    s.floor(0., 0., 28., 6.2, 0.041, GRASS);
-    for k in [-1., 1.] {
-        s.oval(k * 14., 0.036, 0., 3.4, 3.4, STONE);
-        s.oval(k * 14., 0.042, 0., 3.1, 3.1, GRASS);
-        s.cube(0., 0.29, k * 1.97, 28., 0.54, 0.91, HEDGE);
-    }
-    s.oriented_wall(center, yaw, 29., 4.4);
-    s.origin = Vec3::ZERO;
-    s.yaw = 0.;
+    circle_link(s, entrance::HUB);
+    entrance::build(s);
     for ((x, z, r, inner), bed) in ISLANDS.into_iter().zip([
         features::Island::West,
         features::Island::East,
@@ -889,6 +865,10 @@ mod tests {
         for (p, across, span) in [
             (pt(254., 166.), Vec2::X, LAB_DRIVE),
             (pt(213., 298.), Vec2::Y, 5.6),
+            (pt(188., 154.), Vec2::X, COURT_DRIVE),
+            (pt(188., 274.), Vec2::X, COURT_DRIVE),
+            (pt(-171., -217.), Vec2::Y, BOXUE_DRIVE),
+            (pt(169., -215.), pt(-4., 170.).normalize(), BOXUE_DRIVE),
         ] {
             for sign in [-1., 1.] {
                 let curb = across * sign * (span * 0.5);
@@ -952,7 +932,7 @@ mod tests {
                 let bypass = [-2.08, -1.77, 0., 1.77, 2.08];
                 // The inbound cycle lane occupies only the right edge of
                 // the fork. The other carriageway keeps its full width.
-                let fork = [0., 1.32, 2.64];
+                let fork = [-2.4, -1.7, 0., 1.32, 2.64, 4.4];
                 let gate = [0., -3.8, 4.56];
                 let tracks: &[f32] = if (a == pt(84., 87.) || dividers::flared(*r))
                     && (106. ..254.).contains(&m.x)
@@ -965,11 +945,7 @@ mod tests {
                     &[-3.1, -2.25, -1.62, 1.62, 2.25, 3.1]
                 } else if a == pt(254., -213.) && (-177. ..58.).contains(&m.y) {
                     &bypass
-                } else if r.width == 11.
-                    && a.y < -323.
-                    && a.x > 355.
-                    && (GATE - pt(359., -323.)).perp_dot(a - pt(359., -323.)) < 0.
-                {
+                } else if entrance::section(*r) && r.width == entrance::INBOUND {
                     &fork
                 } else if b == GATE {
                     &gate
