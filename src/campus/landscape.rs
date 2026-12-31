@@ -208,6 +208,7 @@ fn path(s: &mut Scene, pts: &[Vec2], w: f32, closed: bool) {
             a: pts[j],
             b: pts[(j + 5).min(last)],
             width: w,
+            carriageway: false,
         });
     }
 }

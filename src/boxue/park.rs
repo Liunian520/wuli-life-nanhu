@@ -148,6 +148,7 @@ fn trail(s: &mut Scene, width: f32, knots: &[(f32, f32)], flagstone: bool) {
             a: pts[j],
             b: pts[(j + 6).min(last)],
             width,
+            carriageway: false,
         });
     }
 }
@@ -482,7 +483,7 @@ mod tests {
                 if !(90. ..=328.).contains(&p.x) || !(-390. ..=-84.).contains(&p.y) {
                     continue;
                 }
-                if r.width >= 7. {
+                if r.carriageway {
                     for offset in [0., 0.5, -0.5] {
                         let q = p + n * r.width * offset;
                         assert!(height(q) < 0.006, "road lifts at {q:?} by {}", height(q));

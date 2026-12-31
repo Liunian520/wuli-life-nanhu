@@ -16,10 +16,10 @@ mod roads;
 pub(crate) mod terraces;
 mod verges;
 pub(crate) mod wenxi;
-pub(crate) use roads::DACHUANG;
 pub(crate) use roads::crosswalks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use roads::export_markings;
+pub(crate) use roads::{DACHUANG, LAB_DRIVE, LINK_WIDTH, SOUTH_LANE, SOUTH_OFFSET};
 pub use roads::{islands, on_road};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use verges::export_verges;
@@ -44,16 +44,27 @@ pub struct Road {
     pub a: Vec2,
     pub b: Vec2,
     pub width: f32,
+    pub carriageway: bool,
 }
 fn strip(s: &mut Scene, a: Vec2, b: Vec2, w: f32, y: f32, col: u32) {
     let u = (b - a).normalize_or_zero().perp() * w * 0.5;
     terraces::paving(s, [a - u, b - u, b + u, a + u], y, col);
 }
 pub(super) fn road(s: &mut Scene, a: Vec2, b: Vec2, w: f32) {
-    s.roads.push(Road { a, b, width: w });
+    pave(s, a, b, w, w >= 7.);
+}
+// A laboratory service drive can be narrower than a campus promenade.
+// Classify it once, before building the mesh and the navigation record.
+fn pave(s: &mut Scene, a: Vec2, b: Vec2, w: f32, carriageway: bool) {
+    s.roads.push(Road {
+        a,
+        b,
+        width: w,
+        carriageway,
+    });
     let l = a.distance(b);
     let d = (b - a) / l;
-    let foot = w < 7.;
+    let foot = !carriageway;
     strip(
         s,
         a - d * w * 0.51,
@@ -92,7 +103,12 @@ fn curve_road(s: &mut Scene, points: &[Vec2], width: f32) {
         let n = d.perp();
         let next = points.get(i + 2).map_or(n, |p| (*p - b).normalize().perp());
         let end_normal = (n + next) / (1. + n.dot(next));
-        s.roads.push(Road { a, b, width });
+        s.roads.push(Road {
+            a,
+            b,
+            width,
+            carriageway: true,
+        });
         for (r, y, color) in [(width * 0.5 + 2.2, 0.008, STONE), (width * 0.5, 0.022, TAR)] {
             s.quad(
                 [
@@ -121,7 +137,8 @@ fn network(s: &mut Scene) {
         &[(-250., 87.), (-255., 141.), (-255., 413.), (-255., 692.)],
     );
     road(s, pt(254., -213.), pt(254., 87.), dividers::PAVED);
-    chain(s, 11., &[(254., 87.), (254., 412.), (249., 728.)]);
+    pave(s, pt(254., 87.), pt(254., 322.), LAB_DRIVE, true);
+    chain(s, 11., &[(254., 322.), (254., 412.), (249., 728.)]);
     chain(
         s,
         11.,
@@ -170,6 +187,7 @@ fn network(s: &mut Scene) {
         a: center + approach,
         b: center - approach,
         width: lake::ROAD,
+        carriageway: true,
     });
     road(s, center - approach, pt(center.x, -428.), lake::ROAD);
     chain(
@@ -373,7 +391,7 @@ fn furniture(s: &mut Scene) {
             if !clear(&s.walls, pt(x, z), 2.6)
                 || s.roads
                     .iter()
-                    .any(|r| r.width >= 7. && roads::distance(*r, pt(x, z)) < 0.5 * r.width + 2.8)
+                    .any(|r| r.carriageway && roads::distance(*r, pt(x, z)) < 0.5 * r.width + 2.8)
             {
                 continue;
             }

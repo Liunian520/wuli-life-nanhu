@@ -59,15 +59,24 @@ const fn flare(sign: f32, turf: f32) -> Verge {
         )
     }
 }
-const LABS: &[(f32, f32)] = &[
+const LAB_EAST: &[(f32, f32)] = &[
     (112., 136.),
     (149., 184.),
     (196., 225.),
     (244., 275.),
     (287., 317.),
-    (331., 359.),
-    (375., 388.),
 ];
+// Do not mirror the dormitory kerb over the hall approaches. There is a
+// separate cut in the tree line for the south service drive.
+const LAB_WEST: &[(f32, f32)] = &[
+    (112., 149.),
+    (161., 201.),
+    (209., 225.),
+    (240., 255.),
+    (264., 292.),
+    (304., 314.),
+];
+const LAB_SOUTH: &[(f32, f32)] = &[(331., 359.), (375., 388.)];
 const ZHUO: &[(f32, f32)] = &[
     (423., 446.),
     (460., 495.),
@@ -175,8 +184,10 @@ const VERGES: &[Verge] = &[
         4.8,
         &[(-182., -109.), (-93., -2.), (16., 52.)],
     ),
-    side(248.5, -1., 2.3, 3.35, LABS),
-    side(259.5, 1., 2.3, 3.6, LABS),
+    side(254. - LAB_DRIVE * 0.5, -1., 2.3, 3.35, LAB_WEST),
+    side(254. + LAB_DRIVE * 0.5, 1., 2.3, 3.6, LAB_EAST),
+    side(248.5, -1., 2.3, 3.35, LAB_SOUTH),
+    side(259.5, 1., 2.3, 3.6, LAB_SOUTH),
     // Keep the paved entrance apron of Yueyuan 1/2 free of a tree row.
     Verge {
         drift: -5. / 316.,
@@ -790,7 +801,7 @@ mod tests {
     fn through_lanes_crosswalks_and_entrances_stay_level() {
         let s = world();
         for r in &s.roads {
-            if r.width < 7. {
+            if !r.carriageway {
                 continue;
             }
             let n = (r.b - r.a).normalize().perp();
@@ -851,7 +862,7 @@ mod tests {
                         }
                         if s.roads
                             .iter()
-                            .any(|r| r.width < 7. && roads::distance(*r, p) < r.width * 0.47)
+                            .any(|r| !r.carriageway && roads::distance(*r, p) < r.width * 0.47)
                         {
                             conflicts.push((p, g, "walk"));
                             bad = true;

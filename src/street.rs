@@ -37,13 +37,23 @@ pub const HUMPS: [Hump; 74] = [
     hump(-255., 435., 10.4, 0.),
     hump(-250., -43., 10., 0.),
     hump(-250., 26., 10., 0.),
-    hump(254., 127., 10.4, 0.),
+    hump(254., 127., campus::LAB_DRIVE - 0.6, 0.),
     hump(254., 379., 10.4, 0.),
     hump(251.5, 570., 10.4, -0.01582),
-    hump(-18., 681., 11.2, 0.),
-    hump(4., 681., 11.2, 0.),
+    hump(
+        -7. - campus::SOUTH_OFFSET,
+        681.,
+        campus::SOUTH_LANE - 0.6,
+        0.,
+    ),
+    hump(
+        -7. + campus::SOUTH_OFFSET,
+        681.,
+        campus::SOUTH_LANE - 0.6,
+        0.,
+    ),
     hump(411.5, -383.2, 18.4, 0.717),
-    hump(278., -238.14, 18.4, 0.762),
+    hump(278., -238.14, campus::LINK_WIDTH - 0.6, 0.762),
     // Inferred approaches, grouped by route. Keep the three image anchors
     // above separate from these estimates in the survey and map.
     // Zhiyuan dormitory exits, the north link and the Huiyuan bend.
@@ -81,10 +91,10 @@ pub const HUMPS: [Hump; 74] = [
     hump(-86., 310., 10., 0.),
     // North gate approach, Yueyuan and Zhuoyuan.
     hump(331.7, -294.4, 18.4, 0.762),
-    hump(254., -179., 10.4, 0.),
+    hump(254., -161., 10.4, 0.),
     hump(254., -48., 10.4, 0.),
     hump(254., 45., 10.4, 0.),
-    hump(254., 214., 10.4, 0.),
+    hump(254., 214., campus::LAB_DRIVE - 0.6, 0.),
     hump(254., 324., 10.4, 0.),
     hump(253.5, 443.6, 10.4, -0.01582),
     hump(250.25, 649., 10.4, -0.01582),
@@ -95,8 +105,18 @@ pub const HUMPS: [Hump; 74] = [
     hump(-126., 412.237, 9.4, E - 0.00592),
     hump(-255., 545., 10.4, 0.),
     hump(-146., 566., 8.4, E),
-    hump(-18., 583., 11.2, 0.),
-    hump(4., 583., 11.2, 0.),
+    hump(
+        -7. - campus::SOUTH_OFFSET,
+        583.,
+        campus::SOUTH_LANE - 0.6,
+        0.,
+    ),
+    hump(
+        -7. + campus::SOUTH_OFFSET,
+        583.,
+        campus::SOUTH_LANE - 0.6,
+        0.,
+    ),
     // Dachuang Road. Approximate stations from wut-jianhu 17b951b,
     // modes.ridges 22–27, projected onto our two 8.4 m carriageway
     // segments. Retain the 3.2 m sequence, not a single broad ramp.

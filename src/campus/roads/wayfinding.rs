@@ -105,7 +105,7 @@ pub(super) fn build(s: &mut Scene) {
     for (x, z, yaw) in DECALS {
         for side in [-1., 1.] {
             let d = dir(yaw) * side;
-            let offset = if (x, z) == (161., 87.) {
+            let offset = if (x, z) == (161., 87.) || (x, z) == (254., 30.) {
                 dividers::CYCLE
             } else {
                 3.32
@@ -129,7 +129,7 @@ const DECALS: [(f32, f32, f32); 14] = [
     (-80., 24., 0.),
     (-175., 87., PI * 0.5),
     (161., 87., PI * 0.5),
-    (254., 166., 0.),
+    (254., 30., 0.),
     (254., 358., 0.),
 ];
 

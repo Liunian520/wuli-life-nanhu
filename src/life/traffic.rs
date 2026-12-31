@@ -732,6 +732,31 @@ mod tests {
         }
     }
     #[test]
+    fn lab_drive_leaves_room_for_bikes_beside_cars() {
+        let bike = Body::lane(5, 0.).half.x;
+        let car = Body::lane(FIRST_CAR + 1, 0.).half.x;
+        for z in 87..=322 {
+            let z = z as f32;
+            for sign in [-1., 1.] {
+                let along = |(a, b): (Vec2, Vec2)| {
+                    if (b.y - a.y).signum() == sign {
+                        (z - a.y).abs()
+                    } else {
+                        a.distance(b) + (z - b.y).abs()
+                    }
+                };
+                let (a, b, _) = CARS[1];
+                let rider = bike_lane(5, along(RIDES[5])).0;
+                let driver = car_lane(1, along((a, b))).0;
+                assert!((rider.y - z).abs() < 0.01 && (driver.y - z).abs() < 0.01);
+                assert!((254. - driver.x) * sign > car + 0.1);
+                assert!((driver.x - rider.x) * sign > car + bike + 0.1);
+                assert!((254. - rider.x) * sign + bike + 0.1 < campus::LAB_DRIVE * 0.5);
+            }
+        }
+    }
+
+    #[test]
     fn library_defense_clears_npcs_but_keeps_racks_and_restores_traffic_on_exit() {
         let scene = Scene::stage();
         let mut g = facing_car();

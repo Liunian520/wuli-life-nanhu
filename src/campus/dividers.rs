@@ -27,6 +27,7 @@ pub(super) fn avenue(s: &mut Scene) {
         s.roads.push(Road {
             a: pt(t, 87.),
             b: pt(t + 1., 87.),
+            carriageway: true,
             width: PAVED + 2. * spread(t).min(spread(t + 1.)),
         });
     }
@@ -52,6 +53,8 @@ pub(super) fn avenue(s: &mut Scene) {
         }
     }
 }
+// The white crossing is separated from the first feet and the two drums.
+const CIRCLE_FOOT: f32 = roads::CIRCLE_ZEBRA + 7.;
 const HEIGHT: f32 = 0.96;
 const BASE: f32 = 0.023;
 
@@ -63,13 +66,6 @@ fn side_rails(mut draw: impl FnMut(Vec2, Vec2)) {
         // Allow for the length of a car at the oblique entry to the bend.
         let turn = z + side * 0.29;
         draw(pt(196., turn), pt(230., turn + side * spread(230.)));
-
-        let x = 254. + side * EDGE;
-        // The west verge also breaks at the service aprons beside the labs.
-        draw(pt(x, 14.), pt(x, 55.));
-        draw(pt(x, if side < 0. { -55. } else { -67. }), pt(x, 0.));
-        draw(pt(x, -94.), pt(x, -81.));
-        draw(pt(x, -174.), pt(x, if side < 0. { -122. } else { -108. }));
     }
     // Xiongchu: follow the inbound edge as the road splits around the
     // planted island. End on the straight, before the crossing at the circle.
@@ -83,6 +79,20 @@ fn side_rails(mut draw: impl FnMut(Vec2, Vec2)) {
     draw(straight, at(47., 12.37));
 }
 
+fn science_rails(mut draw: impl FnMut(Vec2, Vec2)) {
+    for side in [-1., 1.] {
+        let x = 254. + side * EDGE;
+        // The west verge also breaks at the service aprons beside the labs.
+        draw(pt(x, 14.), pt(x, 55.));
+        draw(pt(x, if side < 0. { -55. } else { -67. }), pt(x, 0.));
+        draw(pt(x, -94.), pt(x, -81.));
+        draw(
+            pt(x, CIRCLE_FOOT),
+            pt(x, if side < 0. { -122. } else { -108. }),
+        );
+    }
+}
+
 // The ramp separates opposing traffic, unlike the two cycle lanes above.
 // Stop before the Dachuang junction, where the game road rejoins the surface.
 fn median() -> impl Iterator<Item = [Vec2; 2]> {
@@ -91,6 +101,7 @@ fn median() -> impl Iterator<Item = [Vec2; 2]> {
 
 pub(crate) fn runs(mut draw: impl FnMut(Vec2, Vec2)) {
     side_rails(&mut draw);
+    science_rails(&mut draw);
     for [a, b] in median() {
         draw(a, b);
     }
@@ -328,6 +339,24 @@ pub(super) fn build(s: &mut Scene) {
         rail(s, a, b, previous == Some(a), false);
         previous = Some(b);
     });
+    science_rails(|a, b| {
+        // The red surface belongs to the cycle strip only. Use the same
+        // interruptions as the physical separators at side roads.
+        s.origin = Vec3::ZERO;
+        s.yaw = 0.;
+        let n = Vec2::X * (a.x - 254.).signum();
+        let dx = n * (CYCLE - EDGE);
+        strip(
+            s,
+            a + dx,
+            b + dx,
+            PAVED * 0.5 - EDGE - 0.25,
+            0.033,
+            0xa06b64,
+        );
+        roads::marking(s, a, b, 0.13, WHITE);
+        rail(s, a, b, false, false);
+    });
     // The solid line continues beyond the last black foot to the zebra.
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
@@ -364,8 +393,8 @@ pub(super) fn build(s: &mut Scene) {
         (254. + EDGE, 56.),
         (254. - EDGE, 13.),
         (254. - EDGE, 1.),
-        (254. - EDGE, -175.),
-        (254. + EDGE, -175.),
+        (254. - EDGE, CIRCLE_FOOT - 1.),
+        (254. + EDGE, CIRCLE_FOOT - 1.),
     ] {
         marker(s, pt(x, z), true);
     }
@@ -478,7 +507,8 @@ mod tests {
         let scene = world();
         for p in [
             pt(239., 87.),
-            pt(254., -183.5),
+            pt(254., -172.5),
+            pt(272., -231.86),
             pt(279.6, -199.4),
             pt(378.131, -359.391),
         ] {
@@ -509,6 +539,45 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn red_cycle_surface_stops_at_the_rail_openings() {
+        let mut scene = Scene::default();
+        build(&mut scene);
+        let red: [u8; 4] = c(0xa06b64).into();
+        let strips: Vec<_> = scene
+            .parts
+            .iter()
+            .flat_map(|m| m.vertices.as_chunks::<4>().0)
+            .filter(|q| q[0].color == red)
+            .collect();
+        assert_eq!(strips.len(), 8);
+        assert!(strips.iter().all(|q| q[0].normal.w == 3.25));
+        for x in [254. - CYCLE, 254. + CYCLE] {
+            let covered = |z: f32| {
+                strips.iter().any(|q| {
+                    let a = q[0].position;
+                    let b = q[2].position;
+                    ((a.x + b.x) * 0.5 - x).abs() < 0.01 && (a.z..=b.z).contains(&z)
+                })
+            };
+            assert!(covered(-33.));
+            assert!(!covered(7.) && !covered(roads::CIRCLE_ZEBRA));
+        }
+    }
+
+    #[test]
+    fn south_arm_has_a_clear_run_from_the_stripes_to_the_end_drums() {
+        let scene = world();
+        for x in [254. - EDGE, 254. + EDGE] {
+            assert!(clear_segment(
+                &scene.walls,
+                pt(x, -177.),
+                pt(x, -167.5),
+                0.53
+            ));
+            assert!(!clear(&scene.walls, pt(x, -164.), 0.12));
+        }
+    }
     #[test]
     fn protected_tracks_fit_a_rider_on_both_sides_and_inside_the_gate() {
         let scene = world();

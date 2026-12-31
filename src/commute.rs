@@ -155,7 +155,10 @@ pub(super) fn ride(w: &[Block], start: Vec2, dorm: usize, dest: usize) -> Vec<Ve
         } else if east {
             if !yue_east {
                 let x = 254. + campus::dividers::CYCLE;
-                v.extend([pt(x, 86.), pt(x, -179.)]);
+                // Follow the narrow service drive to the junction before
+                // moving outward to the protected track across Ligong Avenue.
+                let lane = 254. + campus::LAB_DRIVE * 0.5 - 0.86;
+                v.extend([pt(lane, 104.), pt(lane, 93.), pt(x, 86.), pt(x, -179.)]);
             }
             v.push(pt(254., -195.));
             v.extend([pt(241., -200.), pt(236., -213.42), pt(84., -217.)]);

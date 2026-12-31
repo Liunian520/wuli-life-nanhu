@@ -259,6 +259,11 @@ const CARS: [(Vec2, Vec2, u32); 2] = [
     (Vec2::new(254., 402.), Vec2::new(254., -189.), 0x8d4e4b),
 ];
 
+// On either half of the service drive a 1.98 m car and a 0.69 m bike
+// need separate passing space. Keep the rider 0.50 m off the curb.
+const LAB_RIDER: f32 = campus::LAB_DRIVE * 0.5 - 0.50;
+const LAB_CAR: f32 = 1.11;
+
 fn along_lane(a: Vec2, b: Vec2, distance: f32) -> (Vec2, f32) {
     let len = a.distance(b);
     let t = distance.rem_euclid(2. * len);
@@ -284,7 +289,20 @@ fn divided_lane(a: Vec2, b: Vec2, distance: f32, offset: f32) -> (Vec2, f32) {
         } else {
             0.
         };
-        (offset + extra) * t * t * (3. - 2. * t)
+        // The protected strips end north of the laboratory frontage.
+        // Complete the merge in the open junction, clear of the end barrels.
+        let lateral = if a.x == 254. && b.x == 254. {
+            let merge = ((q.y - 62.) / 23.).clamp(0., 1.);
+            let limit = if offset == campus::dividers::CYCLE {
+                LAB_RIDER
+            } else {
+                LAB_CAR
+            };
+            offset + (limit - offset) * merge * merge * (3. - 2. * merge)
+        } else {
+            offset + extra
+        };
+        lateral * t * t * (3. - 2. * t)
     };
     let tangent = forward + right * (shift(p + 0.5 * forward) - shift(p - 0.5 * forward));
     (p + right * shift(p), tangent.x.atan2(-tangent.y))
@@ -309,10 +327,10 @@ const DELIVERY_STOPS: [usize; 3] = [20, 22, 25];
 // and returns to the lane before moving on to the next residence.
 fn courier(time: f32) -> (Vec2, f32, bool) {
     let mut stops = [(Vec2::ZERO, 0.); 11];
-    stops[0] = (pt(257., 91.), 0.);
+    stops[0] = (pt(254. + LAB_RIDER, 91.), 0.);
     for (j, i) in DELIVERY_STOPS.into_iter().enumerate() {
         let p = rack(i);
-        let curb = pt(257., p.y);
+        let curb = pt(254. + LAB_RIDER, p.y);
         stops[3 * j + 1] = (curb, 0.);
         stops[3 * j + 2] = (p - Vec2::X * 1.9, 6.);
         stops[3 * j + 3] = (curb, 0.);
@@ -1668,7 +1686,7 @@ mod tests {
             for &row in parking::ROWS {
                 for slot in row.slots() {
                     let p = row.position(slot);
-                    let x = p.x.clamp(257., end.x);
+                    let x = p.x.clamp(254. + LAB_RIDER, end.x);
                     assert!(p.distance(pt(x, end.y)) > 1.45, "{i}: {p:?}");
                 }
             }

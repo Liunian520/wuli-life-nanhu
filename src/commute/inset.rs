@@ -54,7 +54,7 @@ pub(crate) fn inset(g: &Game, scene: &Scene, font: &Font) {
         {
             continue;
         }
-        let main = road.width >= 7.;
+        let main = road.carriageway;
         stroke(
             road.a,
             road.b,

@@ -467,7 +467,8 @@ void main(){
     base+=.023*abs(sin(p.x*.38+grass*.9+p.y*.09))*(1.-smoothstep(60.,240.,dist));
     base*=1.+(texture2D(Grain,p*(198./512.)).r-.5)*.34*groundDetail*max(0.,1.-dist*.145);
  }else if(t>2.5 && t<3.5){
-    base=vec3(.303,.305,.312)*(.93+.17*broad+.29*grain);
+    // Dyed cycle strips share the aggregate, normals and wet response.
+    base=(t>3.125 ? base*.82 : vec3(.303,.305,.312))*(.93+.17*broad+.29*grain);
     float wear=texture2D(Grain,p*.008).g-.5;
     base*=1.+.22*wear+.14*broad-.065*groundDetail*pow(abs(sin(uv.x*1.1)),8.);
 
