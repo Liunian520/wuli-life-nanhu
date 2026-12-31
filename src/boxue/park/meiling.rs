@@ -309,6 +309,82 @@ fn lakeside(s: &mut Scene) {
     }
 }
 
+// North landing of the crossing from Bole. The straight paved forecourt
+// turns along the outside of the island, below the planted slope.
+fn south_approach(s: &mut Scene) {
+    let center = pt(254., -213.);
+    let at = |i: usize, r: f32| {
+        let a = 0.24 + i as f32 * 0.045;
+        center - pt(a.cos(), a.sin()) * r
+    };
+    let paving = 0xd6cdbd;
+    let joint = 0xa57860;
+    s.floor(207., -223.6, 49., 10., 0.038, paving);
+    for i in 0..=10 {
+        let x = 185. + i as f32 * 4.5;
+        s.floor(x, -223.6, 0.145, 10., 0.049, joint);
+    }
+    for z in [-219.45, -224., -227.9] {
+        s.floor(207., z, 49., 0.14, 0.05, joint);
+    }
+    for i in 0..20 {
+        for (a, b, color) in [
+            (23.2, 23.42, 0xb6b0a4),
+            (23.42, 25.9, paving),
+            (25.9, 26.08, joint),
+            (26.08, 30.6, paving),
+        ] {
+            let point = |k, r| xyz(at(k, r), 0.061);
+            s.quad(
+                [point(i, a), point(i + 1, a), point(i + 1, b), point(i, b)],
+                c(color),
+                24.,
+            );
+        }
+    }
+    // The two crossings of the apron share one open path past the pits.
+    for (a, b) in [
+        (pt(184., -226.), pt(229., -226.)),
+        (pt(224., -218.), pt(224., -226.)),
+        (pt(229., -226.), pt(235., -231.)),
+        (pt(235., -231.), pt(241., -236.)),
+    ] {
+        s.roads.push(Road {
+            a,
+            b,
+            width: 2.65,
+            carriageway: false,
+        });
+    }
+    for (i, p) in [
+        pt(190., -221.),
+        pt(198., -221.),
+        pt(206., -221.),
+        pt(214., -221.),
+        at(2, 24.95),
+        at(9, 24.95),
+        at(16, 24.95),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if margin(&s.roads, p, 0.94) && clear(&s.walls, p, 2.) {
+            s.tree_well(p, 0.065, 0.);
+            s.grow_tree(p, [4, 0, 6][i % 3], 0.86, true);
+        }
+    }
+    for (x, z) in [
+        (188., -233.),
+        (193., -231.),
+        (205., -232.),
+        (218., -231.),
+        (222., -233.),
+    ] {
+        let p = pt(x, z);
+        s.clipped_crown(xyz(p, height(p) + 0.84), vec3(1.58, 1.13, 1.38), 0x526a34);
+    }
+}
+
 pub(super) fn build(s: &mut Scene) {
     land(s, pt(192., -380.), 102, 121);
     let start = s.roads.len();
@@ -369,6 +445,7 @@ pub(super) fn build(s: &mut Scene) {
     for p in [pt(269., -349.), pt(284., -346.)] {
         junction(s, p, 2.12);
     }
+    south_approach(s);
     stone(s);
     paving::verge(s);
     lakeside(s);
@@ -419,7 +496,7 @@ pub(super) fn build(s: &mut Scene) {
     for (x, z, rx, rz, count) in [
         (263., -342., 39., 28., 160),
         (303., -332., 12., 15., 40),
-        (234., -263., 20., 24., 47),
+        (234., -268., 20., 19., 35),
         (222., -332., 5., 23., 10),
     ] {
         for _ in 0..count {

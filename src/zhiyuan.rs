@@ -118,9 +118,9 @@ pub const PLACES: [Place; PLACE_COUNT] = residences([
     a1_half("智园餐厅", -1.),
     place("智园14舍", -354., 27., 51., 18., 0.),
     academic("土建楼西侧", buildings::ACADEMIC[16], WEST),
-    // Only the approach moves. The footprint, its map hitbox and yaw stay fixed.
+    // Phase I east and south loading aprons. See buildings/civil/access.rs.
     Place {
-        forecourt: Vec2::new(18., 6.),
+        forecourt: Vec2::new(16.65, 6.),
         ..academic(LAB_NAME, buildings::ACADEMIC[21], EAST_END)
     },
     Place {

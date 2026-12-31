@@ -526,7 +526,7 @@ fn teaching_courts(s: &mut Scene) {
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
     // Keep the centre of both courts open under the elevated bridges.
-    for (x0, x1, z, w) in [(103., 212., 6., 8.), (147., 235., -42., 6.)] {
+    for (x0, x1, z, w) in [(118., 212., 6., 8.), (147., 235., -42., 6.)] {
         campus::road(s, pt(x0, z), pt(x1, z), 4.6);
         s.floor((x0 + x1) * 0.5, z, x1 - x0, w, 0.027, STONE);
         for k in 0..=((x1 - x0) / 3.) as i32 {
@@ -543,14 +543,7 @@ fn teaching_courts(s: &mut Scene) {
             );
         }
     }
-    for x in [123., 155.] {
-        for side in [-1., 1.] {
-            let z = 6. + side * 7.5;
-            s.floor(x, z, 4.3, 2.55, 0.047, PLINTH);
-            s.floor(x, z, 4., 2.3, 0.054, GRASS);
-            s.tree(x, z, 4);
-        }
-    }
+    campus::science::build(s);
 }
 
 // The two long teaching buildings share stairs and a roof well, but
@@ -714,12 +707,6 @@ pub fn east_library_complex(s: &mut Scene) {
     s.cube(215., h + 1.28, -92., 9., 2.52, 6.2, CREAM_OCHRE);
     s.cube(215., h + 2.62, -92., 9.6, 0.22, 6.8, WHITE_WALL);
     science::bridges(s);
-    // Recessed walk along the former duplicate building's footprint.
-    s.floor(141., -38., 47., 12.2, 0.021, GRASS);
-    for x in [121., 129., 137., 145., 153., 161.] {
-        s.tree(x, -38., 2);
-        s.floor(x, -38., 3.45, 3.45, 0.046, HEDGE);
-    }
     // 5. East courtyard plaza, fenced panel canopy & landscaped buffers.
     s.floor(222., 8., 34., 96., 0.014, STONE);
     for z in [-28., -12., 4., 20., 36., 52.] {
@@ -730,9 +717,6 @@ pub fn east_library_complex(s: &mut Scene) {
     // Neat landscape shade trees along south buffer, west walkway & inner court.
     for (i, x) in (108..=208).step_by(12).enumerate() {
         s.tree(x as f32, 62.5, i as i32 + 1);
-    }
-    for (i, z) in [-4, 9, 35, 48].into_iter().enumerate() {
-        s.tree(101.2, z as f32, i as i32 + 3);
     }
     teaching_courts(s);
     campus::courts::corner(s);

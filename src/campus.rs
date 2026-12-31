@@ -13,6 +13,7 @@ pub(crate) mod labs;
 mod landscape;
 mod pocket;
 mod roads;
+pub(crate) mod science;
 pub(crate) mod terraces;
 mod verges;
 pub(crate) mod wenxi;
@@ -30,7 +31,9 @@ pub fn grade(p: Vec2) -> f32 {
         .max(terraces::height(p))
         .max(beds::height(p))
         .max(courts::height(p))
+        .max(science::height(p))
         .max(labs::height(p))
+        .max(buildings::hall_grade(p))
 }
 
 const STONE: u32 = 0xe9deca;
@@ -384,7 +387,6 @@ fn furniture(s: &mut Scene) {
         (19.1, 555., 7),
         (96., -137., 4),
         (-92., -181., 6),
-        (98., -19., 9),
     ] {
         for i in 0..n {
             let z = start + i as f32 * 6.5;
@@ -563,7 +565,9 @@ fn precincts(s: &mut Scene) {
         (-166., 31., 138., 86.),
         (160., 214., 147., 221.),
         (157., 534., 153., 222.),
-        (166., 2., 141., 131.),
+        // The west return and the slope above it use their own surfaces.
+        (174.25, 9., 124.5, 98.),
+        (202.25, -53.5, 68.5, 27.),
         (318., 16., 103., 110.),
     ] {
         s.floor(
@@ -632,7 +636,7 @@ fn precincts(s: &mut Scene) {
         ((94., -310.), (186., -310.), 9.),
         ((-476., -98.), (-412., 35.), 14.),
         ((-218., -41.), (-103., -41.), 9.),
-        ((102., -83.), (238., -83.), 9.),
+        ((174., -83.), (238., -83.), 9.),
     ] {
         let a: Vec2 = a.into();
         let b: Vec2 = b.into();

@@ -7,7 +7,15 @@ mod wayfinding;
 // The drive between the two roundabouts excludes the tiled teaching
 // forecourts. The west lab lane is classed by its use, not its width.
 pub(crate) const BOXUE_DRIVE: f32 = 8.2;
-const COURT_DRIVE: f32 = 5.8;
+// Phase I general plan dimensions. The cross street between halls
+// is narrower than the drive along their west walls.
+const COURT_DRIVE: f32 = 6.;
+const HALL_LINK: f32 = 4.;
+const HALL_Z: f32 = 230.5;
+// The short white bars across the side streets stop at the kerbs. Exclude
+// the parking aprons and keep narrow vehicle links in the asphalt network.
+const LAB_SPUR: f32 = 6.2;
+const DACHUANG_WIDTH: f32 = 8.4;
 // Kerb-to-kerb fits. The east service drive stops at the southern link,
 // and the two halves of Zhuoyue Avenue flank a 10.2 m planted strip.
 pub(crate) const LAB_DRIVE: f32 = 6.2;
@@ -256,11 +264,16 @@ const ZEBRAS: &[Crossing] = &[
     zebra(WEST, 103., 10.25, 0.),
     zebra(EAST, 103., 10.25, 0.),
     zebra(84., 74., 11.4, 0.),
+    zebra(69., 87., 10.4, EW),
     zebra(98., 87., dividers::PAVED - 0.6, EW),
     zebra(239., 87., dividers::PAVED + 72. * dividers::SPLAY - 0.6, EW),
-    // The inset crossing across the north mouth, then the short hall's
-    // southwest corner. The latter is distinct from the southern zebra.
+    // The inner drive crosses the gap between phases, then passes
+    // the paired stripes either side of the turn between the two halls.
     zebra(188., 96., COURT_DRIVE - 0.45, 0.),
+    zebra(188., 148., COURT_DRIVE - 0.45, 0.),
+    zebra(188., 222.5, COURT_DRIVE - 0.45, 0.),
+    zebra(188., 240., COURT_DRIVE - 0.45, 0.),
+    zebra(245., HALL_Z, HALL_LINK - 0.3, EW),
     zebra(188., 285., COURT_DRIVE - 0.45, 0.),
     zebra(254., CIRCLE_ZEBRA, dividers::PAVED - 0.6, 0.),
     zebra(272., -231.86, LINK_WIDTH - 0.7, 0.76214),
@@ -269,6 +282,16 @@ const ZEBRAS: &[Crossing] = &[
     // crossing on the northwest spur leading towards the lake.
     zebra(387.1992, -359.443, entrance::SPAN - 0.8, 0.71718),
     zebra(323.79535, -355.6287, 9.4, -0.82335),
+    // Three junctions along Dachuang. The middle arm is a walk and
+    // has no third zebra. Project each pair onto its own road segment.
+    zebra(380.54, -113.5, DACHUANG_WIDTH - 0.5, -0.054002),
+    zebra(381.13, -95.5, DACHUANG_WIDTH - 0.5, -0.013333),
+    zebra(371., -104.23, LAB_SPUR - 0.5, EW - 0.07677),
+    zebra(381.74, -49.7, DACHUANG_WIDTH - 0.5, -0.013333),
+    zebra(381.97, -32.3, DACHUANG_WIDTH - 0.5, -0.013333),
+    zebra(382., -4.5, DACHUANG_WIDTH - 0.5, 0.),
+    zebra(382., 16.4, DACHUANG_WIDTH - 0.5, 0.),
+    zebra(371.8, 7., LAB_SPUR - 0.5, EW),
     zebra(254., 7., dividers::PAVED - 0.6, 0.),
     zebra(254., 74., dividers::PAVED - 0.6, 0.),
     zebra(254., 102., LAB_DRIVE - 0.5, 0.),
@@ -550,19 +573,20 @@ fn circle_link(s: &mut Scene, hub: Vec2) {
 pub(super) fn districts(s: &mut Scene) {
     // Campus service roads, through links and the return behind the east labs.
     chain(s, 8.4, &[(-250., -32.), (-80., -32.)]);
-    chain(
-        s,
-        8.6,
-        &[(84., -74.), (194., -74.), (236., -74.), (254., -65.)],
-    );
+    // The motor lane ends above the garden steps, west of Maths.
+    pave(s, pt(170., -74.), pt(194., -74.), LAB_SPUR, true);
     curve_road(s, &RAMP, 9.);
-    curve_road(s, &DACHUANG, 8.4);
-    chain(
-        s,
-        8.,
-        &[(254., -101.), (329., -101.), (381., -105.), (411., -97.)],
-    );
-    chain(s, 7.4, &[(254., 7.), (382., 7.)]);
+    curve_road(s, &DACHUANG, DACHUANG_WIDTH);
+    for points in [
+        &[pt(194., -74.), pt(236., -74.), pt(254., -65.)][..],
+        &[pt(254., -101.), pt(329., -101.), pt(381., -105.)],
+        &[pt(254., 7.), pt(382., 7.)],
+    ] {
+        for pair in points.windows(2) {
+            pave(s, pair[0], pair[1], LAB_SPUR, true);
+        }
+    }
+    road(s, pt(381., -105.), pt(411., -97.), 8.);
     chain(s, 5., &[(379., -153.), (425., -153.)]);
     // The southern path stops short of the canteen. Route to each
     // forecourt, not to a single point in the centre of the park.
@@ -603,9 +627,8 @@ pub(super) fn districts(s: &mut Scene) {
             (425., -153.),
         ],
     );
-    // The north-south link has two marked crossings. Stop at the
-    // southern street rather than extending the asphalt into the site.
-    for (start, end) in [(87., 103.), (103., 231.), (231., 298.)] {
+    // The north-south drive ends at the southern street, before the site.
+    for (start, end) in [(87., 103.), (103., HALL_Z), (HALL_Z, 298.)] {
         pave(s, pt(188., start), pt(188., end), COURT_DRIVE, true);
     }
     chain(s, 5., &[(188., 298.), (188., 322.), (82., 322.)]);
@@ -614,12 +637,12 @@ pub(super) fn districts(s: &mut Scene) {
     pave(s, pt(188., 298.), pt(254., 298.), 5.6, true);
     let long = zhiyuan::PLACES[zhiyuan::LABS[1]].approach();
     road(s, long, pt(254., long.y), 4.);
-    // The pale eastern landings are visible, but do not identify more doors.
-    for (z, width) in [(205., 3.4), (259., 5.2)] {
-        s.floor(238.4, z, 3.8, width, 0.026, 0xd5d7cc);
-    }
+    // Aprons at the doorways are generated from the same geometry
+    // as the walking surface in buildings::civil.
     chain(s, 3.5, pocket::EAST);
-    chain(s, 5., &[(254., 231.), (188., 231.)]);
+    // The transversal at the east mouth spans the lane between halls,
+    // not the whole north-south street. Leave the adjoining walks intact.
+    pave(s, pt(254., HALL_Z), pt(188., HALL_Z), HALL_LINK, true);
     // Southwest: separate the parking aisle from the road beneath the bridges.
     chain(
         s,
@@ -860,11 +883,70 @@ mod tests {
         }
     }
     #[test]
+    fn halls_share_a_clear_drive_with_perpendicular_crossings() {
+        let s = world();
+        for (p, across) in [
+            (pt(188., 148.), Vec2::X),
+            (pt(188., 222.5), Vec2::X),
+            (pt(188., 240.), Vec2::X),
+            (pt(245., HALL_Z), Vec2::Y),
+            (pt(69., 87.), Vec2::Y),
+        ] {
+            let (_, half) = crosswalks().find(|(q, _)| *q == p).unwrap();
+            assert!(across.dot(half.normalize()).abs() > 0.999);
+            for offset in [-2., 0., 2.] {
+                let q = p + across.perp() * offset;
+                assert!(clear_segment(&s.walls, q - half, q + half, 0.42), "{q:?}");
+            }
+        }
+        for z in [HALL_Z - 0.96, HALL_Z, HALL_Z + 0.96] {
+            assert!(clear_segment(&s.walls, pt(188., z), pt(254., z), 1.12));
+        }
+    }
+    #[test]
+    fn dachuang_crossings_follow_the_kerbs_and_keep_the_three_mouths_clear() {
+        let s = world();
+        let mut groups = [0; 3];
+        for (p, half) in crosswalks()
+            .filter(|(p, _)| (370. ..384.).contains(&p.x) && (-120. ..20.).contains(&p.y))
+        {
+            groups[if p.y < -70. {
+                0
+            } else if p.y < -20. {
+                1
+            } else {
+                2
+            }] += 1;
+            let across = half.normalize();
+            for offset in [-2., 0., 2.] {
+                let q = p + across.perp() * offset;
+                assert!(
+                    clear_segment(&s.walls, q - half, q + half, 0.42),
+                    "blocked zebra {q:?}"
+                );
+                for side in [-1., 1.] {
+                    assert!(on_road(&s, q + half * side));
+                    assert!(
+                        !on_road(&s, q + (half + across * 0.45) * side),
+                        "kerb {q:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(groups, [3, 2, 3]);
+    }
+    #[test]
     fn laboratory_drives_are_asphalt_and_the_gym_box_has_two_open_crossings() {
         let s = world();
         for (p, across, span) in [
             (pt(254., 166.), Vec2::X, LAB_DRIVE),
             (pt(213., 298.), Vec2::Y, 5.6),
+            (pt(213., HALL_Z), Vec2::Y, HALL_LINK),
+            (pt(220., -74.), Vec2::Y, LAB_SPUR),
+            (pt(245., -69.5), pt(-1., 2.).normalize(), LAB_SPUR),
+            (pt(291., -101.), Vec2::Y, LAB_SPUR),
+            (pt(355., -103.), pt(1., 13.).normalize(), LAB_SPUR),
+            (pt(338., 7.), Vec2::Y, LAB_SPUR),
             (pt(188., 154.), Vec2::X, COURT_DRIVE),
             (pt(188., 274.), Vec2::X, COURT_DRIVE),
             (pt(-171., -217.), Vec2::Y, BOXUE_DRIVE),

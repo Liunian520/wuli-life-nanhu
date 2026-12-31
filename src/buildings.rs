@@ -1,6 +1,7 @@
 //! Traced wings in campus metres. See docs/SURVEY.md for evidence and uncertainty.
 use super::*;
 mod civil;
+pub(crate) use civil::hall_grade;
 pub mod hongshan;
 mod park;
 mod site;
@@ -97,8 +98,10 @@ pub const ACADEMIC: &[Wing] = &[
     wing(110., 189., 16., 16., 0., 6),
     wing(176., 198.5, 12., 10., 0., 6),
     // Phase I: large-span experimental halls. No implied room numbering.
-    wing(216., 173., 41., 107., 0., 4),
-    wing(216., 263., 41., 55., 0., 4),
+    // Phase I site plan. Keep the georeferenced centres, but use the
+    // plan lengths for the returns and the clearance between the halls.
+    wing(216., 173., 41.7, 103.1, 0., 4),
+    wing(216., 263., 41.7, 54.6, 0., 4),
     // Roof breaks, set-back returns and the spine of the business park.
     wing(332., -170., 33., 20., -0.232, 5),
     wing(355.75, -45., 19., 17., 0., 4),
