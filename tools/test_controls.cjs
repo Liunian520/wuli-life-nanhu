@@ -39,11 +39,15 @@ class Bus {
   send(name,event={}){ this.events[name](event); }
 }
 const window=new Bus();
-const wasm_memory={buffer:new Float32Array([0,0.25,-0.125]).buffer};
+const memory=new Float32Array(3361);
+memory.set([0,0.25,-0.125]);
+const wasm_memory={buffer:memory.buffer};
 const hits=[];
 const motors=[];
 const param=()=>({setTargetAtTime(value){this.value=value;}});
+let audioContext;
 window.AudioContext=class {
+  constructor(){audioContext=this;}
   state='running';
   createBuffer(channels,count,rate){
     assert.equal(channels,1);
@@ -376,3 +380,33 @@ assert.equal(env.nanhu_status(),-1);
 document.hidden=false;
 assert.equal(env.nanhu_status(),0);
 console.log('Passed: capture, drain, spikes, map, toggle, drag, release, focus, denied lock, resize, visibility, ride keys, event reset and music');
+
+// Map paper has its own edge adapter. Switching between navigation screens
+// must not broaden the existing gameplay-only thump gate.
+const paperStart = hits.length;
+for (const [screenMode,count] of [[2,3360],[3,3360],[1,2400]]) {
+  env.nanhu_mode(screenMode);
+  env.nanhu_map_fold(4,count,24000);
+  assert.equal(hits.at(-1).length,count);
+  assert.deepEqual(hits.at(-1).slice(0,2),[0.25,-0.125]);
+}
+assert.equal(hits.length,paperStart+3);
+for (const screenMode of [0,4,5,6,7]) {
+  env.nanhu_mode(screenMode);
+  env.nanhu_map_fold(4,3360,24000);
+}
+env.nanhu_mode(2);
+env.nanhu_thump(4,2,24000);
+env.nanhu_map_fold(4,2,24000);
+env.nanhu_map_fold(4,3360,16000);
+document.hidden=true;
+env.nanhu_map_fold(4,3360,24000);
+document.hidden=false;
+document.hasFocus=()=>false;
+env.nanhu_map_fold(4,3360,24000);
+document.hasFocus=()=>true;
+audioContext.state='suspended';
+env.nanhu_map_fold(4,3360,24000);
+audioContext.state='running';
+assert.equal(hits.length,paperStart+3);
+console.log('Passed: independent map paper audio path, permitted screen modes, focus and suspended context');

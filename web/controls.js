@@ -651,6 +651,16 @@
         hit.connect(effects.destination);
         hit.start();
       };
+      // A dedicated bridge for the short paper fold on ordinary map UI
+      // edges. Do not relax the existing gameplay-only sound gate.
+      env.nanhu_map_fold = (ptr, count, rate) => {
+        if ((mode !== 1 && mode !== 2 && mode !== 3) || !active() ||
+            effects?.state !== 'running' || rate !== 24000 ||
+            (count !== 2400 && count !== 3360)) return;
+        const paper = sound(ptr, count, rate);
+        paper.connect(effects.destination);
+        paper.start();
+      };
       let musicTrack = -1;
       env.nanhu_music = (gain, enabled = 1, track = 0) => {
         if (!enabled) return 0;

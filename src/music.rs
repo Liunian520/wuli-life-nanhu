@@ -3,6 +3,7 @@ use super::*;
 mod arsenal;
 mod foley;
 mod footsteps;
+mod map_foley;
 use foley::recording;
 mod sniper;
 mod steel;
@@ -144,6 +145,9 @@ impl Output {
     fn thump(&self, samples: Vec<f32>) {
         self.play_pcm(samples, RATE);
     }
+    fn map_fold(&self, samples: Vec<f32>) {
+        self.play_pcm(samples, RATE);
+    }
     fn play_pcm(&self, samples: Vec<f32>, rate: u32) {
         let _ = self
             .handle
@@ -167,6 +171,7 @@ struct Output(Vec<f32>);
 unsafe extern "C" {
     fn nanhu_music(gain: f32, enabled: i32, track: i32) -> i32;
     fn nanhu_thump(data: *const f32, count: usize, rate: u32);
+    fn nanhu_map_fold(data: *const f32, count: usize, rate: u32);
     fn nanhu_motor(data: *const f32, count: usize, rate: u32, gain: f32, speed: f32);
 }
 #[cfg(target_arch = "wasm32")]
@@ -192,6 +197,11 @@ impl Output {
     }
     fn thump(&self, samples: Vec<f32>) {
         self.play_pcm(samples, RATE);
+    }
+    fn map_fold(&self, samples: Vec<f32>) {
+        // Navigation is allowed in map/directory UI; the normal thump
+        // adapter deliberately continues to reject those screen modes.
+        unsafe { nanhu_map_fold(samples.as_ptr(), samples.len(), RATE) }
     }
     fn play_pcm(&self, samples: Vec<f32>, rate: u32) {
         // The Web Audio adapter copies the samples before returning.
@@ -479,6 +489,7 @@ pub struct Music {
     available: bool,
     rotor_active: bool,
     footsteps: footsteps::Tracker,
+    map_foley: map_foley::Tracker,
 }
 impl Music {
     pub fn new(scripted: bool) -> Self {
@@ -492,6 +503,7 @@ impl Music {
             available: output.is_some(),
             rotor_active: false,
             footsteps: footsteps::Tracker::default(),
+            map_foley: map_foley::Tracker::default(),
             tried_output: scripted || has_track,
             mix: Mix::default(),
             track: 0,
@@ -568,6 +580,17 @@ impl Music {
             self.mix.adjust(delta);
         }
         self.mix.step(get_frame_time(), paused, g.map);
+        let map_fold = self.map_foley.observe(
+            g.map,
+            matches!(g.mode, PlayMode::Sightseeing | PlayMode::Daily),
+            !paused && !self.mix.muted,
+        );
+        // Only a real, audible map edge may initialize an otherwise silent
+        // public build. Scripted captures have already opted out of audio.
+        if !self.tried_output && map_fold.is_some() {
+            self.tried_output = true;
+            self.output = Output::open(self.track);
+        }
         let shot = g.raid.shot_sound.take();
         let surface = g.raid.impact_sound.take();
         let impact = std::mem::take(&mut g.raid.sound);
@@ -614,6 +637,11 @@ impl Music {
             } else {
                 (self.mix.gain * 3.).min(0.54)
             };
+            if let Some(fold) = map_fold {
+                // Paper foley follows the master volume, not the background
+                // track's map ducking; observe() already excludes muted/paused.
+                output.map_fold(map_foley::samples(fold, self.mix.volume as f32 * 0.012));
+            }
             if let Some(contact) = footsteps::step(g, &mut self.footsteps, fx) {
                 output.thump(contact);
             }
