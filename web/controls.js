@@ -30,6 +30,7 @@
   let mode = -1, eventActive = false, drag = false, last = null, pending = false, serial = 0;
   let dx = 0, dy = 0, dragHeld = false, preferDrag = false, resumeLock = false;
   let effects, motor, ambience;
+  let saveVisibility;
   function stopAmbient() {
     if (!ambience) return;
     const {source, level} = ambience;
@@ -163,7 +164,10 @@
   window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopRoamingFoley(); stopAmbient(); });
   // Keep the gesture, but re-anchor in the new viewport on the next move.
   window.addEventListener('resize', resetMotion);
-  document.addEventListener('visibilitychange', () => { if(document.hidden) { pauseSong(); leave(); } });
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden) { pauseSong(); leave(); }
+    saveVisibility?.();
+  });
   document.addEventListener('pointerlockerror', () => fallback(serial));
   document.addEventListener('pointerlockchange', () => {
     reset();
@@ -433,7 +437,10 @@
       const recordGuard = recordKey + '.guard';
       const settingGuard = settingsKey + '.guard.';
       const fields = [31, 31 << 5, 1024, 2048, 4096, 8192, 16384, 32768, 3 << 16];
-      let flushing = false, requested = false, lastStamp = 0, retryFlush;
+      let flushing = false, requested = false, lastStamp = 0, retryFlush, retryFlushPending = false;
+      // Only v1 journal keys exactly matching stageEdit's own key format can
+      // be discarded as malformed; never touch unknown/future keys.
+      const ownSettingEdit = key => /^\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key.slice(edits[0].length));
       function changedFields(from, value) {
         let mask = from ^ value;
         for (const field of [31, 31 << 5, 3 << 16]) {
@@ -445,7 +452,7 @@
         const mask = changedFields(from, value);
         return (old & ~mask) | (value & mask);
       }
-      function compact(index) {
+      function compact(index, lockHeld = false) {
         const store = window.localStorage;
         const names = Object.keys(store);
         const keys = names.filter(k=>k.startsWith(edits[index])).sort();
@@ -454,37 +461,61 @@
         const primary = index ? recordKey : settingsKey;
         const rawValue = store.getItem(primary);
         let value = index ? readRecords(rawValue) : readSettings(rawValue);
-        if (!value && !keys.length) return;
-        let mask = 0;
+        if (!value && !keys.length && (index || !guarded)) return;
+        let mask = 0, validGuard = false;
+        const invalidSettings = [];
+        const cleanInvalid = () => {
+          // An interrupted/concurrent writer may already have repaired a key.
+          for (const [key, raw, shared] of invalidSettings) {
+            // Guard keys are shared. Only remove them under the same
+            // cooperative lock as other writers; unique pending IDs are not reused.
+            if ((!shared || lockHeld) && store.getItem(key) === raw) store.removeItem(key);
+          }
+        };
         if (index) {
           const saved = readRecords(store.getItem(recordGuard));
           if (saved) value = mergeRecords(saved, value);
         } else {
           value ||= defaults;
           if (guarded) for (const field of fields) {
-            const saved = readSettings(store.getItem(settingGuard + field));
-            if (saved) value = (value & ~field) | (saved & field);
+            const key = settingGuard + field;
+            const raw = store.getItem(key);
+            const saved = readSettings(raw);
+            if (saved) {
+              validGuard = true;
+              value = (value & ~field) | (saved & field);
+            } else if (raw !== null) invalidSettings.push([key,raw,true]);
           }
         }
         const applied = [];
         for (const key of keys) {
           const raw = store.getItem(key);
-          if (!raw) continue;
+          if (!raw) {
+            if (!index && raw !== null && ownSettingEdit(key)) invalidSettings.push([key,raw]);
+            continue;
+          }
           if (index) {
             const row = readRecords(raw);
             if (!row) continue;
             value = mergeRecords(row, value);
           } else {
-            const pair = raw.split(',');
-            if (pair.length !== 2) continue;
+            const comma = raw.indexOf(',');
+            const pair = comma >= 0 && comma === raw.lastIndexOf(',')
+              ? [raw.slice(0,comma),raw.slice(comma+1)] : [];
             const [from, to] = pair.map(t=>readSettings(t));
-            if (!from || !to) continue;
+            if (!from || !to) {
+              if (ownSettingEdit(key)) invalidSettings.push([key,raw]);
+              continue;
+            }
             mask |= changedFields(from, to);
             value = combineSettings(value, from, to);
           }
           applied.push(key);
         }
-        if (!applied.length && !guarded) return;
+        if (!applied.length && (index ? !guarded : !validGuard)) {
+          cleanInvalid();
+          return;
+        }
         const next = JSON.stringify(value);
         // Only update fields that were actually edited. On interruption the
         // pending entries remain until both the checkpoint and v1 are durable.
@@ -492,36 +523,59 @@
           if (store.getItem(recordGuard) !== next) store.setItem(recordGuard, next);
         } else {
           for (const field of fields) {
-            if (mask & field) store.setItem(settingGuard + field, next);
+            if (mask & field) {
+              const key = settingGuard + field;
+              if (store.getItem(key) !== next) store.setItem(key, next);
+            }
           }
         }
         if (rawValue !== next) store.setItem(primary, next);
         for (const key of applied) store.removeItem(key);
         if (applied.length || rawValue !== next) changes |= 1 << index;
+        cleanInvalid();
       }
       function flush() {
         if (flushing) { requested = true; return; }
         flushing = true;
         clearTimeout(retryFlush);
+        retryFlush = undefined;
+        retryFlushPending = false;
         let failed = false;
-        const work = () => {
+        const work = lockHeld => {
           for (const index of [0,1]) {
-            try { compact(index); }
+            try { compact(index, lockHeld); }
             catch { failed = true; }
           }
         };
         Promise.resolve().then(() => window.navigator?.locks?.request
-          ? window.navigator.locks.request('nanhu:save-v1', work) : work())
-          .catch(work).finally(()=>{
+          ? window.navigator.locks.request('nanhu:save-v1', () => work(true)) : work(false))
+          .catch(() => work(false)).finally(()=>{
             flushing = false;
             if (commitFailed !== failed) {
               commitFailed = failed;
               updateSaveWarning();
             }
             if (requested) { requested = false; flush(); }
-            else if (failed) retryFlush = setTimeout(flush, 2000);
+            else if (failed) {
+              if (document.hidden) retryFlushPending = true;
+              else retryFlush = setTimeout(flush, 2000);
+            }
           });
       }
+      // A failed periodic retry does not need to wake a hidden page. Pending
+      // durable edits remain untouched; the next visible frame restarts work.
+      saveVisibility = () => {
+        if (document.hidden) {
+          if (retryFlush !== undefined) {
+            clearTimeout(retryFlush);
+            retryFlush = undefined;
+            retryFlushPending = true;
+          }
+        } else if (retryFlushPending) {
+          retryFlushPending = false;
+          flush();
+        }
+      };
       function stageEdit(index, edit) {
         // No shared scratch key: different renderer processes can observe
         // stale localStorage values even inside one synchronous JS task.
