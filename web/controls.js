@@ -29,7 +29,15 @@
   }
   let mode = -1, eventActive = false, drag = false, last = null, pending = false, serial = 0;
   let dx = 0, dy = 0, dragHeld = false, preferDrag = false, resumeLock = false;
-  let effects, motor;
+  let effects, motor, ambience;
+  function stopAmbient() {
+    if (!ambience) return;
+    const {source, level} = ambience;
+    ambience = undefined;
+    try { source.stop(); } catch { /* Already ended. */ }
+    source.disconnect?.();
+    level.disconnect?.();
+  }
   const roamingSources = new Set();
   function stopRoamingFoley() {
     for (const source of roamingSources) {
@@ -127,6 +135,7 @@
   function leave() {
     stopMotor();
     stopRoamingFoley();
+    stopAmbient();
     ++serial;
     pending = drag = false;
     reset();
@@ -151,7 +160,7 @@
     reload.focus({preventScroll:true});
   }, {once:true});
   window.addEventListener('blur', () => { pauseSong(); leave(); });
-  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopRoamingFoley(); });
+  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopRoamingFoley(); stopAmbient(); });
   // Keep the gesture, but re-anchor in the new viewport on the next move.
   window.addEventListener('resize', resetMotion);
   document.addEventListener('visibilitychange', () => { if(document.hidden) { pauseSong(); leave(); } });
@@ -688,6 +697,34 @@
         source.start();
       };
       env.nanhu_roaming_silence = () => stopRoamingFoley();
+      // Separate single-source natural ambience. Do not admit extra modes or
+      // enlarge existing PCM bridges. The Rust scheduler also gates ordinary play.
+      const ambientLengths = new Set([16800,23040,26400,28800]);
+      const ambientAllowed = () => mode === 1 && !eventActive && active() && effects?.state === 'running';
+      env.nanhu_ambient_play = (ptr,count,rate,gain) => {
+        if (!ambientAllowed()) return stopAmbient();
+        if (rate !== 24000 || !ambientLengths.has(count) || !Number.isInteger(ptr) ||
+            ptr < 0 || ptr % 4 !== 0 || ptr + count * 4 > wasm_memory.buffer.byteLength ||
+            !Number.isFinite(gain) || gain <= 0 || gain > .25) return;
+        stopAmbient();
+        const source = sound(ptr,count,rate);
+        const level = effects.createGain();
+        level.gain.value = gain;
+        source.connect(level);
+        level.connect(effects.destination);
+        ambience = {source,level};
+        source.onended = () => {
+          if (ambience?.source === source) ambience = undefined;
+          source.disconnect?.();
+          level.disconnect?.();
+        };
+        source.start();
+      };
+      env.nanhu_ambient_gain = gain => {
+        if (!ambientAllowed() || !Number.isFinite(gain) || gain <= 0 || gain > .25) return stopAmbient();
+        ambience?.level.gain.setTargetAtTime(gain,effects.currentTime,.035);
+      };
+      env.nanhu_ambient_silence = () => stopAmbient();
       let musicTrack = -1;
       env.nanhu_music = (gain, enabled = 1, track = 0) => {
         if (!enabled) return 0;
@@ -737,6 +774,7 @@
       env.nanhu_dy = () => {const y=dy; dy=0; return y;};
       env.nanhu_event = active => {
         eventActive = Boolean(active);
+        if (eventActive) stopAmbient();
         reset();
         updateCursor();
       };

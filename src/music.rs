@@ -1,5 +1,6 @@
 //! One soundtrack per application, independent of fast travel or restarting a round.
 use super::*;
+mod ambient;
 mod arsenal;
 mod foley;
 mod footsteps;
@@ -68,6 +69,7 @@ struct Output {
     active_track: u8,
     motor: Option<rodio::Sink>,
     roaming: Vec<rodio::Sink>,
+    ambient: Option<rodio::Sink>,
     handle: rodio::OutputStreamHandle,
     _stream: rodio::OutputStream,
 }
@@ -93,6 +95,7 @@ impl Output {
         Some(Self {
             motor: rodio::Sink::try_new(&handle).ok(),
             roaming: Vec::new(),
+            ambient: None,
             handle,
             sink,
             active_track: track % TRACK_COUNT,
@@ -168,6 +171,26 @@ impl Output {
             sink.stop();
         }
     }
+    fn play_ambient(&mut self, samples: Vec<f32>, gain: f32) {
+        self.stop_ambient();
+        if let Ok(sink) = rodio::Sink::try_new(&self.handle) {
+            sink.set_volume(gain);
+            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, samples));
+            self.ambient = Some(sink);
+        }
+    }
+    fn ambient_gain(&mut self, gain: f32) {
+        if self.ambient.as_ref().is_some_and(|s| s.empty()) || gain <= 0. {
+            self.stop_ambient();
+        } else if let Some(sink) = &self.ambient {
+            sink.set_volume(gain);
+        }
+    }
+    fn stop_ambient(&mut self) {
+        if let Some(sink) = self.ambient.take() {
+            sink.stop();
+        }
+    }
     fn play_pcm(&self, samples: Vec<f32>, rate: u32) {
         let _ = self
             .handle
@@ -194,6 +217,9 @@ unsafe extern "C" {
     fn nanhu_map_fold(data: *const f32, count: usize, rate: u32);
     fn nanhu_roaming_foley(data: *const f32, count: usize, rate: u32);
     fn nanhu_roaming_silence();
+    fn nanhu_ambient_play(data: *const f32, count: usize, rate: u32, gain: f32);
+    fn nanhu_ambient_gain(gain: f32);
+    fn nanhu_ambient_silence();
     fn nanhu_motor(data: *const f32, count: usize, rate: u32, gain: f32, speed: f32);
 }
 #[cfg(target_arch = "wasm32")]
@@ -231,6 +257,15 @@ impl Output {
     }
     fn stop_roaming(&mut self) {
         unsafe { nanhu_roaming_silence() }
+    }
+    fn play_ambient(&mut self, samples: Vec<f32>, gain: f32) {
+        unsafe { nanhu_ambient_play(samples.as_ptr(), samples.len(), RATE, gain) }
+    }
+    fn ambient_gain(&mut self, gain: f32) {
+        unsafe { nanhu_ambient_gain(gain) }
+    }
+    fn stop_ambient(&mut self) {
+        unsafe { nanhu_ambient_silence() }
     }
     fn play_pcm(&self, samples: Vec<f32>, rate: u32) {
         // The Web Audio adapter copies the samples before returning.
@@ -520,6 +555,7 @@ pub struct Music {
     footsteps: footsteps::Tracker,
     map_foley: map_foley::Tracker,
     roaming_foley: roaming_foley::Tracker,
+    ambient: ambient::Tracker,
     roaming_playing: bool,
 }
 impl Music {
@@ -536,6 +572,7 @@ impl Music {
             footsteps: footsteps::Tracker::default(),
             map_foley: map_foley::Tracker::default(),
             roaming_foley: roaming_foley::Tracker::default(),
+            ambient: ambient::Tracker::default(),
             roaming_playing: false,
             tried_output: scripted || has_track,
             mix: Mix::default(),
@@ -551,6 +588,10 @@ impl Music {
         self.mix.muted = muted;
         if muted {
             self.stop_roaming();
+            self.ambient.clear();
+            if let Some(output) = &mut self.output {
+                output.stop_ambient();
+            }
         }
     }
     fn stop_roaming(&mut self) {
@@ -634,9 +675,21 @@ impl Music {
         if !roaming_audible {
             self.stop_roaming();
         }
+        // Nature ambience has its own single-source bus. Focus, mute, pause,
+        // and leaving ordinary roaming immediately release it; library entry fades.
+        let environment = self.ambient.step(
+            get_frame_time(),
+            roaming_audible && (!self.tried_output || self.output.is_some()) && controls::focused(),
+            ambient::indoors(g),
+            || ambient::context(g),
+        );
         // Only a real, audible edge may initialize an otherwise silent
         // public build. Scripted captures have already opted out of audio.
-        if !self.tried_output && (map_fold.is_some() || roaming_cues.iter().any(Option::is_some)) {
+        if !self.tried_output
+            && (map_fold.is_some()
+                || roaming_cues.iter().any(Option::is_some)
+                || environment.event.is_some())
+        {
             self.tried_output = true;
             self.output = Output::open(self.track);
         }
@@ -690,6 +743,15 @@ impl Music {
                 // Paper foley follows the master volume, not the background
                 // track's map ducking; observe() already excludes muted/paused.
                 output.map_fold(map_foley::samples(fold, self.mix.volume as f32 * 0.012));
+            }
+            if environment.stop {
+                output.stop_ambient();
+            }
+            let ambient_gain = environment.gain * (self.mix.volume as f32 / LIMIT as f32) * 0.25;
+            if let Some((kind, seed)) = environment.event {
+                output.play_ambient(ambient::samples(kind, seed), ambient_gain);
+            } else if environment.active {
+                output.ambient_gain(ambient_gain);
             }
             for cue in roaming_cues.into_iter().flatten() {
                 output.play_roaming(roaming_foley::samples(cue, self.mix.volume as f32 * 0.012));

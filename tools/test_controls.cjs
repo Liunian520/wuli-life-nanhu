@@ -448,3 +448,76 @@ assert.equal(hits.length,roamStart+7);
 audioContext.state='suspended';env.nanhu_roaming_foley(4,4320,24000);
 audioContext.state='running';assert.equal(hits.length,roamStart+7);
 console.log('Passed: ordinary roaming foley mode/length/memory guards, polyphony and immediate cancellation');
+
+// Single-channel ambient foley bridge. The previous exact-length tests used
+// the original small memory; now model a separate, bounded ambient clip.
+const ambientMemory = new Float32Array(28801);
+ambientMemory.set([0,0.031,-0.021]);
+wasm_memory.buffer = ambientMemory.buffer;
+env.nanhu_event(0);
+env.nanhu_mode(1);
+const ambientStart = hits.length;
+for (const size of [16800,23040,26400,28800]) {
+  const previous = hitSources.at(-1);
+  env.nanhu_ambient_play(4,size,24000,.14);
+  assert.equal(hits.at(-1).length,size);
+  assert(Math.abs(hits.at(-1)[0]-.031)<.00001);
+  assert.equal(hitSources.at(-1).node.gain.value,.14);
+  if (hits.length > ambientStart+1) assert.equal(previous.stopped,true);
+}
+assert.equal(hits.length,ambientStart+4);
+const currentAmbient = hitSources.at(-1);
+// A stale source end callback cannot clear a newer source.
+hitSources.at(-2).onended();
+env.nanhu_ambient_gain(.04);
+assert.equal(currentAmbient.node.gain.value,.04);
+// A mute is independent of other foley.
+env.nanhu_roaming_foley(4,2880,24000);
+const action = hitSources.at(-1);
+env.nanhu_ambient_silence();
+assert.equal(currentAmbient.stopped,true);
+assert(!action.stopped);
+env.nanhu_roaming_silence();
+const ambientBlocked=hits.length;
+for (const args of [[4,2,24000,.1],[4,28800,16000,.1],[3,28800,24000,.1],[-4,28800,24000,.1],[8,28800,24000,.1],[4,28800,24000,NaN],[4,28800,24000,.26],[4,28800,24000,0]]) env.nanhu_ambient_play(...args);
+for(const blockedMode of [0,2,3,4,5,6,7]) {
+  env.nanhu_mode(blockedMode);
+  env.nanhu_ambient_play(4,28800,24000,.1);
+}
+env.nanhu_mode(1);
+assert.equal(hits.length,ambientBlocked);
+function ambientFresh(){
+  env.nanhu_ambient_play(4,16800,24000,.1);
+  return hitSources.at(-1);
+}
+const mapAmbient=ambientFresh();
+env.nanhu_mode(2);
+assert.equal(mapAmbient.stopped,true);
+env.nanhu_mode(1);
+const eventAmbient=ambientFresh();
+env.nanhu_event(1);
+assert.equal(eventAmbient.stopped,true);
+env.nanhu_ambient_play(4,16800,24000,.1);
+assert.equal(hitSources.at(-1),eventAmbient);
+env.nanhu_event(0);
+const hiddenAmbient=ambientFresh();
+document.hidden=true;document.send('visibilitychange');
+assert.equal(hiddenAmbient.stopped,true);
+env.nanhu_ambient_play(4,16800,24000,.1);
+assert.equal(hitSources.at(-1),hiddenAmbient);
+document.hidden=false;
+const blurredAmbient=ambientFresh();
+document.hasFocus=()=>false;window.send('blur');
+assert.equal(blurredAmbient.stopped,true);
+env.nanhu_ambient_play(4,16800,24000,.1);
+assert.equal(hitSources.at(-1),blurredAmbient);
+document.hasFocus=()=>true;
+const suspendedAmbient=ambientFresh();
+audioContext.state='suspended';env.nanhu_ambient_gain(.1);
+assert.equal(suspendedAmbient.stopped,true);
+env.nanhu_ambient_play(4,16800,24000,.1);
+assert.equal(hitSources.at(-1),suspendedAmbient);
+audioContext.state='running';
+const pageAmbient=ambientFresh();window.send('pagehide');
+assert.equal(pageAmbient.stopped,true);
+console.log('Passed: non-musical ambient lengths, single source, gain ramp, separate action foley, focus, map and event shutdown');
