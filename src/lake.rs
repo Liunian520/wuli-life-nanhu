@@ -67,7 +67,7 @@ fn section(x: f32) -> Vec2 {
     let (x1, c, d) = BANKS[i];
     pt(a, b).lerp(pt(c, d), ((x - x0) / (x1 - x0)).clamp(0., 1.))
 }
-fn shore(p: Vec2) -> f32 {
+pub(crate) fn shore(p: Vec2) -> f32 {
     let edges = section(p.x);
     let ripple = (p.x * 0.33 + p.y * 0.28).sin() * 0.42 + (p.x * 0.89 - p.y * 0.44).sin() * 0.18;
     (p.y - edges.x)

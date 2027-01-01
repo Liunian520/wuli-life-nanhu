@@ -768,6 +768,8 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
             "空格  刹车   C  下车".into()
         } else if g.bike {
             "Shift 加速   空格 刹车".into()
+        } else if g.can_dive() {
+            "J 下潜   空格 上浮".into()
         } else if g.pursuit.is_some() {
             if g.dodge_cooldown > 0. {
                 format!("侧闪  {:.1} 秒", g.dodge_cooldown)

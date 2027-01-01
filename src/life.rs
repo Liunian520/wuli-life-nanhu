@@ -374,7 +374,10 @@ fn draw_bike_rider(
     let look = models::Walker::Student(if delivery { 214 } else { 200 + i });
     let reaction = rider.reaction;
     let (feet, ride) = if reaction.knocked() {
-        let pose = traversal::Pose::collapse(reaction.fall_phase());
+        let t = reaction.fall_phase();
+        let pose = rider
+            .spill
+            .map_or_else(|| traversal::Pose::collapse(t), |spill| spill.pose(t));
         (reaction.landing(p, rider.landing), Ride::Action(pose))
     } else if waiting {
         (
@@ -395,6 +398,7 @@ fn draw_bike_rider(
         ride,
         false,
     );
+    let mark = street::mark(s);
     cycles::traffic(s, p, yaw, i, time, waiting);
     if delivery {
         s.origin = xyz(p, traversal::vehicle_ground(p) + street::ground(p) + 0.03);
@@ -403,6 +407,12 @@ fn draw_bike_rider(
         s.cube(0., 0.86, 0.78, 0.44, 0.13, 0.04, 0xffce68);
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
+    }
+    if reaction.knocked()
+        && let Some(spill) = rider.spill
+    {
+        let floor = traversal::vehicle_ground(p) + street::ground(p);
+        spill.tip(s, mark, xyz(p, floor), yaw, floor, reaction.fall_phase());
     }
 }
 

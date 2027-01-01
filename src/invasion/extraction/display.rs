@@ -274,7 +274,9 @@ impl Raid {
         let y = l.h * 0.5;
         let win = self.outcome == Result::Won;
         let accent = if win { MINT } else { CORAL };
-        let title = if self.fatal_crash {
+        let title = if self.fatal_dive {
+            "溺亡，生命耗尽"
+        } else if self.fatal_crash {
             "碰撞，生命耗尽"
         } else if self.fatal_fall {
             "高处落地，生命耗尽"

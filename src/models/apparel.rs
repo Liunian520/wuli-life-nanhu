@@ -138,3 +138,193 @@ pub(super) fn hand(s: &mut Scene, side: f32, hand: Vec3, wrist: Vec3, skin: u32,
         7,
     );
 }
+
+// One sweep through each joint. Compress the inside of a bend while
+// preserving the length and targets supplied by locomotion, IK or a pose.
+pub(super) fn swing_arm(
+    s: &mut Scene,
+    look: Look,
+    shoulder: Vec3,
+    elbow: Vec3,
+    wrist: Vec3,
+    hand: Vec3,
+) {
+    let a = |k| shoulder.lerp(elbow, k);
+    let b = |k| elbow.lerp(wrist, k);
+    let short = look.get(Top) == 2;
+    let v = if short { 0.77 } else { 1. };
+    let mid = a(0.87).lerp(b(0.14), 0.5);
+    grip::sections(
+        s,
+        &[
+            (a(-0.25), 0.013, 0.017),
+            (a(-0.18), 0.064, 0.065),
+            (a(0.), 0.094, 0.095),
+            (a(0.19), 0.096, 0.096),
+            (a(0.34), 0.092, 0.092),
+            (a(0.38), 0.093, 0.093),
+            (a(0.43), 0.092, 0.092),
+            (a(0.49), 0.092, 0.092),
+            (a(0.57), 0.088, 0.088),
+            (a(0.62), 0.09, 0.09),
+            (a(0.635), 0.089 * v, 0.089 * v),
+            (a(0.83), 0.079 * v, 0.078 * v),
+            (mid, 0.076 * v, 0.073 * v),
+            (b(0.17), 0.08 * v, 0.078 * v),
+            (b(0.32), 0.078 * v, 0.077 * v),
+            (b(0.69), 0.067 * v, 0.064 * v),
+            (b(0.81), 0.071 * v, 0.068 * v),
+            (b(0.88), 0.063 * v, 0.062 * v),
+            (b(0.92), 0.066 * v, 0.065 * v),
+            (b(1.), 0.056 * v, 0.053 * v),
+            (wrist.lerp(hand, 0.32), 0.036, 0.034),
+        ],
+        16,
+        10.,
+        |i| match (look.get(Top), i) {
+            (2, 11..) => look.skin(),
+            (2, 9) => dim_hex(look.shirt(), 0.78),
+            (0, 5) => look.shirt(),
+            (0, 7) => NAVY,
+            (3, 18) => IVORY,
+            (_, 19..) => dim_hex(look.sleeve(), 0.78),
+            _ => look.sleeve(),
+        },
+    );
+    if look.get(Top) == 0 {
+        cuff(s, wrist, hand, look.shirt());
+    }
+}
+
+pub(super) fn trousers(s: &mut Scene, hip: Vec3, knee: Vec3, ankle: Vec3, pants: u32) {
+    let a = |k| hip.lerp(knee, k);
+    let b = |k| knee.lerp(ankle, k);
+    grip::sections(
+        s,
+        &[
+            (hip, 0.11, 0.11),
+            (a(0.19), 0.111, 0.113),
+            (a(0.51), 0.098, 0.102),
+            (a(0.75), 0.088, 0.087),
+            (a(0.85), 0.091, 0.089),
+            (a(0.92).lerp(b(0.08), 0.5), 0.084, 0.089),
+            (b(0.14), 0.081, 0.083),
+            (b(0.19), 0.086, 0.088),
+            (b(0.36), 0.089, 0.092),
+            (b(0.69), 0.075, 0.078),
+            (b(0.78), 0.08, 0.079),
+            (b(0.85), 0.066, 0.065),
+            (b(0.91), 0.072, 0.069),
+            (ankle, 0.063, 0.062),
+        ],
+        16,
+        10.,
+        |i| if i == 13 { dim_hex(pants, 0.84) } else { pants },
+    );
+}
+
+pub(super) fn top(s: &mut Scene, look: Look, detail: i32) {
+    let colour = look.shirt();
+    match look.get(Top) {
+        0 => {
+            jersey(s, colour, true);
+            portrait::hood(s, colour, detail, true);
+        }
+        1 => {
+            portrait::hood(s, colour, detail, true);
+            // Kangaroo pocket with turned openings.
+            let shade = dim_hex(colour, 0.88);
+            s.loft(
+                0.,
+                &[(0.875, 0., 0.206, 0.149), (0.93, 0., 0.217, 0.158)],
+                shade,
+                detail,
+            );
+            s.loft(
+                0.,
+                &[
+                    (0.963, -0.097, 0.135, 0.07),
+                    (1.016, -0.097, 0.14, 0.068),
+                    (1.13, -0.112, 0.086, 0.039),
+                    (1.134, -0.112, 0.079, 0.023),
+                ],
+                shade,
+                detail,
+            );
+            for a in [-1., 1.] {
+                s.rod(
+                    vec3(a * 0.135, 1.012, -0.111),
+                    vec3(a * 0.081, 1.126, -0.13),
+                    0.007,
+                    0.006,
+                    colour,
+                    8,
+                );
+            }
+        }
+        2 => {
+            s.loft(
+                0.,
+                &[
+                    (1.435, -0.031, 0.126, 0.115),
+                    (1.47, -0.031, 0.101, 0.094),
+                    (1.477, -0.031, 0.069, 0.069),
+                ],
+                dim_hex(colour, 0.77),
+                detail,
+            );
+            s.loft(
+                -0.093,
+                &[
+                    (1.207, -0.132, 0.002, 0.002),
+                    (1.221, -0.132, 0.046, 0.019),
+                    (1.317, -0.135, 0.048, 0.021),
+                    (1.32, -0.135, 0.046, 0.02),
+                ],
+                dim_hex(colour, 0.85),
+                12,
+            );
+            s.cube(-0.115, 1.311, -0.155, 0.02, 0.009, 0.004, IVORY);
+        }
+        _ => {
+            s.loft(
+                0.,
+                &[(0.875, 0., 0.208, 0.146), (0.93, 0., 0.216, 0.158)],
+                dim_hex(colour, 0.78),
+                detail,
+            );
+            s.loft(
+                0.,
+                &[
+                    (1.414, -0.042, 0.113, 0.113),
+                    (1.483, -0.046, 0.086, 0.082),
+                    (1.49, -0.043, 0.061, 0.063),
+                ],
+                IVORY,
+                detail,
+            );
+            for a in [-1., 1.] {
+                let v = vec3(0., 1.265, -0.173);
+                let outer = vec3(a * 0.102, 1.434, -0.151);
+                let center = vec3(0., 1.465, -0.167);
+                let bottom = vec3(0., 1.363, -0.18);
+                let seam = vec3(a * 0.054, 1.354, -0.172);
+                s.tailored([outer, center, bottom, seam], [-Vec3::Z; 4], IVORY);
+                s.tailored([seam, bottom, v, v], [-Vec3::Z; 4], IVORY);
+                student::ribbon(s, &[outer, seam, v], Vec3::X * 0.013, 0.004, NAVY, IVORY);
+                let fold = vec3(a * 0.043, 1.382, -0.189);
+                s.tailored(
+                    [
+                        vec3(a * 0.065, 1.478, -0.117),
+                        vec3(a * 0.004, 1.461, -0.177),
+                        fold,
+                        outer,
+                    ],
+                    [-Vec3::Z; 4],
+                    0xfffbe9,
+                );
+                s.rod(fold, outer, 0.0016, 0.0016, 0xcab99f, 6);
+            }
+        }
+    }
+}

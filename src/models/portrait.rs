@@ -517,19 +517,21 @@ pub(super) fn bag_details(s: &mut Scene) {
     }
 }
 
-fn glasses(s: &mut Scene) {
-    let metal = 0x2a2826;
+fn glasses(s: &mut Scene, round: bool) {
+    let metal = if round { 0xc59046 } else { 0x2a2826 };
+    let steps = if round { 20 } else { 12 };
+    let wire = if round { 0.00165 } else { 0.0029 };
     for side in [-1., 1.] {
         let lens = |i: i32| {
-            let (sn, cs) = (TAU * i as f32 / 10.).sin_cos();
+            let (sn, cs) = (TAU * i as f32 / steps as f32).sin_cos();
             vec3(
                 side * (0.045 + cs * 0.036),
-                1.639 + sn * 0.024,
+                1.639 + sn * if round { 0.032 } else { 0.024 },
                 -0.187 + 0.009 * cs,
             )
         };
-        for i in 0..10 {
-            s.rod(lens(i), lens(i + 1), 0.0029, 0.0029, metal, 5);
+        for i in 0..steps {
+            s.rod(lens(i), lens(i + 1), wire, wire, metal, 5);
         }
         s.rod(
             lens(0),
@@ -602,9 +604,15 @@ fn ear(s: &mut Scene, side: f32, skin: u32) {
     let mut a = section(0);
     for i in 1..=12 {
         let b = section(i);
-        for (j, pigment) in [dim_hex(skin, 0.93), skin, skin, 0xcd9075, 0xb97661]
-            .into_iter()
-            .enumerate()
+        for (j, pigment) in [
+            dim_hex(skin, 0.93),
+            skin,
+            skin,
+            dim_hex(skin, 0.87),
+            dim_hex(skin, 0.76),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let q = [a[j], b[j], b[j + 1], a[j + 1]];
             s.tailored(q.map(|p| p.0), q.map(|p| p.1), pigment);
@@ -613,7 +621,13 @@ fn ear(s: &mut Scene, side: f32, skin: u32) {
     }
 }
 
-fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)], closure: f32) {
+fn student_face(
+    s: &mut Scene,
+    skin: u32,
+    profile: &[(f32, f32, f32, f32)],
+    closure: f32,
+    look: Look,
+) {
     let front = |x: f32, y: f32, lift: f32| {
         let i = profile.partition_point(|ring| ring.0 < y);
         let (lo, z, w, d) = profile[i - 1];
@@ -627,17 +641,41 @@ fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)], clos
         )
     };
     let blink = (1. - ((s.actor_time % 3.83) - 2.65).abs() / 0.088).max(0.);
-    let open = 1. - (blink * blink).max(closure);
+    // Eye, brow and lips move as a single expression. Hit/drowning poses
+    // have priority and close the eyes even for a wide-eyed expression.
+    let mood = look.get(Expression);
+    let awake = 1. - closure;
+    let (aperture, lift, tilt, smile, width, gap) = [
+        (1., 0., 0., 0.003, 0.024, 0.),
+        (0.89, 0.002, 0., 0.008, 0.028, 0.002),
+        (0.76, -0.004, 0.012, -0.002, 0.023, 0.),
+        (1.29, 0.011, -0.004, 0., 0.013, 0.017),
+        (0., 0.003, -0.002, 0.012, 0.031, 0.009),
+        (1., 0.004, -0.002, 0.007, 0.027, 0.001),
+    ][mood];
+    let wink = |side: f32| mood == 5 && side < 0.;
+    let gaze = 0.0021 * (2. * (s.actor_time * 1.44).sin()).tanh();
+    let eye_width = [0.021, 0.023, 0.022, 0.020][look.get(Face)];
     for side in [-1., 1.] {
+        let open = if wink(side) {
+            0.
+        } else {
+            aperture * (1. - (blink * blink).max(closure))
+        };
         ear(s, side, skin);
         // The lids clip the iris during the blink. Keep the low point of
         // the eye and the centre of the pupil stationary as the lid falls.
         let eye = |u: f32| {
             let shape = (1. - u * u).max(0.).powf(0.74);
-            let bottom = 1.635 + 0.0016 * u - 0.0064 * shape;
-            let top = bottom + 0.0158 * open * shape;
+            let arc = if mood == 4 || wink(side) {
+                0.012 * awake
+            } else {
+                0.
+            };
+            let bottom = 1.635 + 0.0016 * u + (arc - 0.0064) * shape;
+            let top = bottom + 0.0188 * open * shape;
             (
-                side * (0.039 + 0.019 * u),
+                side * (0.039 + eye_width * u),
                 bottom,
                 top,
                 0.0011 + 0.0031 * shape,
@@ -648,69 +686,155 @@ fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)], clos
                 let (x, lo, hi, z) = eye(2. * t - 1.);
                 [front(x, lo, z), front(x, hi, z)]
             });
-            for (radius, lift, tint) in [(0.0088, 0.0011, 0x59392a), (0.0056, 0.0022, 0x211d22)] {
+            for (radius, lift, tint) in [
+                (0.010, 0.0008, 0x36282a),
+                (0.0085, 0.0016, 0x6c4529),
+                (0.0058, 0.0025, 0x211d22),
+            ] {
                 feature(s, tint, 10, |t| {
                     let u = t * 2. - 1.;
-                    let (x, lo, hi, z) = eye((u * radius - 0.0008) / 0.019);
+                    let (x, lo, hi, z) = eye((u * radius - 0.0008 + side * gaze) / eye_width);
                     let h = radius * (1. - u * u).sqrt();
-                    [1.636 - h, 1.636 + h].map(|y| front(x, y.clamp(lo, hi), z + lift))
+                    [1.637 - h, 1.637 + h].map(|y| front(x, y.clamp(lo, hi), z + lift))
                 });
             }
             if open > 0.77 {
-                let p = front(side * 0.0382 - 0.0024, 1.638, 0.0071);
-                s.ball(p, Vec3::splat(0.00185), 0xfffaf1);
+                let p = front(side * 0.0382 + gaze - 0.0028, 1.640, 0.008);
+                s.ball(p, Vec3::splat(0.00215), 0xfffaf1);
+                s.ball(
+                    front(side * 0.0382 + gaze + 0.003, 1.633, 0.0071),
+                    Vec3::splat(0.0011),
+                    0xffe2b9,
+                );
             }
+        }
+        if open > 0.32 {
+            feature(s, dim_hex(skin, 0.77), 10, |t| {
+                let (x, lo, _, z) = eye(1.32 * t - 0.32);
+                [
+                    front(x, lo - 0.0012 * t, z + 0.0007),
+                    front(x, lo, z + 0.0007),
+                ]
+            });
         }
         feature(s, 0x372529, 12, |t| {
             let (x, _, top, z) = eye(t * 2. - 1.);
             let w = 0.0006 + 0.0012 * (PI * t).sin() + 0.00042 * t;
             [front(x, top - w, z + 0.003), front(x, top + w, z + 0.003)]
         });
-        feature(s, 0x392b29, 9, |t| {
+        feature(s, dim_hex(look.hair(), 0.69), 9, |t| {
             let x = side * (0.017 + 0.051 * t);
-            let y = 1.662 + 0.0055 * (t * PI).sin() - 0.0018 * t;
+            let y = 1.662 + 0.0055 * (t * PI).sin() - 0.0018 * t
+                + awake * (lift + tilt * (t - 0.5) - if wink(side) { 0.005 } else { 0. });
             let w = (0.0035 + 0.0011 * (PI * t).sin()) * (1. - 0.9 * t.powi(4));
             [front(x, y - w, 0.0015), front(x, y + w, 0.0015)]
         });
     }
-    s.loft(
-        0.,
-        &[
-            (1.585, -0.172, 0.009, 0.007),
-            (1.590, -0.176, 0.014, 0.011),
-            (1.598, -0.18, 0.012, 0.013),
-            (1.608, -0.177, 0.009, 0.011),
-            (1.635, -0.168, 0.008, 0.007),
-        ],
-        dim_hex(skin, 0.975),
-        10,
-    );
-    feature(s, 0xc08068, 10, |t| {
-        let u = 2. * t - 1.;
-        let x = 0.019 * u;
+    // Sculpt the bridge, alae and tip out of the facial surface. Matching
+    // the boundary normals avoids the hard seam of a separate nose cone.
+    let contour = [
+        (1.582, 0.013, 0.),
+        (1.587, 0.016, 0.006),
+        (1.592, 0.019, 0.012),
+        (1.597, 0.019, 0.016),
+        (1.604, 0.016, 0.014),
+        (1.619, 0.013, 0.009),
+        (1.64, 0.014, 0.003),
+        (1.655, 0.019, 0.),
+    ];
+    let sample = |j: usize, i: i32| {
+        let (y, w, d) = contour[j];
+        let u = i as f32 / 6. - 1.;
+        let wing = if j == 2 || j == 3 {
+            0.004 * (1. - ((u.abs() - 0.66) * 3.3).powi(2)).max(0.)
+        } else {
+            0.
+        };
+        front(u * w, y, (d * (1. - u * u).powi(3) + wing) - 0.0004)
+    };
+    let point = |j: usize, i: i32| {
+        let p = sample(j, i);
+        let tx = sample(j, i + 1) - sample(j, i - 1);
+        let ty = sample((j + 1).min(7), i) - sample(j.saturating_sub(1), i);
+        (p, ty.cross(tx).normalize_or_zero())
+    };
+    for j in 0..7 {
+        for i in 0..12 {
+            let q = [
+                point(j, i),
+                point(j + 1, i),
+                point(j + 1, i + 1),
+                point(j, i + 1),
+            ];
+            s.tailored(q.map(|v| v.0), q.map(|v| v.1), skin);
+        }
+    }
+    for side in [-1., 1.] {
+        s.ball(
+            front(side * 0.0089, 1.590, 0.006),
+            vec3(0.0026, 0.0013, 0.0017),
+            dim_hex(skin, 0.59),
+        );
+    }
+    // Curved upper and lower vermilion follow the jaw, with a separate
+    // opening and tooth strip for the broad smile.
+    let lip =
+        |u: f32| 1.559 + smile * awake * u * u + if mood == 5 { u * 0.004 * awake } else { 0. };
+    let half = |u: f32| 0.5 * gap * awake * (1. - u * u).max(0.).sqrt();
+    let width = 0.024 + (width - 0.024) * awake;
+    let lip_tint = if look.get(Skin) >= 3 {
+        0x6f3936
+    } else {
+        0xb8645b
+    };
+    feature(s, lip_tint, 16, |t| {
+        let u = t * 2. - 1.;
+        let h = half(u) + 0.0046 * (1. - u * u);
         [
-            front(x, 1.559 - 0.005 * (1. - u * u), 0.0012),
-            front(x, 1.559, 0.002),
+            front(width * u, lip(u) - h, 0.0016),
+            front(width * u, lip(u) + h * 0.86, 0.0018),
         ]
     });
-    feature(s, 0x894f42, 12, |t| {
-        let u = 2. * t - 1.;
-        let y = 1.559 + 0.0045 * u * u;
-        let w = 0.0016 - 0.0007 * u.abs();
+    feature(s, 0x5c3332, 16, |t| {
+        let u = t * 2. - 1.;
+        let h = half(u) + 0.0015 - 0.0009 * u.abs();
         [
-            front(0.024 * u, y - w, 0.0027),
-            front(0.024 * u, y + w, 0.0027),
+            front(width * u, lip(u) - h, 0.0026),
+            front(width * u, lip(u) + h, 0.0027),
         ]
     });
+    if mood == 4 && awake > 0.5 {
+        feature(s, 0xffebd8, 12, |t| {
+            let u = 1.7 * t - 0.85;
+            [
+                front(width * u, lip(u), 0.0032),
+                front(width * u, lip(u) + half(u), 0.0033),
+            ]
+        });
+    }
 }
-
-fn short_hair(s: &mut Scene) {
+fn crown(s: &mut Scene, look: Look) {
+    let hair = look.hair();
+    let style = look.get(Hair);
+    let loft = if style == 1 { 0.019 } else { 0. };
+    let tint = |k: f32| {
+        let channel = |n: u32| ((((hair >> n) & 255) as f32 * k).min(255.)) as u32;
+        (channel(16) << 16) | (channel(8) << 8) | channel(0)
+    };
     // Angle zero is the nape. Blend the close cut above the ears into the
     // longer fringe, then move the crown across from the left-hand parting.
     let ring = |a: f32, j: usize| {
         let (sn, cs) = a.sin_cos();
         let front = (-cs).max(0.).powi(2);
-        let line = 1.56 + 0.079 * sn.abs() + 0.141 * front + 0.003 * (a * 7.).sin();
+        let hairline = if style >= 3 {
+            0.015 * front
+        } else if style == 2 {
+            0.023 * front.powi(4)
+        } else {
+            0.
+        };
+        let line = (1.56 + 0.079 * sn.abs() + 0.141 * front + 0.003 * (a * 7.).sin() + hairline)
+            .min(1.729);
         let (y, radius, sweep, slope) = [
             (line - 0.012, 0.69 + 0.105 * front, 0., -1.),
             (line, 0.86 + 0.094 * front, 0., -0.34),
@@ -723,7 +847,7 @@ fn short_hair(s: &mut Scene) {
         ][j];
         let p = vec3(
             sn * 0.111 * radius + sweep,
-            y + radius * (0.004 * sn + 0.005 * front),
+            y + loft * (j as f32 / 7.).powi(2) + radius * (0.004 * sn + 0.005 * front),
             -0.045 + cs * radius * (0.139 + 0.009 * front),
         );
         let n = vec3(sn * 1.2, slope, cs).normalize();
@@ -738,7 +862,7 @@ fn short_hair(s: &mut Scene) {
             s.tailored(
                 q.map(|p| p.0),
                 q.map(|p| p.1),
-                if j < 2 { 0x211c20 } else { 0x292326 },
+                if j < 2 { tint(0.74) } else { hair },
             );
         }
         a = b;
@@ -782,23 +906,30 @@ fn short_hair(s: &mut Scene) {
         let t = i as f32;
         let angle = 0.293 * t + 0.039 * (2.23 * t).cos();
         let length = 0.009 + 0.006 * (1.85 * t).sin();
-        let tint = [0x31292a, 0x282125, 0x352c2b, 0x2c2527][(i + 6) as usize % 4];
-        lock(angle, 0.31 + 0.14 * (t * 1.36).sin(), length, 0.208, tint);
+        lock(
+            angle,
+            0.31 + 0.14 * (t * 1.36).sin(),
+            length,
+            0.208,
+            tint([1.12, 0.92, 1.21, 1.03][(i + 6) as usize % 4]),
+        );
     }
-    for (offset, sweep, length, width, tint) in [
-        (-1.20, 0.26, 0.039, 0.15, 0x282225),
-        (-0.99, 0.47, 0.021, 0.18, 0x30292a),
-        (-0.75, 0.68, 0.03, 0.185, 0x362d2b),
-        (-0.48, 0.58, 0.038, 0.19, 0x2f2829),
-        (-0.23, 0.54, 0.021, 0.164, 0x382f2e),
-        (-0.034, 0.46, 0.027, 0.155, 0x30272a),
-        (0.19, 0.30, 0.017, 0.15, 0x332a29),
-        (0.51, -0.10, 0.023, 0.172, 0x302729),
-        (0.74, -0.20, 0.028, 0.17, 0x352b29),
-        (1.01, -0.28, 0.017, 0.179, 0x2d2527),
-        (1.21, -0.18, 0.036, 0.15, 0x2a2425),
-    ] {
-        lock(PI + offset, sweep, length, width, tint);
+    for i in -5..=5 {
+        let u = i as f32;
+        let offset = u * 0.234;
+        let wave = (u * 2.43 + 0.58).sin();
+        let (sweep, length, width) = match style {
+            0 => (
+                0.34 - 0.39 * offset + 0.14 * wave,
+                0.026 + 0.011 * wave,
+                0.19,
+            ),
+            1 => (0.28 * wave, 0.031 + 0.018 * wave, 0.163),
+            2 => (-0.56 * offset.signum(), 0.009 + 0.041 * offset.abs(), 0.185),
+            3 => (0.06 * wave, 0.031 + 0.004 * wave, 0.20),
+            _ => (-0.14 * offset, 0.006 + 0.007 * wave, 0.202),
+        };
+        lock(PI + offset, sweep, length, width, tint(1.12 + wave * 0.135));
     }
 }
 
@@ -807,11 +938,11 @@ pub(super) fn head(
     walker: Option<Walker>,
     skin: u32,
     near: bool,
-    hero: bool,
+    look: Option<Look>,
     hat: bool,
     eye_closure: f32,
 ) -> bool {
-    let player = hero && !hat && walker.is_none();
+    let player = look.is_some();
     let detail = if player {
         28
     } else if near {
@@ -837,7 +968,7 @@ pub(super) fn head(
     } else {
         0x261f20
     };
-    let profile = [
+    let mut profile = [
         (1.502, -0.099, if lecturer { 0.018 } else { 0.021 }, 0.042),
         (1.517, -0.088, if lecturer { 0.044 } else { 0.048 }, 0.073),
         (
@@ -876,10 +1007,66 @@ pub(super) fn head(
         ),
         (1.798, -0.042, 0., 0.),
     ];
+    if let Some(style) = look {
+        // Change the contour before projecting the features, keeping the
+        // temples, ear attachment, occiput and helmet fitting surface fixed.
+        let (chin, widths) = [
+            (0., [1.; 5]),
+            (0.009, [1.28, 1.20, 1.107, 1.055, 1.026]),
+            (0.003, [0.73, 0.82, 0.86, 0.93, 0.97]),
+            (-0.004, [1.32, 1.24, 1.135, 1.07, 1.01]),
+        ][style.get(Face)];
+        for (j, w) in widths.into_iter().enumerate() {
+            profile[j].2 *= w;
+            profile[j].0 += chin * (1. - j as f32 / 4.);
+        }
+    }
+    let face = street::mark(s);
     s.loft(0., &profile, skin, detail);
-    if player {
-        student_face(s, skin, &profile, eye_closure);
-        short_hair(s);
+    if let Some(look) = look {
+        // Tint the cheek vertices on the face itself. Smooth interpolation
+        // follows the chosen contour, including at grazing view angles.
+        let local = Quat::from_rotation_y(s.yaw);
+        let warmth = if matches!(look.get(Expression), 1 | 4) {
+            1.
+        } else {
+            0.46
+        };
+        let rgb = c(skin);
+        for (i, mesh) in s.parts[face.0..].iter_mut().enumerate() {
+            let start = if i == 0 { face.1 } else { 0 };
+            for v in &mut mesh.vertices[start..] {
+                let p = local * (v.position - s.origin);
+                if p.z > -0.098 {
+                    continue;
+                }
+                let u = (p.x.abs() - 0.052) / 0.039;
+                let v1 = (p.y - 1.606) / 0.031;
+                let k = warmth * (1. - u * u - v1 * v1).max(0.);
+                v.color = Color::new(
+                    rgb.r * (1. + 0.02 * k),
+                    rgb.g * (1. - 0.112 * k),
+                    rgb.b * (1. - 0.045 * k),
+                    1.,
+                )
+                .into();
+            }
+        }
+        student_face(s, skin, &profile, eye_closure, look);
+        if !hat {
+            crown(s, look);
+            super::hair::finish(s, look);
+        } else {
+            // Tuck loose hair and ornaments under the riding helmet.
+            s.ball(
+                vec3(0., 1.635, 0.038),
+                vec3(0.097, 0.089, 0.061),
+                look.hair(),
+            );
+        }
+        if look.get(Eyewear) != 0 {
+            glasses(s, look.get(Eyewear) == 2);
+        }
         return false;
     }
     if near {
@@ -995,7 +1182,7 @@ pub(super) fn head(
         );
         if (faculty && id != 3 && !lecturer) || matches!(walker,Some(Walker::Student(i)) if i%5==1)
         {
-            glasses(s);
+            glasses(s, false);
         }
     } else {
         for a in [-1., 1.] {

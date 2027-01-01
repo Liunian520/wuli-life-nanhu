@@ -51,7 +51,7 @@ pub(super) fn landing_sound(gain: f32) -> Vec<f32> {
     out
 }
 
-fn damp(out: &mut [f32], coefficient: f32) {
+pub(super) fn damp(out: &mut [f32], coefficient: f32) {
     let mut low = 0.;
     let end = out.len() - 1;
     for (i, x) in out.iter_mut().enumerate() {
@@ -193,5 +193,76 @@ impl Voice {
             );
         }
         out
+    }
+}
+
+// One bounded 24 kHz voice per breath. Resonating bubbles rise in pitch as
+// they detach. The inhale blends filtered air with the real splash tail.
+pub(super) fn breath(cue: crate::traversal::dive::Breath, gain: f32, serial: u32) -> Vec<f32> {
+    use crate::traversal::dive::Breath::*;
+    use std::f32::consts::TAU;
+    let (ms, rate, level, count) = match cue {
+        Enter => (580, 0.76, 0.35, 6),
+        Exhale => (455, 0.53, 0.085, 4),
+        Warning => (710, 0.58, 0.15, 7),
+        Choke => (750, 0.71, 0.28, 11),
+        Surface(_) => (810, 1.02, 0.38, 0),
+        Last => (1420, 0.47, 0.36, 17),
+    };
+    let mut out = vec![0.; ms * MS];
+    mix(&mut out, WATER[serial as usize % 2], rate, gain * level);
+    damp(&mut out, if count == 0 { 0.58 } else { 0.09 });
+    let mut state = serial.wrapping_add(211);
+    let mut noise = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 8) as f32 / 16777216.
+    };
+    let hz = crate::music::RATE as f32;
+    for k in 0..count {
+        let start =
+            ((k as f32 + noise() * 0.7) * (ms - 180) as f32 / count as f32 * MS as f32) as usize;
+        let pitch = 290. + noise() * 670.;
+        let strength = (0.14 + noise() * 0.14) * gain;
+        for (i, s) in out[start..].iter_mut().take(155 * MS).enumerate() {
+            let t = i as f32 / hz;
+            *s += strength
+                * (TAU * pitch * t * (1. + t * 1.75)).sin()
+                * (-t * 45.).exp()
+                * (t * 650.).min(1.);
+        }
+    }
+    let mut low = 0.;
+    let mut high = 0.;
+    for (i, s) in out.iter_mut().enumerate() {
+        let t = i as f32 / hz;
+        if let Surface(k) = cue {
+            let air = noise() * 2. - 1.;
+            high += 0.52 * (air - high);
+            low += 0.11 * (high - low);
+            let x = ((t - 0.066) / 0.69).clamp(0., 1.);
+            let inhale = (x * 16.).min(1.) * (1. - x) * (1. - x);
+            *s += gain * (0.12 + 0.65 * k) * inhale * (high - low);
+        } else if matches!(cue, Warning | Choke | Last) {
+            // A muffled pair of beats, then silence after the final burst.
+            for delay in [0.03, 0.207] {
+                let age = (t - delay).max(0.);
+                *s += 0.42 * gain * (TAU * 64. * age).sin() * (-age * 25.).exp();
+            }
+        }
+        let fade = ((ms * MS - 1 - i) as f32 / 240.).min(1.) * (i as f32 / 32.).min(1.);
+        *s = (*s * fade).clamp(-0.9, 0.9);
+    }
+    out
+}
+
+#[test]
+fn dive_voices_have_mono_headroom_silent_edges_and_audible_dynamics() {
+    use crate::traversal::dive::Breath::*;
+    for cue in [Enter, Exhale, Warning, Choke, Surface(1.), Last] {
+        let audio = breath(cue, 0.54, 12);
+        assert_eq!((audio[0], *audio.last().unwrap()), (0., 0.));
+        assert!(audio.iter().all(|v| v.is_finite() && v.abs() < 0.9));
+        assert!(audio.iter().any(|v| v.abs() > 0.04));
+        assert!(breath(cue, 0., 4).iter().all(|v| *v == 0.));
     }
 }

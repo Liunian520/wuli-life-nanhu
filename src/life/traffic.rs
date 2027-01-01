@@ -349,6 +349,7 @@ pub(super) struct RiderState {
     lost: f32,
     pub reaction: Reaction,
     pub landing: Vec2,
+    pub spill: Option<traversal::Spill>,
 }
 
 impl RiderState {
@@ -359,9 +360,19 @@ impl RiderState {
             loss = hit.damage.min(100. - self.lost);
             self.lost += loss;
             self.reaction = Reaction::start(hit, self.lost >= 100., true);
-            let side = dir(b.yaw).perp();
-            let side = if side.dot(hit.away) < 0. { -side } else { side };
-            self.landing = slide(&scene.walls, b.p, side * 0.8 + hit.away * 0.28, 0.31);
+            if self.reaction.knocked() {
+                let nearby: Vec<_> = scene
+                    .contact_candidates(b.p)
+                    .filter(|s| s.gap(b.p) < 2.)
+                    .collect();
+                let spill = traversal::Spill::new(VehicleKind::Bike, b.p, b.yaw, hit, &nearby);
+                self.landing = slide(&scene.walls, b.p, spill.offset, 0.31);
+                self.spill = Some(spill);
+                // Cut drive on separation, then allow ordinary braking
+                // and later impacts to move the unoccupied bike.
+                b.velocity = b.velocity.clamp_length_max(2.5);
+                b.disturbed = true;
+            }
         }
         if self.reaction.knocked() {
             // The bike remains a physical obstacle, but a fallen rider
@@ -641,6 +652,13 @@ impl Game {
             for &body in &self.traffic.lanes {
                 let mut b = body;
                 b.prepare(dt);
+                if let Role::Lane(i) = b.role
+                    && i < FIRST_CAR
+                    && self.traffic.riders[i].reaction.knocked()
+                {
+                    // No steering back toward the route without a rider.
+                    b.turn = 0.;
+                }
                 active.push(b);
             }
             for (post, p, yaw) in self
@@ -795,7 +813,15 @@ impl Game {
         }
         self.traffic.active = active;
         if !teleported {
-            self.receive_impact(impact.player);
+            let mut hit = impact.player;
+            // The raid speed bonus should not multiply two-wheeler damage.
+            if self.bike
+                && self.mode == PlayMode::Invasion
+                && !self.borrowed.is_some_and(Bike::pedal)
+            {
+                hit = Hit::seated(hit.speed / street::RAID_RIDE_MULT, hit.away, false);
+            }
+            self.receive_impact(hit);
         }
     }
 }
@@ -870,6 +896,8 @@ mod tests {
         let mut rider = RiderState::default();
         assert!(rider.step(&mut bike, hit, &s, 0.01) >= 23.);
         assert!(rider.reaction.knocked() && bike.brake > 0.);
+        assert!(rider.spill.is_some() && bike.velocity.length() < 2.51);
+        assert!(rider.landing.distance(bike.p) < 1.2);
         assert_eq!(rider.step(&mut bike, hit, &s, 0.1), 0.);
         rider.step(&mut bike, Hit::default(), &s, 2.);
         assert!(!rider.reaction.knocked());

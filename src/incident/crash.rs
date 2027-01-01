@@ -42,7 +42,25 @@ impl Hit {
     }
 
     pub fn seated(delta_v: f32, away: Vec2, cabin: bool) -> Self {
-        Self::new(delta_v, away, if cabin { 0.34 } else { 0.82 })
+        if cabin {
+            return Self::new(delta_v, away, 0.34);
+        }
+        // Forgive scrapes, soften the sprint band, and reserve lethal
+        // forces for exceptional combined closing speeds.
+        if delta_v <= 3.6 {
+            return Self::default();
+        }
+        let cruise = (delta_v - 3.6).min(6.4);
+        let sprint = (delta_v - 10.).max(0.);
+        let extreme = (delta_v - 20.).max(0.);
+        let damage = (0.56 * cruise * cruise + 1.65 * sprint + 3.5 * extreme * extreme)
+            .round()
+            .clamp(1., 100.);
+        Self {
+            speed: delta_v,
+            away,
+            damage,
+        }
     }
 
     pub fn strongest(&mut self, other: Self) {
@@ -254,7 +272,16 @@ impl Game {
         };
         let exposed = !self.driving && !self.bike && self.motion.grounded;
         self.motion.crash = Reaction::start(hit, fatal, exposed);
-        if fatal || self.motion.crash.knocked() {
+        if fatal && let Some(kind) = self.current_vehicle() {
+            // Preserve the heading of the vehicle at contact.
+            self.motion.spill = Some(traversal::Spill::new(
+                kind,
+                self.p,
+                self.face,
+                hit,
+                &self.motion.solids,
+            ));
+        } else if fatal || self.motion.crash.knocked() {
             self.face = hit.away.x.atan2(-hit.away.y);
         }
         if !fatal && self.motion.crash.knocked() {
@@ -264,7 +291,8 @@ impl Game {
             self.bike = false;
             self.scooter = false;
             self.driving = false;
-            self.borrowed = None;
+            // Keep the loan until reset so the rack cannot display a
+            // duplicate and we can still draw the exact bike here.
             self.vehicle_action = None;
             self.vehicle_pending = None;
             self.begin_collapse();

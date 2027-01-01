@@ -183,7 +183,14 @@ pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
 
 // Rounded fabric tape. Adjacent sections share the same end ring even
 // at the sharp change of direction over a shoulder.
-fn ribbon(s: &mut Scene, path: &[Vec3], width: Vec3, depth: f32, fill: u32, binding: u32) {
+pub(super) fn ribbon(
+    s: &mut Scene,
+    path: &[Vec3],
+    width: Vec3,
+    depth: f32,
+    fill: u32,
+    binding: u32,
+) {
     let profile: [(f32, f32, u32); 8] = [
         (-1., -0.65, binding),
         (-1., 0.52, binding),

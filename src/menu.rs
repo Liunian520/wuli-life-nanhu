@@ -183,6 +183,7 @@ pub(crate) struct Menu {
     mission: Mission,
     drop_index: usize,
     depot: Option<paint::Depot>,
+    fitting: Option<Box<paint::Fitting>>,
     cursor: Vec2,
     slider: Option<usize>,
     glow: f32,
@@ -224,6 +225,7 @@ impl Menu {
             mission: Mission::Defend,
             drop_index: 0,
             depot: None,
+            fitting: None,
             cursor: mouse_position().into(),
             slider: None,
             glow: 1.,
@@ -249,6 +251,7 @@ impl Menu {
 
     fn change(&mut self, page: Page, row: usize) {
         self.depot = None;
+        self.fitting = None;
         self.page = page;
         self.selected = row;
         self.slider = None;
@@ -325,7 +328,7 @@ impl Menu {
         } else if self.notice_idx >= notice_len {
             self.notice_idx = notice_len - 1;
         }
-        if self.page == Title && self.updater.take_auto_prompt() {
+        if self.page == Title && self.fitting.is_none() && self.updater.take_auto_prompt() {
             self.open(Update);
             return Action::Stay;
         }
@@ -346,32 +349,46 @@ impl Menu {
             self.open_armory();
             return Action::Stay;
         }
-        if self.page == Leaderboard {
+        if self.page == Leaderboard || self.fitting.is_some() {
             #[cfg(target_arch = "wasm32")]
             if g.lb.web_editor_active() {
                 return Action::Stay;
             }
             if g.lb.draft.is_some() {
                 let click = is_mouse_button_pressed(MouseButton::Left);
-                let hit = self
-                    .page
-                    .at(paint::Layout::new(self.page).local(mouse_position().into()));
+                let pos = mouse_position().into();
+                let (confirm, cancel, reopen) = if self.fitting.is_some() {
+                    let (ok, cancel) = paint::Fitting::name_hit(pos);
+                    (ok, cancel, false)
+                } else {
+                    let hit = self.page.at(paint::Layout::new(self.page).local(pos));
+                    (hit == Some(2), hit == Some(4), hit == Some(3))
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = reopen;
                 #[cfg(target_os = "windows")]
                 let composing = controls::windows_keys::composition_active();
                 #[cfg(not(target_os = "windows"))]
                 let composing = false;
-                if (esc && !composing) || (click && hit == Some(4)) {
+                if (esc && !composing) || (click && cancel) {
                     g.lb.cancel_edit();
                 } else {
                     g.lb.accept_name_input(composing);
-                    if (!composing && is_key_pressed(Enter)) || (click && hit == Some(2)) {
+                    if (!composing && is_key_pressed(Enter)) || (click && confirm) {
                         g.lb.edit_name();
                     }
                     #[cfg(target_arch = "wasm32")]
-                    if click && hit == Some(3) {
+                    if click && reopen {
                         g.lb.cancel_edit();
                         g.lb.edit_name();
                     }
+                }
+                return Action::Stay;
+            }
+            if let Some(fitting) = &mut self.fitting {
+                if fitting.update(g) {
+                    self.fitting = None;
+                    self.cursor = mouse_position().into();
                 }
                 return Action::Stay;
             }
@@ -431,6 +448,12 @@ impl Menu {
         let layout = paint::Layout::new(self.page);
         let pos = layout.local(mouse);
         let click = is_mouse_button_pressed(MouseButton::Left);
+        if self.page == Title && (is_key_pressed(KeyCode::C) || click && paint::DRESS.contains(pos))
+        {
+            g.lb.refresh();
+            self.fitting = Some(Box::new(paint::Fitting::new(g.look)));
+            return Action::Stay;
+        }
         if self.page == Title && click && paint::update_badge_rect(&layout).contains(pos) {
             self.open(Update);
             return Action::Stay;
@@ -782,6 +805,7 @@ impl Menu {
             (Extraction, "original.png"),
             (About, "about.png"),
             (Workshop(PlayMode::Sightseeing), "workshop.png"),
+            (Title, "character.png"),
         ]
         .get(index)?;
         g.journal.workshop.campus = (file == "routes.png").then_some(0);
@@ -794,6 +818,9 @@ impl Menu {
         const DEPOT_START: usize = 14;
         if index >= DEPOT_START && page == Extraction {
             self.depot = Some(paint::Depot::preview(index - DEPOT_START));
+        }
+        if file == "character.png" {
+            self.fitting = Some(Box::new(paint::Fitting::new(g.look)));
         }
         self.glow = 1.;
         Some(file)

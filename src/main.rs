@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod appearance;
 mod armory;
 #[cfg(feature = "frame-benchmark")]
 mod benchmark;
@@ -364,6 +365,7 @@ struct Game {
     best_trial: Option<f32>,
     trial: bool,
     time: f32,
+    look: appearance::Look,
     pub(crate) lb: leaderboard::LeaderboardClient,
     pub(crate) lb_invasion_submitted: bool,
 }
@@ -451,6 +453,7 @@ impl Default for Game {
             best_trial: None,
             trial: false,
             time: 0.,
+            look: Default::default(),
             lb: Default::default(),
             lb_invasion_submitted: false,
         }
@@ -504,6 +507,7 @@ impl Game {
         let lb = std::mem::take(&mut self.lb);
         *self = Self {
             mode: self.mode,
+            look: self.look,
             trial,
             atmosphere: self.atmosphere,
             weather: self.weather,
@@ -568,7 +572,9 @@ impl Game {
             .unwrap_or(self.goal)
     }
     fn down_reason(&self) -> &'static str {
-        if self.motion.crash.fatal {
+        if self.motion.dive.drowned() {
+            "溺亡，生命耗尽"
+        } else if self.motion.crash.fatal {
             "碰撞，生命耗尽"
         } else if self.fell() {
             "高处落地，生命耗尽"
@@ -776,6 +782,13 @@ impl Game {
         let prev_h = self.h;
         let grounded = self.motion.grounded;
         self.update_player(dt, scene, input);
+        self.step_dive(
+            dt,
+            input.down(KeyCode::J)
+                || input.down(KeyCode::LeftControl)
+                || input.down(KeyCode::RightControl),
+            input.down(KeyCode::Space),
+        );
         if self.fell() {
             return;
         }
@@ -1062,7 +1075,7 @@ impl Game {
             key(KeyCode::D) - key(KeyCode::A),
             key(KeyCode::W) - key(KeyCode::S),
         );
-        if !invasion && !self.has_firearm_rig() {
+        if !invasion && !self.has_firearm_rig() && !self.motion.dive.submerged() {
             if input.attack_pressed() {
                 self.attack_buffer = 0.16;
             }
@@ -1071,7 +1084,7 @@ impl Game {
                 self.start_attack();
             }
         }
-        let space = is_key_pressed(KeyCode::Space);
+        let space = !self.can_dive() && is_key_pressed(KeyCode::Space);
         let can_dodge_cancel =
             self.attack_timer <= incident::SWING_TIME * (1. - self.weapon.impact());
         let dodge = !self.raid.extracting()
@@ -1086,8 +1099,12 @@ impl Game {
             self.start_dodge(keys.x);
         }
         let tactical_guns = self.mode == PlayMode::Invasion;
-        let on_foot_invasion =
-            tactical_guns && !self.bike && !self.driving && !self.bird && !self.raid.finished();
+        let on_foot_invasion = tactical_guns
+            && !self.bike
+            && !self.driving
+            && !self.bird
+            && !self.motion.dive.submerged()
+            && !self.raid.finished();
         let wheel_y = mouse_wheel().1.clamp(-1., 1.);
         if !on_foot_invasion && tactical_guns {
             self.raid.clear_ads();
@@ -1146,12 +1163,12 @@ impl Game {
         {
             self.nearby_solids(scene);
         }
-        if self.raid.extracting() && !self.bike {
+        if !self.can_dive() && self.raid.extracting() && !self.bike {
             let crouch = input.down(KeyCode::LeftControl) || input.down(KeyCode::RightControl);
             if crouch != (self.motion.stance == traversal::Stance::Squat) {
                 self.change_stance(traversal::Stance::Squat);
             }
-        } else if !self.bike && !self.driving {
+        } else if !self.can_dive() && !self.bike && !self.driving {
             for (k, pose) in [
                 (KeyCode::J, traversal::Stance::Squat),
                 (KeyCode::N, traversal::Stance::Crawl),
@@ -1700,6 +1717,9 @@ impl Game {
         self.raid.lean = lean;
     }
     fn camera(&self, w: &[Block]) -> Camera3D {
+        if self.motion.dive.submerged() {
+            return self.dive_camera();
+        }
         if self.fell() || self.motion.crash.knocked() {
             return self.fall_camera(w);
         }
@@ -2079,6 +2099,9 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     }
     let distance = cam.position.distance(cam.target);
     if distance < if g.driving { 2.34 } else { 0.82 } {
+        return;
+    }
+    if g.draw_spill(s) {
         return;
     }
     let action = g.vehicle_action_active();
@@ -2985,6 +3008,14 @@ async fn main() {
                     | (i32::from(g.bird) << 3),
             );
         }
+        #[cfg(target_arch = "wasm32")]
+        controls::nanhu_touch(
+            if g.can_dive() && !g.map && !controls.journal() && controls.lesson().is_none() {
+                -13
+            } else {
+                -14
+            },
+        );
         if !recording {
             g.navigate(&scene.walls);
         }
@@ -3036,7 +3067,12 @@ async fn main() {
         } else {
             0.0
         };
-        campus_scenery.draw_sky(cam, &g, thermal);
+        let underwater = g.motion.dive.submerged() && cam.position.y < 0.;
+        if underwater {
+            clear_background(Color::new(0.045, 0.206, 0.236, 1.));
+        } else {
+            campus_scenery.draw_sky(cam, &g, thermal);
+        }
         // Limit the command-line quality override to rendering. The menu
         // and preference writer always see the player's actual selection.
         let saved_lite = g.lite;
@@ -3046,16 +3082,20 @@ async fn main() {
         light.render(cam, &g, &scene);
         #[cfg(feature = "frame-benchmark")]
         let light_cpu = get_time() - light_start;
-        campus_signs.draw(g.time, cam.position.z);
-        draw_mesh(&dorm_signs);
-        draw_mesh(&post_signs);
-        draw_mesh(&life_signs);
-        campus_scenery.draw_campus(cam, &g, thermal);
-        if g.mode == PlayMode::Invasion && !g.raid.planning() {
+        if !underwater {
+            campus_signs.draw(g.time, cam.position.z);
+            draw_mesh(&dorm_signs);
+            draw_mesh(&post_signs);
+            draw_mesh(&life_signs);
+            campus_scenery.draw_campus(cam, &g, thermal);
+        }
+        if !underwater && g.mode == PlayMode::Invasion && !g.raid.planning() {
             let vfx = invasion_vfx.get_or_insert_with(invasion::vfx::VfxAssets::new);
             vfx.draw_invasion(&g.raid, cam, g.lite, g.eye_view(), light::sun(g.atmosphere));
         }
-        light.draw_rain(cam, &g, thermal);
+        if !underwater {
+            light.draw_rain(cam, &g, thermal);
+        }
         g.lite = saved_lite;
         set_default_camera();
         #[cfg(not(target_arch = "wasm32"))]
@@ -3068,7 +3108,11 @@ async fn main() {
             g.save_records(&mut saved);
         }
         if !hide && !g.map && g.mode != PlayMode::Invasion && (scripted || !controls.paused()) {
-            if !controls.journal() && controls.lesson().is_none() && shots.is_empty() && !recording
+            if !underwater
+                && !controls.journal()
+                && controls.lesson().is_none()
+                && shots.is_empty()
+                && !recording
             {
                 g.teacher_labels(&font, cam, &scene);
             }
@@ -3172,6 +3216,9 @@ async fn main() {
                 g.damage_flash
             };
             overlay::damage_edges(timer, g.calm);
+            if controls.lesson().is_none() {
+                g.breath_hud(&font);
+            }
             #[cfg(local_guest)]
             if !scripted
                 && !controls.paused()

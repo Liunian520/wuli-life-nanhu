@@ -47,7 +47,7 @@ impl Arm {
         self.grip + self.twist * offset
     }
 
-    fn sleeve(self, s: &mut Scene) {
+    fn sleeve(self, s: &mut Scene, look: Look) {
         let Self {
             shoulder,
             elbow,
@@ -84,9 +84,10 @@ impl Arm {
             16,
             10.,
             |i| match i {
-                0..=10 => apparel::IVORY,
-                12 => 0xbd5836,
-                14 => apparel::IVORY,
+                _ if look.get(Top) == 2 && i >= 3 => look.skin(),
+                0..=10 => look.sleeve(),
+                12 => look.shirt(),
+                14 => look.sleeve(),
                 17 => 0x131e2e,
                 _ => apparel::NAVY,
             },
@@ -101,7 +102,7 @@ fn skin(s: &mut Scene, rings: &[(Vec3, f32, f32)], sides: i32, tint: u32) {
     sections(s, rings, sides, 0., |_| tint);
 }
 
-fn sections(
+pub(super) fn sections(
     s: &mut Scene,
     rings: &[(Vec3, f32, f32)],
     sides: i32,
@@ -114,7 +115,7 @@ fn sections(
         let (a, aw, ah) = rings[i.saturating_sub(1)];
         let (b, bw, bh) = rings[(i + 1).min(rings.len() - 1)];
         let tangent = (b - a).normalize_or_zero();
-        let up = Vec3::X.cross(tangent).normalize_or_zero();
+        let up = Vec3::X.cross(tangent).try_normalize().unwrap_or(Vec3::Y);
         let right = tangent.cross(up);
         let inv = (b - a).length().max(0.001).recip();
         let mut last = (Vec3::ZERO, Vec3::ZERO, 1.);
@@ -149,7 +150,7 @@ fn sections(
     }
 }
 
-fn hand(s: &mut Scene, arm: Arm, bars: Bars, side: f32, lever: f32) {
+fn hand(s: &mut Scene, arm: Arm, bars: Bars, side: f32, lever: f32, skin_tone: u32) {
     let at = |x, y, z| arm.at(vec3(x * side, y, z));
     let start = arm.wrist.lerp(arm.elbow, 0.09);
     // The heel of the palm sits behind the rubber, the knuckles sit
@@ -167,7 +168,7 @@ fn hand(s: &mut Scene, arm: Arm, bars: Bars, side: f32, lever: f32) {
             (at(0., 0.034, -0.018), 0.031, 0.001),
         ],
         16,
-        0xe1a481,
+        skin_tone,
     );
     // Opposed thumb closes around the underside towards the index finger.
     skin(
@@ -182,7 +183,7 @@ fn hand(s: &mut Scene, arm: Arm, bars: Bars, side: f32, lever: f32) {
             (at(-0.032, -0.030, -0.013), 0.0004, 0.0004),
         ],
         10,
-        0xd89975,
+        dim_hex(skin_tone, 0.94),
     );
     for (i, x) in [-0.030, -0.010, 0.010, 0.029].into_iter().enumerate() {
         let reach = if i < 2 {
@@ -218,7 +219,7 @@ fn hand(s: &mut Scene, arm: Arm, bars: Bars, side: f32, lever: f32) {
                 ),
             ],
             9,
-            0xe3a380,
+            skin_tone,
         );
     }
 }
@@ -227,8 +228,8 @@ pub(super) fn draw(s: &mut Scene, g: &Game, bars: Bars) {
     bars.attach(s, g, 0.);
     for side in [-1., 1.] {
         let arm = Arm::solve(g, bars, side);
-        arm.sleeve(s);
-        hand(s, arm, bars, side, g.suspension.lever);
+        arm.sleeve(s, g.look);
+        hand(s, arm, bars, side, g.suspension.lever, g.look.skin());
     }
 }
 
@@ -326,7 +327,7 @@ mod tests {
                     g.suspension.lever = lever;
                     let arm = Arm::solve(&g, bars, side);
                     let mut s = Scene::default();
-                    hand(&mut s, arm, bars, side, lever);
+                    hand(&mut s, arm, bars, side, lever, g.look.skin());
                     for x in [-0.030, -0.010] {
                         let stop = bars.finger_stop(side, arm.grip.x + x * side, lever);
                         let gap = s

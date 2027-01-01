@@ -1098,6 +1098,7 @@ pub(crate) struct Raid {
     end_time: f32,
     fatal_fall: bool,
     fatal_crash: bool,
+    fatal_dive: bool,
     outcome: Result,
     hp: f32,
     pub(super) boss_armor: f32,
@@ -1296,6 +1297,7 @@ impl Default for Raid {
             end_time: 0.,
             fatal_fall: false,
             fatal_crash: false,
+            fatal_dive: false,
             outcome: Result::Fighting,
             hp: MAX_HP,
             boss_armor: BOSS_MAX_ARMOR,
@@ -1605,7 +1607,11 @@ impl Game {
         if self.raid.mantle.is_some() {
             self.raid.ads = 0.;
         }
-        let can_ads = !self.bird && !self.bike && !self.driving && self.raid.mantle.is_none();
+        let can_ads = !self.motion.dive.submerged()
+            && !self.bird
+            && !self.bike
+            && !self.driving
+            && self.raid.mantle.is_none();
         if !can_ads {
             self.raid.clear_ads();
         }

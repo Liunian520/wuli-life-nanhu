@@ -1,6 +1,14 @@
 //! A short solo sortie. The map, animated frog hit volumes and firearms are
 //! shared with Invasion. The clock, packs, extraction and rewards are independent.
 use super::*;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Hazard {
+    Landing,
+    Traffic,
+    Drowning,
+}
+
 mod approach;
 mod barricade_art;
 mod barricades;
@@ -461,7 +469,20 @@ impl Raid {
     pub(crate) fn fall_impact(&mut self, damage: f32) -> bool {
         self.environment_impact(damage, false)
     }
+    pub(crate) fn drowning_damage(&mut self, damage: f32) -> bool {
+        self.environment_loss(damage, Hazard::Drowning)
+    }
     pub(crate) fn environment_impact(&mut self, damage: f32, collision: bool) -> bool {
+        self.environment_loss(
+            damage,
+            if collision {
+                Hazard::Traffic
+            } else {
+                Hazard::Landing
+            },
+        )
+    }
+    fn environment_loss(&mut self, damage: f32, cause: Hazard) -> bool {
         if self.finished() || self.dropping() || self.planning() {
             return false;
         }
@@ -473,7 +494,11 @@ impl Raid {
             DamageType::Physical,
             true,
             false,
-            if collision { "碰撞" } else { "落地冲击" },
+            match cause {
+                Hazard::Landing => "落地冲击",
+                Hazard::Traffic => "碰撞",
+                Hazard::Drowning => "缺氧",
+            },
         );
         if self.life > 0. {
             if let Some(run) = &mut self.sortie {
@@ -481,8 +506,9 @@ impl Raid {
             }
             return false;
         }
-        self.fatal_fall = !collision;
-        self.fatal_crash = collision;
+        self.fatal_fall = cause == Hazard::Landing;
+        self.fatal_crash = cause == Hazard::Traffic;
+        self.fatal_dive = cause == Hazard::Drowning;
         if self.defending() {
             self.finish_defense(false);
         } else if self.extracting() {

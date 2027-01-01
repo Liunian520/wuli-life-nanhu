@@ -637,6 +637,43 @@ fn fall_damage_ignores_combat_buffs_and_uses_raid_life() {
 }
 
 #[test]
+fn sprint_into_a_fence_costs_the_same_life_even_with_raid_speed_bonus() {
+    let scene = Scene::stage();
+    for raid in [false, true] {
+        for (slot, speed, expected) in [(0, 5.1 * 1.34, 6.), (4, 14.25, 30.)] {
+            let mut g = Game::default();
+            if raid {
+                g.start_extraction();
+            }
+            g.p = pt(-439., 87.);
+            g.h = traversal::vehicle_ground(g.p);
+            g.face = 0.;
+            g.bike = true;
+            g.borrowed = Some(crate::life::parking::Bike { row: 2, slot });
+            let mult = if raid && slot == 4 {
+                street::RAID_RIDE_MULT
+            } else {
+                1.
+            };
+            g.velocity = pt(0., -speed * mult);
+            g.motion.solids.push(crate::traversal::Solid::new(
+                g.p - Vec2::Y * 1.15,
+                0.,
+                pt(5., 0.1),
+                0.,
+                2.,
+            ));
+            let frame = crate::life::traffic::Frame::capture(&g);
+            g.vehicle_step(0.08);
+            g.step_traffic(&scene, frame, 0.08);
+            let life = if raid { g.raid.life } else { g.health };
+            assert_eq!(life, 100. - expected, "raid={raid} slot={slot}");
+            assert!(g.bike && g.motion.spill.is_none() && !g.fell());
+        }
+    }
+}
+
+#[test]
 fn traffic_impact_uses_sortie_life_and_never_spends_banked_value() {
     let mut g = Game {
         extraction_bank: 1750,
@@ -708,4 +745,38 @@ fn scripted_arrival_is_safe_and_falling_in_defense_banks_rewards_once() {
     assert_eq!(g.extraction_bank, 1300);
     g.settle_bag();
     assert_eq!(g.extraction_bank, 1300);
+}
+
+#[test]
+fn drowning_uses_combat_life_and_separate_defeat_reason() {
+    for extraction in [true, false] {
+        let mut g = Game {
+            extraction_bank: 1620,
+            ..Default::default()
+        };
+        if extraction {
+            g.start_extraction();
+        } else {
+            g.start_invasion(0);
+        }
+        g.p = pt(104., -371.);
+        g.h = 0.;
+        g.motion.water = 1.;
+        g.motion.grounded = true;
+        g.raid.armor = 70.;
+        if let Some(run) = g.raid.sortie.as_mut() {
+            run.value = 1700;
+            run.hold = 1.;
+        }
+        for _ in 0..318 {
+            g.step_dive(0.1, true, false);
+        }
+        assert!(g.fell() && g.raid.finished() && !g.raid.won());
+        assert!(g.raid.fatal_dive && !g.raid.fatal_fall && !g.raid.fatal_crash);
+        assert_eq!((g.health, g.raid.life, g.raid.armor), (100., 0., 70.));
+        if extraction {
+            assert_eq!(g.raid.bank(), 1620);
+            assert_eq!(g.extraction_bank, 1620);
+        }
+    }
 }

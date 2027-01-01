@@ -124,6 +124,7 @@ impl Menu {
         controls: &mut controls::Controls,
         music: &mut music::Music,
     ) {
+        g.look = appearance::Look::load().unwrap_or_default();
         self.defaults = Options::read(g, controls, music);
         let options = load().unwrap_or(self.defaults);
         self.saved = SaveState::new(options);

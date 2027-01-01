@@ -154,6 +154,33 @@ async function run(browser,origin,host){
       await menu(330);await mode('playing');await wait(300);
     };
     await mode('menu');await wait(280);
+    // Use real touch events in the rotated canvas and in the landscape frame.
+    // The DOM back/fullscreen toolbar must not cover the canvas save button.
+    const dress=async (x,y,title=false)=>{
+      const dims=await size(),w=Math.max(...dims),h=Math.min(...dims);
+      const s=title?h/720:Math.min(w/1120,h/720);
+      const left=title?Math.min(w*.076,128*s):(w-1120*s)/2;
+      const pos=at(dims,left+x*s,(h-720*s)/2+y*s);
+      await page.touchscreen.tap(pos.x,pos.y);await wait(330);
+    };
+    const pageId=()=>game.locator('#glcanvas').getAttribute('data-menu-page');
+    const look=()=>game.evaluate(()=>localStorage.getItem('nanhu.look.v1'));
+    await dress(387,309,true);
+    assert.equal(await pageId(),'fitting');
+    assert.equal(await game.locator('#menu-tools').isVisible(),false);
+    await dress(1051,253); // next hairstyle, automatic head shot
+    await dress(685,313);  // hair pigment
+    await dress(957,185);  // apparel
+    await dress(1051,253);
+    await dress(978,632);
+    assert.equal(await pageId(),'title');
+    const equipped=await look();
+    assert(+equipped>0x40000000);
+    await dress(387,309,true);
+    await dress(570,632); // preview the default without committing
+    await dress(742,632);
+    assert.equal(await pageId(),'title');
+    assert.equal(await look(),equipped);
     // Probe the actual touch bridge and hit areas in one frame so the game
     // cannot advance between pickup, mount and dismount messages.
     const bays=await game.evaluate(()=>{
@@ -164,6 +191,13 @@ async function run(browser,origin,host){
       };
       const checks=[];
       touch.mode(1);
+      const dive=document.querySelector('#dive'),up=document.querySelector('#jump');
+      for(const flags of [0,64,96,112]){
+        touch.state(flags);touch.state(-13);
+        checks.push(hit(dive) && hit(up) && dive.dataset.code==='KeyJ' && up.textContent==='上浮');
+        touch.state(-14);
+        checks.push(!dive.getClientRects().length && up.textContent==='跳跃');
+      }
       for(const flags of [64,96,112]){
         touch.state(-11);touch.state(flags);
         checks.push(!action.getClientRects().length);

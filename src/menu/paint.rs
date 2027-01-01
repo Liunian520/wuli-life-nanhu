@@ -1,5 +1,7 @@
 use super::*;
 mod about;
+mod fitting;
+pub(super) use fitting::{DRESS, Fitting};
 mod depot;
 pub(super) use depot::Depot;
 
@@ -2026,6 +2028,12 @@ impl Menu {
         let l = Layout::new(self.page);
         clear_background(c(NAVY));
         self.background(&l);
+        if let Some(page) = &self.fitting {
+            #[cfg(target_arch = "wasm32")]
+            crate::controls::nanhu_touch(-15);
+            page.draw(font, cloud_font, has_cloud_font, g);
+            return;
+        }
         if let Some(depot) = &self.depot {
             #[cfg(target_arch = "wasm32")]
             crate::controls::nanhu_touch(-8);
@@ -2049,6 +2057,7 @@ impl Menu {
         match self.page {
             Workshop(_) => unreachable!(),
             Title => {
+                fitting::entry(&l, font);
                 for (i, &(_, name, icon)) in TITLE_ROWS[..Title.count()].iter().enumerate() {
                     self.button(&l, font, i, name, Some(icon));
                 }

@@ -182,7 +182,7 @@ impl Game {
         }
         let old = (s.origin, s.yaw);
         helicopter::draw(s, pose.hook, pose.yaw, t);
-        models::rappeller(s, pose.feet, self.yaw, pose.bend);
+        models::rappeller(s, pose.feet, self.yaw, pose.bend, self.look);
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
         let rope = 0x463b2a;

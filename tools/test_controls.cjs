@@ -157,7 +157,7 @@ const move=(x,y,buttons=0)=>window.send('mousemove',{clientX:x,clientY:y,movemen
 const key=code=>canvas.send('keydown',{code,preventDefault(){}});
 env.nanhu_mode(5);
 assert.equal(canvas.dataset.mode, 'menu');
-for(const [flags,page] of [[-1,'title'],[-2,'panel'],[-5,'panel'],[-6,'workshop'],[-3,'workshop'],[-4,'workshop'],[-1,'title']]) {
+for(const [flags,page] of [[-1,'title'],[-2,'panel'],[-5,'panel'],[-6,'workshop'],[-3,'workshop'],[-4,'workshop'],[-15,'fitting'],[-3,'fitting'],[-1,'title']]) {
   env.nanhu_touch(flags);
   assert.equal(canvas.dataset.menuPage,page);
 }
@@ -199,6 +199,17 @@ assert.equal(env.nanhu_sky_history(-1),0);
 assert.equal(env.nanhu_sky_history(123),0);
 window.localStorage = skyStore;
 data.delete('nanhu.sky.v1');
+// The device outfit has a separate slot. Corrupt reads and denied writes
+// must not overwrite game settings.
+assert.equal(env.nanhu_look(-1),0);
+assert.equal(env.nanhu_look(0x40000003),1);
+assert.equal(env.nanhu_look(-1),0x40000003);
+assert.equal(env.nanhu_look(0),0);
+assert.equal(env.nanhu_look(0x80000000),0);
+assert.equal(env.nanhu_look(-1),0x40000003);
+data.set('nanhu.look.v1','1234x');
+assert.equal(env.nanhu_look(-1),0);
+data.delete('nanhu.look.v1');
 assert.equal(env.nanhu_preferences(-1),0);
 assert.equal(env.nanhu_preferences(328),1);
 assert.equal(env.nanhu_preferences(-1),328);
@@ -211,6 +222,8 @@ for(const value of [null,true,{},[360],'360',NaN,Infinity,0,360.5,65537,42949676
 }
 const put=window.localStorage.setItem;
 window.localStorage.setItem=()=>{throw new Error('denied');};
+assert.equal(env.nanhu_look(0x40000003),0);
+assert.equal(env.nanhu_look(-1),0);
 assert.equal(env.nanhu_preferences(65864),0);
 window.localStorage.setItem=put;
 env.nanhu_storage_changes(2); // Settings retry still pending.

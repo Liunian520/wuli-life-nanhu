@@ -66,13 +66,17 @@
   const skills = byId('skills'), spells = byId('spells');
   const names = ['专业武装','突击步枪','战术冲锋枪','战术霰弹枪','重型狙击步枪','加特林机枪','榴弹发射器','火箭筒','火焰喷射器'];
   let soloItem = null, itemChanged = false;
+  function jumpLabel(flags) {
+    if (pad.classList.contains('swimming')) return '上浮';
+    return flags >= 0 && (flags & 7) ? '刹车' : '跳跃';
+  }
   function renderRaid(flags) {
     const next = raidState(flags);
     pad.classList.toggle('mounted', !!(flags & 15));
     const scope = byId('scope'), reload = byId('reload'), weapon = byId('weapon');
     scope.setAttribute('aria-pressed', String(next.ads));
     const blade = next.kind === 9;
-    if (flags & 32) byId('jump').textContent = next.intro ? '跳过' : flags & 7 ? '刹车' : '跳跃';
+    if (flags & 32) byId('jump').textContent = next.intro ? '跳过' : jumpLabel(flags);
     scope.textContent = blade ? '重击' : next.ads ? '关镜' : '开镜';
     reload.textContent = next.loading ? '装填中' : '换弹';
     reload.disabled = next.loading || !next.kind || !next.reserve;
@@ -373,6 +377,18 @@
     },
     soloItem(item) { soloItem = item; itemChanged = true; },
     state(flags) {
+      // A separate message preserves the packed raid ammo and menu flags.
+      if (flags === -13 || flags === -14) {
+        const swim = flags === -13;
+        if (swim !== pad.classList.contains('swimming')) {
+          pad.classList.toggle('swimming', swim);
+          byId('jump').textContent = jumpLabel(state);
+          if (!swim) {
+            for (const [id,p] of pointers) if (p.el === byId('dive')) release(id);
+          }
+        }
+        return 1;
+      }
       if (flags === -10 || flags === -11) {
         const available = flags === -10;
         pad.classList.toggle('pickup', available);
@@ -434,7 +450,7 @@
         const ride = byId('ride');
         ride.dataset.code = flags & 4 ? 'KeyC' : flags & 2 ? 'KeyX' : 'KeyF';
         ride.textContent = flags & 7 ? '下车' : '骑车';
-        if (!solo) byId('jump').textContent = flags & 7 ? '刹车' : '跳跃';
+        if (!solo) byId('jump').textContent = jumpLabel(flags);
         byId('bird').textContent = flags & 8 ? '落地' : '鸟瞰';
         byId('pose').textContent = flags & 1 ? '低速' : '下蹲';
         byId('trial').textContent = flags & 16 ? '结束计时' : '计时';

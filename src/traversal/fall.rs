@@ -65,14 +65,19 @@ impl Game {
     }
 
     pub(crate) fn fell(&self) -> bool {
-        self.motion.fatal_fall.is_some()
+        self.motion.fatal_fall.is_some() || self.motion.dive.drowned()
     }
 
     pub(crate) fn fall_animating(&self) -> bool {
-        self.motion.fatal_fall.is_some_and(|t| t < SETTLE)
+        self.motion.fatal_fall.is_some_and(|t| t < SETTLE) || self.motion.dive.animating()
     }
 
     pub(crate) fn step_fall(&mut self, dt: f32) -> bool {
+        if self.motion.dive.settle(dt, self.p) {
+            self.motion.fx.stroke += dt * 3.6;
+            self.time += dt;
+            return true;
+        }
         if let Some(t) = &mut self.motion.fatal_fall
             && *t < SETTLE
         {
@@ -91,11 +96,16 @@ impl Game {
             .unwrap_or_else(|| self.motion.crash.fall_phase());
         let k = if self.calm { 1. } else { ease(t / 0.59) };
         let at = xyz(self.p, self.h + street::ground(self.p));
+        let (distance, height) = match self.motion.spill {
+            Some(spill) if spill.kind == VehicleKind::Car => (6.1, 2.85),
+            Some(_) => (3.75, 2.48),
+            None => (3.05, 1.42),
+        };
         let target = at + Vec3::Y * (0.82 - 0.54 * k);
         let mut offset = Vec3::Y * 1.6;
         let mut reach = 0;
         for angle in [1.2, -1.2, 2.4, -2.4, 0., PI] {
-            let ray = xyz(dir(self.face + angle) * 3.05, 1.42);
+            let ray = xyz(dir(self.face + angle) * distance, height);
             let mut steps = 0;
             for i in 1..=24 {
                 let q = at + ray * (i as f32 / 24.);
@@ -132,10 +142,13 @@ impl Game {
 // Knees flex first, hands catch the upper body, then the arms yield.
 impl Pose {
     pub(crate) fn eye_closure(self) -> f32 {
-        ease((self.fall - 0.27) / 0.14)
+        ease((self.fall - 0.27) / 0.14).max(ease(self.slack * 2.))
     }
 
     pub(super) fn fall_hip(self) -> Vec3 {
+        if let Some(tumble) = self.tumble {
+            return tumble.hip(self.fall);
+        }
         let t = self.fall;
         let bend = ease(t / 0.155);
         let fold = ease((t - 0.12) / 0.33);
@@ -148,6 +161,9 @@ impl Pose {
     }
 
     pub(super) fn fall_rotation(self) -> Quat {
+        if let Some(tumble) = self.tumble {
+            return tumble.rotation(self.fall);
+        }
         let t = self.fall;
         let brace = ease(t / 0.18);
         let tip = ease((t - 0.15) / 0.34);
@@ -157,6 +173,9 @@ impl Pose {
     }
 
     pub(super) fn fall_leg(self, hip: Vec3, side: f32) -> [Vec3; 3] {
+        if let Some(tumble) = self.tumble {
+            return tumble.leg(self.fall, hip, side);
+        }
         let slide = ease((self.fall - 0.125 - side * 0.02) / 0.36);
         let settle = ease((self.fall - 0.43) / 0.27);
         let ankle = vec3(
@@ -170,6 +189,9 @@ impl Pose {
     }
 
     pub(super) fn fall_arm(self, shoulder: Vec3, side: f32) -> [Vec3; 3] {
+        if let Some(tumble) = self.tumble {
+            return tumble.arm(self.fall, shoulder, side);
+        }
         let t = self.fall;
         let brace = ease(t / 0.22);
         let plant = ease((t - 0.18 + 0.018 * side) / 0.17);

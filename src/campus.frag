@@ -349,8 +349,46 @@ vec3 rainReflection(vec3 ray, vec2 wave, float pool){
  float level=1.-smoothstep(.07,.55,abs(P.y-.024));
  return mix(haze,reflected,(.67+.28*pool)*level);
 }
+// Submerged pass. The swimmer, bed and surface share the same distance
+// extinction. Reuse the existing grain texture and phase the light in metres.
+vec3 belowLake(float kind){
+ vec3 delta=P-View.xyz;
+ float d=length(delta);
+ vec3 ray=delta/max(.001,d);
+ float daylight=1.-.17*Flow.z;
+ vec3 fog=vec3(.045,.206,.236);
+ vec2 uv=P.xz+P.y*vec2(.33,.16);
+ vec2 phase=uv*vec2(2.8,3.2)+View.w*vec2(1.1,-.73);
+ float warp=sin(phase.x+.6*sin(phase.y))+sin(phase.y+.73*sin(phase.x));
+ float band=1.-smoothstep(.02,.29,abs(warp));
+ float grain=texture2D(Grain,uv*.14+warp*.008).r;
+ float shafts=.5+.5*sin(1.12*uv.x+.39*uv.y+sin(uv.y*.67+View.w*.22));
+ vec3 color;
+ if(kind>91.5){
+   // Bright overhead window, fading to total internal reflection at the rim.
+   float windowLight=smoothstep(.60,.78,ray.y+.053*warp);
+   color=mix(vec3(.08,.34,.36),vec3(.52,.81,.76),windowLight);
+   color+=vec3(.09,.14,.12)*(band+grain-.36);
+ }else if(kind>90.5){
+   float shadow=1.-.37*exp(-1.6*dot(P.xz-Flow.xy,P.xz-Flow.xy));
+   vec2 slopeUV=vec2(P.x+P.z*.42,P.z-P.y*1.1);
+   float sand=texture2D(Grain,slopeUV*.053).g;
+   color=mix(vec3(.12,.27,.23),vec3(.52,.52,.32),.46*grain+.54*sand);
+   color*=shadow*(.92+.52*band+.16*warp)*(.77+.23*abs(N.y));
+ }else{
+   vec3 n=normalize(N+vec3(.0001));
+   float key=.76+.35*max(dot(n,normalize(vec3(.35,1.,-.22))),0.);
+   float rim=pow(max(0.,1.-abs(dot(n,ray))),3.);
+   color=C.rgb*vec3(.76,1.06,1.07)*(key+.12*band)+vec3(.14,.32,.31)*rim;
+   if(C.g>.9 && C.b>.9 && C.r<.7)color=vec3(.25,.57,.61)+rim*.63;
+ }
+ float light=daylight*(.77+.23*exp(.32*min(P.y,0.)));
+ float haze=smoothstep(0.,4.,d)*(1.-smoothstep(7.,15.,d));
+ return mix(fog,color*light,exp(-max(0.,d-1.65)*vec3(.26,.175,.16)))+haze*vec3(.017,.059,.053)*shafts;
+}
 void main(){
  float t=ST.z;
+ if(Flow.w<0.){ gl_FragColor=vec4(belowLake(t),1.); return; }
  vec3 base=C.rgb;
  if(t>5.5 && t<6.5){
   vec4 leaf=texture2D(Leaves,ST.xy,-.7);

@@ -528,6 +528,19 @@
           return 1;
         } catch { return 0; }
       };
+      // Same device/browser profile as game preferences. Never copy the leaderboard key.
+      env.nanhu_look = value => {
+        const key = 'nanhu.look.v1';
+        try {
+          if (value === -1) {
+            const raw = window.localStorage.getItem(key);
+            return /^[12][0-9]{9}$/.test(raw) && +raw <= 0x7fffffff ? +raw : 0;
+          }
+          if (!Number.isInteger(value) || value < 0x40000000 || value > 0x7fffffff) return 0;
+          window.localStorage.setItem(key, String(value));
+          return 1;
+        } catch { return 0; }
+      };
       env.nanhu_preferences = value => {
         if (value !== -1 && !validSettings(value)) {
           warnSettings('设置格式无效，未保存。');
@@ -695,8 +708,8 @@
       };
       env.nanhu_touch = flags => {
         // Query calls (-3, -4) must not move the FPS widget between frames.
-        if (flags === -1 || flags === -2 || flags === -5 || flags === -6 || flags === -7 || flags === -8 || flags === -9 || flags === -12) {
-          const page = flags === -1 ? 'title' : flags === -6 ? 'workshop' : flags === -7 ? 'about' : flags === -8 ? 'depot' : flags === -9 ? 'library' : flags === -12 ? 'notices' : 'panel';
+        if (flags === -1 || flags === -2 || flags === -5 || flags === -6 || flags === -7 || flags === -8 || flags === -9 || flags === -12 || flags === -15) {
+          const page = flags === -1 ? 'title' : flags === -6 ? 'workshop' : flags === -7 ? 'about' : flags === -8 ? 'depot' : flags === -9 ? 'library' : flags === -12 ? 'notices' : flags === -15 ? 'fitting' : 'panel';
           if (screen.dataset.menuPage !== page) {
             if (page === 'about') {
               screen.setAttribute('aria-description', '关于项目。流年酱（总负责人，打开 GitHub 主页），Blueberry（图书馆攻防），陈(ง •̀_•́)ง（项目反馈策划）。联系 QQ 3510858636。用上下键选择个人主页、项目地址或返回，回车确认。');
@@ -863,14 +876,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1800',
-            'X-App-Version-Name': '1.8.0',
+            'X-App-Version-Code': '1810',
+            'X-App-Version-Name': '1.8.1',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.8.0');
+          updVer = String(u.version_name || '1.8.1');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -878,7 +891,7 @@
           setNotices(data.announcements);
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1800) && updVer) {
+          if ((u.has_update || updCode > 1810) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -1068,8 +1081,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1800',
-          'X-App-Version-Name':'1.8.0',
+          'X-App-Version-Code':'1810',
+          'X-App-Version-Name':'1.8.1',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers

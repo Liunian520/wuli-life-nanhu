@@ -121,6 +121,10 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad .round {position:absolute; border-radius:50%; padding:0; aspect-ratio:1; width:calc(var(--ring)*.53)}
 #pad #jump {right:4%; bottom:8%; background-color:#0e524ee0; border:2px solid #abffeb}
 #pad #jump.active {background:#ffdb8b}
+#pad:not(.swimming) #dive, #pad.swimming :is(#action,#crouch) {display:none}
+#pad #dive {right:calc(5% + var(--ring)*.56); bottom:8%; border:2px solid #95e4ff; background:#104863e0}
+#pad.raid #dive {right:calc(5% + var(--ring)*.46); bottom:4%; width:calc(var(--ring)*.44)}
+#pad #dive.active {background:#a6efff; color:#0b2334}
 #action {right:calc(4% + var(--ring)*.57); bottom:18%}
 #guide {position:absolute; inset:0; display:grid; place-items:center; background:#061521a8}
 #guide>div {width:min(420px,80%); max-height:85%; overflow:auto; overscroll-behavior:contain; touch-action:pan-y; padding:16px 22px; background:#112f40; border-radius:18px; border:1px solid #ffffff40}
@@ -175,6 +179,8 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad:not(.solo) .solo-only, #pad:not(.defense) .defense-only,
 #pad.solo #spells button:not(.solo-only,.defense-only),
 #pad.solo #extras button:not(.solo-only,[data-code="F1"],[data-code="KeyP"],[data-code="F5"],[data-full]),
+#glcanvas[data-menu-page="fitting"] ~ #pad #menu-tools,
+#glcanvas[data-mode="menu"][data-menu-page="fitting"] ~ #fps,
 #glcanvas[data-menu-page="depot"] ~ #pad #menu-tools,
 #glcanvas[data-mode="menu"][data-menu-page="depot"] ~ #fps,
 #pad.solo #panels button:not([data-code="Escape"]) {display:none}

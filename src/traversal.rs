@@ -1,7 +1,10 @@
 //! Contact geometry comes from the same local coordinates as the scene mesh.
 //! The broad 2D footprints are still used for routing and pedestrian AI.
 use super::*;
+pub(crate) mod dive;
 mod fall;
+mod spill;
+pub(crate) use spill::Spill;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Solid {
@@ -186,9 +189,11 @@ pub struct Motion {
     pub hint: &'static str,
     landing: f32,
     fatal_fall: Option<f32>,
+    pub(crate) spill: Option<Spill>,
     pub(crate) crash: incident::crash::Reaction,
     pub(crate) wall_hit: incident::crash::Hit,
     pub water: f32,
+    pub(crate) dive: dive::Dive,
     pub fx: effects::Effects,
 }
 pub(crate) fn ease(u: f32) -> f32 {
@@ -274,6 +279,8 @@ impl Motion {
     pub fn name(&self) -> &'static str {
         if self.climbing() {
             "攀爬"
+        } else if self.dive.submerged() {
+            "潜水"
         } else if self.water >= 0.62 {
             if self.fx.pace > 0.17 {
                 "游泳"
@@ -316,7 +323,7 @@ impl Motion {
         });
         let dry = 1.66 - 0.59 * self.crouch - 1.29 * self.crawl - 0.12 * self.landing - tuck;
         let swim = 0.24 + 0.028 * self.fx.pace * (self.fx.stroke * 2.).sin();
-        dry + (swim - dry) * self.water
+        dry + (swim - dry) * self.water - self.dive.depth
     }
     pub fn camera_hit(&self, p: Vec2, level: f32) -> bool {
         lake::camera_hit(p, level)
@@ -931,12 +938,13 @@ impl Game {
 
 impl Motion {
     pub fn immersion(&self) -> f32 {
-        self.water
-            * (1.247
-                - 0.42 * self.crouch
-                - 0.73 * self.crawl
-                - 0.174 * self.fx.pace
-                - 0.032 * (self.fx.stroke * 2.).sin())
+        self.dive.depth
+            + self.water
+                * (1.247
+                    - 0.42 * self.crouch
+                    - 0.73 * self.crawl
+                    - 0.174 * self.fx.pace
+                    - 0.032 * (self.fx.stroke * 2.).sin())
     }
 }
 impl Game {
@@ -951,7 +959,7 @@ impl Game {
             || self.driving
             || self.bird
             || self.ttl > 0.
-            || (self.motion.water > 0.3 && screen_width() > 922.)
+            || (self.motion.water > 0.3 && (self.can_dive() || screen_width() > 922.))
         {
             return false;
         }
@@ -970,8 +978,15 @@ impl Game {
         true
     }
     pub fn body_pose(&self) -> Ride {
+        if self.motion.dive.submerged() {
+            return Ride::Action(self.motion.dive.pose(&self.motion));
+        }
         if let Some(t) = self.motion.fatal_fall {
-            return Ride::Action(Pose::collapse(t));
+            return Ride::Action(
+                self.motion
+                    .spill
+                    .map_or_else(|| Pose::collapse(t), |s| s.pose(t)),
+            );
         }
         if !self.bike
             && !self.driving
@@ -1094,6 +1109,10 @@ pub enum CastKind {
 #[derive(Clone, Copy, Default)]
 pub struct Pose {
     swim: f32,
+    slope: f32,
+    submerged: bool,
+    struggle: f32,
+    slack: f32,
     stroke: f32,
     pace: f32,
     brace: f32,
@@ -1109,6 +1128,7 @@ pub struct Pose {
     jump: f32,
     land: f32,
     fall: f32,
+    tumble: Option<spill::Tumble>,
     grip: f32,
     pull: f32,
     grab: Vec3,
@@ -1329,6 +1349,9 @@ impl Pose {
             - 0.15 * self.jump
             - 0.3 * self.land
             - self.swim * (0.21 + 1.11 * self.pace)
+            - self.slope * 0.65
+            + self.struggle * (0.56 + 0.12 * self.stroke.sin())
+            - self.slack * 0.48
             + self.brace * 0.28
             + self.load() * 0.07
             - self.follow() * 0.24
@@ -1380,6 +1403,7 @@ impl Pose {
             + 0.91 * self.crawl
             + 0.67 * self.pull
             + self.swim * (0.14 + 0.86 * self.pace)
+            - 0.82 * self.slack
             - self.brace * 0.4;
         street::pose(
             s,
@@ -1388,7 +1412,11 @@ impl Pose {
             world
                 * Quat::from_rotation_y(
                     -self.twist() * 0.68 + self.glance * 0.72
-                        - 1.13 * ease((self.fall - 0.23) / 0.29),
+                        - if self.tumble.is_some() {
+                            0.
+                        } else {
+                            1.13 * ease((self.fall - 0.23) / 0.29)
+                        },
                 )
                 * Quat::from_rotation_x(angle + self.follow() * 0.14)
                 * world.inverse(),
@@ -1396,6 +1424,9 @@ impl Pose {
         );
     }
     // Bend toward a pole while keeping both segments the same length.
+    pub(crate) fn underwater(self) -> bool {
+        self.submerged
+    }
     pub(crate) fn walking_armed(self) -> bool {
         self.firearm
             && self.crouch
@@ -1423,7 +1454,12 @@ impl Pose {
                     .sqrt()
     }
     pub fn leg(self, side: f32, wave: f32, weight: f32) -> [Vec3; 3] {
-        let hip = self.hip() + Vec3::X * side * 0.098;
+        let width = if self.tumble.is_some() {
+            self.rotation() * Vec3::X
+        } else {
+            Vec3::X
+        };
+        let hip = self.hip() + width * side * 0.098;
         if self.fall > 0. {
             return self.fall_leg(hip, side);
         }
@@ -1502,6 +1538,8 @@ impl Pose {
             ankle.z += self.away.y * self.flinch * step * 0.23;
             ankle.y += step * 0.078 * (PI * self.flinch).sin();
         }
+        ankle.y += self.slope * 0.36 + self.struggle * 0.12 * beat;
+        ankle = ankle.lerp(hip + vec3(0.15 * side, -0.38, 0.67), self.slack);
         ankle = hip + (ankle - hip).clamp_length_max(0.79);
         let knee = Self::joint(
             hip,
@@ -1653,6 +1691,27 @@ impl Pose {
             };
             wrist = wrist.lerp(target, k);
         }
+        // Reach and scull upward as air runs low, then let both arms drift.
+        if self.submerged {
+            let forward = 0.5 + 0.5 * a.cos();
+            wrist = shoulder
+                + vec3(
+                    side * (0.14 + 0.29 * (1. - forward)),
+                    0.2 * a.sin() - 0.06,
+                    -0.6 * forward,
+                );
+        }
+        wrist.y -= self.slope * 0.31;
+        wrist = wrist.lerp(
+            shoulder
+                + vec3(
+                    side * (0.3 + 0.12 * a.sin()),
+                    0.14 + 0.41 * a.sin(),
+                    -0.32 + 0.19 * a.cos(),
+                ),
+            self.struggle,
+        );
+        wrist = wrist.lerp(shoulder + vec3(side * 0.26, -0.48, 0.16 * side), self.slack);
         let hand = shoulder + (wrist - shoulder).clamp_length_max(0.615);
         let elbow = Self::joint(
             shoulder,
@@ -1669,20 +1728,18 @@ impl Pose {
     pub fn shoe(self, s: &mut Scene, mark: street::Mark, ankle: Vec3, yaw: f32) {
         let turn = Quat::from_rotation_y(-yaw);
         let pivot = s.origin + turn * ankle;
-        street::pose(
-            s,
-            mark,
-            pivot,
-            turn * Quat::from_rotation_z(ankle.x.signum() * 1.28 * ease((self.fall - 0.4) / 0.32))
+        let rotation = if let Some(tumble) = self.tumble {
+            tumble.shoe(self.fall, ankle)
+        } else {
+            Quat::from_rotation_z(ankle.x.signum() * 1.28 * ease((self.fall - 0.4) / 0.32))
                 * Quat::from_rotation_x(
                     -1.22 * self.crawl
                         - 0.31 * self.jump
                         - 1.41 * self.swim * self.pace
                         - 1.22 * ease((self.fall - 0.15) / 0.34),
                 )
-                * turn.inverse(),
-            Vec3::ZERO,
-        );
+        };
+        street::pose(s, mark, pivot, turn * rotation * turn.inverse(), Vec3::ZERO);
     }
 }
 

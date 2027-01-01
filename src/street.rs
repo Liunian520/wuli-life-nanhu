@@ -1,5 +1,6 @@
 //! Gameplay placements, in local metres. These are estimates, not a site survey.
 use super::*;
+pub(crate) const RAID_RIDE_MULT: f32 = 1.55;
 const RISE: f32 = 0.062;
 const HALF: f32 = 0.265;
 const ROAD: f32 = 0.022;
@@ -1103,7 +1104,7 @@ impl Game {
         };
         self.suspension.rider_input(throttle, braking, v, dt);
         let raid_mult = if self.mode == PlayMode::Invasion {
-            1.55
+            RAID_RIDE_MULT
         } else {
             1.
         };

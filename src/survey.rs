@@ -16,6 +16,11 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
             .map(|i| (format!("{folder}/grip-{i:03}.png"), g.camera(&scene.walls)))
             .collect();
     }
+    if std::env::args().any(|a| a == "--spill") {
+        return (0..15)
+            .map(|i| (format!("{folder}/spill-{i:02}.png"), g.camera(&scene.walls)))
+            .collect();
+    }
     if std::env::args().any(|a| a == "--impact") {
         return (0..180)
             .map(|i| {
@@ -267,6 +272,33 @@ pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
     }
     if std::env::args().any(|a| a == "--impact") {
         return impact_shot(idx, g, scene);
+    }
+    // --survey <dir> --fps --spill: contact, separation, rest on each chassis.
+    if std::env::args().any(|a| a == "--spill") {
+        let group = idx / 3;
+        *g = Game {
+            mode: PlayMode::Daily,
+            p: pt(-381., 87.),
+            health: 2.,
+            first_person: true,
+            bike: group != 4,
+            scooter: group == 3,
+            driving: group == 4,
+            borrowed: (group < 2).then_some(life::parking::Bike {
+                row: 2,
+                slot: if group == 0 { 4 } else { 0 },
+            }),
+            face: 0.,
+            ..Default::default()
+        };
+        (g.atmosphere, g.weather, g.time) = weather_case(9);
+        g.h = traversal::vehicle_ground(g.p);
+        g.motion.grounded = true;
+        g.nearby_solids(scene);
+        let away = [-Vec2::Y, Vec2::Y, Vec2::X, -Vec2::X, -Vec2::Y][group];
+        g.receive_impact(incident::crash::Hit::seated(14.25, away, g.driving));
+        g.step_fall([0., 0.29, 0.85][idx % 3]);
+        return g.camera(&scene.walls);
     }
     // --survey <dir> --fps --fall renders two simulation ticks per 30 fps
     // capture. Use the same landing, joints and cameras as gameplay.

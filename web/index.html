@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="stylesheet" href="./touch.css?v=7">
+<link rel="stylesheet" href="./touch.css?v=8">
 <link rel="icon" href="data:,"><title>武理人生-南湖 · 武汉理工大学</title>
 <style>
 html,body,canvas{width:100%;height:100%;margin:0;overflow:hidden;background:#102336}
@@ -129,6 +129,7 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
     </div>
     <button class="round solo-only" id="crouch" aria-label="按住下蹲" data-code="ControlLeft">下蹲</button>
     <button class="round" id="action" data-code="KeyG">互动</button>
+    <button class="round" id="dive" aria-label="按住下潜" data-code="KeyJ">下潜</button>
     <button class="round" id="jump" data-code="Space">跳跃</button>
     <div id="raid-controls">
       <button id="fire" class="round" data-raid="1">攻击</button>
@@ -203,13 +204,13 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
     <label id="name-heading" for="nickname">修改昵称</label>
     <input id="nickname" type="text" inputmode="text" enterkeyhint="done" autocomplete="off"
            autocapitalize="off" spellcheck="false" aria-describedby="name-hint" placeholder="输入新昵称">
-    <p id="name-hint" role="status">2 至 12 个汉字、字母或数字。两榜共用，每月可改一次。</p>
+    <p id="name-hint" role="status">2 至 12 个汉字、字母或数字。各榜共用，确认后一个月内不能再改。</p>
     <div><button type="button" id="name-cancel">取消</button><button type="submit">确认保存</button></div>
   </form>
 </div>
 <script src="./mq_js_bundle.js?v=34"></script>
 <script src="./touch.js?v=4"></script>
 <script src="./delivery.js?v=3"></script>
-<script src="./controls.js?v=delivery14"></script>
+<script src="./controls.js?v=delivery15"></script>
 </body>
 </html>

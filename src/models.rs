@@ -1,5 +1,7 @@
 use super::*;
 mod grip;
+mod hair;
+use crate::appearance::{Look, Part::*};
 impl Scene {
     pub(crate) fn tailored(&mut self, points: [Vec3; 4], normals: [Vec3; 4], color: u32) {
         self.emit_quad(points, c(color), 10., normals);
@@ -106,10 +108,10 @@ pub use portrait::Walker;
 enum View {
     Walker(Walker, bool, Option<gait::Gait>),
     External(u32),
-    Rappel(f32),
-    FirstPerson,
-    Player(Option<gait::Gait>, bool),
-    Sortie(Option<gait::Gait>, bool),
+    Rappel(f32, Look),
+    FirstPerson(Look),
+    Player(Option<gait::Gait>, bool, Look),
+    Sortie(Option<gait::Gait>, bool, Look),
 }
 pub fn person(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, shirt: u32) {
     body(s, p, y, yaw, walk, ride, View::External(shirt));
@@ -129,13 +131,29 @@ pub(crate) fn player_body(s: &mut Scene, g: &Game, p: Vec2, y: f32, ride: Ride, 
         (g.phase, (g.velocity.length() / 5.).min(1.)),
         ride,
         if g.raid.extracting() && matches!(ride, Ride::Walk | Ride::Ready(_) | Ride::Action(_)) {
-            View::Sortie(stride, close)
+            View::Sortie(stride, close, g.look)
         } else {
-            View::Player(stride, close)
+            View::Player(stride, close, g.look)
         },
     );
 }
-pub(crate) fn rappeller(s: &mut Scene, feet: Vec3, yaw: f32, bend: f32) {
+// Same mesh, gait, articulation and accessories as a campus character.
+// No game simulation, world collision data or dummy Game needed in the menu.
+pub(crate) fn fitting(s: &mut Scene, look: Look, yaw: f32, walking: bool) {
+    let speed = if walking { 2.1 } else { 0. };
+    let phase = s.actor_time * speed * gait::cadence(speed);
+    let gait = gait::Gait::walker(phase, speed / 3.5, s.actor_time);
+    body(
+        s,
+        Vec2::ZERO,
+        0.,
+        yaw,
+        (phase, speed / 5.),
+        Ride::Walk,
+        View::Player(Some(gait), false, look),
+    );
+}
+pub(crate) fn rappeller(s: &mut Scene, feet: Vec3, yaw: f32, bend: f32, look: Look) {
     body(
         s,
         feet.xz(),
@@ -143,17 +161,63 @@ pub(crate) fn rappeller(s: &mut Scene, feet: Vec3, yaw: f32, bend: f32) {
         yaw,
         (0., 0.),
         Ride::Walk,
-        View::Rappel(bend),
+        View::Rappel(bend, look),
     );
 }
+pub(crate) fn scooter_model(s: &mut Scene) {
+    s.cube(0., 0., 0., 0.21, 0.081, 1.27, 0x21272b);
+    for z in [-0.59, 0.59] {
+        let p = vec3(0., -0.027, z);
+        s.rod(
+            p - Vec3::X * 0.054,
+            p + Vec3::X * 0.054,
+            0.165,
+            0.165,
+            0x202224,
+            16,
+        );
+        s.ball(p, vec3(0.07, 0.15, 0.15), 0x4b5257);
+    }
+    s.rod(
+        vec3(0., 0., -0.56),
+        vec3(0., 0.99, -0.45),
+        0.042,
+        0.034,
+        0x334047,
+        12,
+    );
+    s.rod(
+        vec3(-0.355, 0.98, -0.45),
+        vec3(0.355, 0.98, -0.45),
+        0.024,
+        0.024,
+        INK,
+        10,
+    );
+    s.cube(0., 0.97, -0.49, 0.12, 0.12, 0.12, GOLD);
+    s.cube(0., 0.144, 0.64, 0.14, 0.05, 0.045, 0xff4128);
+}
+
 fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, view: View) {
     let close = matches!(
         view,
-        View::FirstPerson | View::Player(_, true) | View::Sortie(_, true)
+        View::FirstPerson(_) | View::Player(_, true, _) | View::Sortie(_, true, _)
     );
-    let student = matches!(view, View::Sortie(..) | View::Rappel(_));
+    let look = match view {
+        View::Player(_, _, l)
+        | View::Sortie(_, _, l)
+        | View::Rappel(_, l)
+        | View::FirstPerson(l) => Some(l),
+        _ => None,
+    };
+    let outfit = look.unwrap_or_default();
+    // Preserve the mission uniform until the player chooses their own outfit.
+    let student = matches!(view, View::Sortie(..) | View::Rappel(..))
+        && [Top, Fabric, Trousers, Bag, Shoes]
+            .iter()
+            .all(|&p| outfit.get(p) == 0);
     let gait = match view {
-        View::Player(stride, _) | View::Sortie(stride, _) => stride,
+        View::Player(stride, ..) | View::Sortie(stride, ..) => stride,
         View::Walker(_, _, Some(walk)) => Some(walk),
         View::Walker(w, _, None) if matches!(ride, Ride::Walk) => Some(gait::Gait::walker(
             walk.0,
@@ -165,7 +229,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let shirt = match view {
         View::External(color) => color,
         View::Walker(w, ..) => w.shirt(),
-        View::Rappel(_) | View::FirstPerson | View::Player(..) | View::Sortie(..) => 0xff673a,
+        View::Rappel(..) | View::FirstPerson(_) | View::Player(..) | View::Sortie(..) => 0xff673a,
     };
     let bike = matches!(
         ride,
@@ -179,7 +243,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let guard = shirt == incident::GUARD || police;
     let hero = shirt == 0xff673a;
     let shirt = match shirt {
-        0xff673a => 0xb45334,
+        0xff673a => outfit.shirt(),
         0xe06352 => 0x763636,
         0xf1c252 => 0xc2ae8e,
         0x2a90a7 => 0x36576a,
@@ -194,12 +258,13 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let teacher = matches!(walker, Some(Walker::Teacher(_)));
     let lecturer = matches!(walker, Some(Walker::Teacher(0)));
     let scarf = matches!(walker, Some(Walker::Teacher(1 | 3 | 4)));
-    let varsity = hero || matches!(walker,Some(Walker::Student(i)) if matches!(i%8,0|2|6));
+    let varsity = (hero && outfit.get(Top) == 0)
+        || matches!(walker,Some(Walker::Student(i)) if matches!(i%8,0|2|6));
     let track = matches!(walker, Some(Walker::Student(64..=68)));
     let trendy = walker.is_some_and(Walker::trendy);
     let feminine = matches!(walker, Some(Walker::Student(i)) if matches!(i % 8, 3 | 5 | 7));
-    let summer =
-        matches!(walker, Some(Walker::Student(i)) if i<200 && (track || matches!(i%7,1|2|4)));
+    let summer = (look.is_some() && outfit.get(Top) == 2)
+        || matches!(walker, Some(Walker::Student(i)) if i<200 && (track || matches!(i%7,1|2|4)));
     let shorts = summer && matches!(walker,Some(Walker::Student(i)) if track || i%3!=0);
     let sleeve = if varsity && !track {
         apparel::IVORY
@@ -209,7 +274,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let pants = if student {
         student::DENIM
     } else if hero {
-        0x2c3e50
+        outfit.pants()
     } else if lecturer {
         0x5c5639
     } else if teacher {
@@ -228,7 +293,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     } else {
         0x343a42
     };
-    let skin = walker.map_or(0xe0aa86, Walker::skin);
+    let skin = walker.map_or(outfit.skin(), Walker::skin);
     let (phase, weight) = if bike { (0., 0.) } else { walk };
     let blend = action.map_or(0., |pose| pose.blend());
     let cycle = walker.map_or(0., Walker::offset) + s.actor_time;
@@ -309,7 +374,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             blend_limb([hip, knee, ankle], pose.leg(side, a, weight))
         });
         let ([hip, knee, ankle], pitch) = gait.map_or(([hip, knee, ankle], 0.), |g| g.leg(side));
-        let (knee, ankle, pitch) = if let View::Rappel(k) = view {
+        let (knee, ankle, pitch) = if let View::Rappel(k, _) = view {
             let knee = hip + vec3(side * 0.082, -0.264 + side * 0.045, -0.29 - side * 0.04);
             let boot = knee + vec3(side * 0.025, -0.385, 0.087 + side * 0.04);
             (
@@ -322,39 +387,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         };
         let (x, lift, tilt) = (ankle.x, ankle.y - 0.122, ankle.z);
         if hero {
-            s.sleeve(
-                hip,
-                knee,
-                &[
-                    (0., 0.11),
-                    (0.19, 0.111),
-                    (0.51, 0.098),
-                    (0.75, 0.088),
-                    (0.876, 0.091),
-                    (0.94, 0.082),
-                    (1.05, 0.084),
-                ],
-                pants,
-                detail,
-            );
-            s.sleeve(
-                knee,
-                ankle,
-                &[
-                    (-0.08, 0.083),
-                    (0.035, 0.086),
-                    (0.11, 0.078),
-                    (0.17, 0.086),
-                    (0.36, 0.089),
-                    (0.69, 0.075),
-                    (0.78, 0.08),
-                    (0.85, 0.066),
-                    (0.91, 0.072),
-                    (0.99, 0.063),
-                ],
-                pants,
-                detail,
-            );
+            apparel::trousers(s, hip, knee, ankle, pants);
             s.rod(
                 hip + Vec3::X * side * 0.106,
                 knee + Vec3::X * side * 0.083,
@@ -397,11 +430,13 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             s.rod(hip, knee, 0.108, 0.078, pants, detail);
             s.rod(knee, ankle, 0.079, 0.055, pants, detail);
         }
-        s.ball(
-            knee,
-            vec3(0.078, 0.086, 0.083),
-            if shorts { skin } else { pants },
-        );
+        if !hero {
+            s.ball(
+                knee,
+                vec3(0.078, 0.086, 0.083),
+                if shorts { skin } else { pants },
+            );
+        }
 
         let hem = ankle.lerp(knee, 0.08);
         if lecturer {
@@ -427,6 +462,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 0x241912
             } else if teacher {
                 0x463530
+            } else if let Some(style) = look {
+                Shoes.palette()[style.get(Shoes)]
             } else {
                 0xc9c6b9
             };
@@ -505,7 +542,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
                 Vec3::ZERO,
             );
         }
-        if close && (bike || student) {
+        if close && (bike || student && !action.is_some_and(|p| p.underwater())) {
             continue;
         }
         let run_k = ((weight - 0.35).max(0.) / 0.65).clamp(0., 1.);
@@ -562,7 +599,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         let [shoulder, elbow, hand] = gait
             .filter(|_| !holding)
             .map_or([shoulder, elbow, hand], |g| g.arm(side));
-        let (elbow, hand) = if matches!(view, View::Rappel(_)) {
+        let (elbow, hand) = if matches!(view, View::Rappel(..)) {
             if side > 0. {
                 (vec3(0.344, 1.61, -0.236), vec3(0.14, 1.785, -0.295))
             } else {
@@ -574,6 +611,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         let wrist = hand.lerp(elbow, 0.20);
         if student {
             student::arm(s, side, shoulder, elbow, wrist, hand);
+        } else if look.is_some() {
+            apparel::swing_arm(s, outfit, shoulder, elbow, wrist, hand);
         } else if summer {
             let edge = shoulder.lerp(elbow, 0.62);
             s.rod(shoulder, edge, 0.102, 0.092, sleeve, detail);
@@ -763,37 +802,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         return;
     }
     if matches!(ride, Ride::Scooter | Ride::ScooterAction(_)) {
-        s.cube(0., 0., 0., 0.21, 0.081, 1.27, 0x21272b);
-        for z in [-0.59, 0.59] {
-            let p = vec3(0., -0.027, z);
-            s.rod(
-                p - Vec3::X * 0.054,
-                p + Vec3::X * 0.054,
-                0.165,
-                0.165,
-                0x202224,
-                16,
-            );
-            s.ball(p, vec3(0.07, 0.15, 0.15), 0x4b5257);
-        }
-        s.rod(
-            vec3(0., 0., -0.56),
-            vec3(0., 0.99, -0.45),
-            0.042,
-            0.034,
-            0x334047,
-            12,
-        );
-        s.rod(
-            vec3(-0.355, 0.98, -0.45),
-            vec3(0.355, 0.98, -0.45),
-            0.024,
-            0.024,
-            INK,
-            10,
-        );
-        s.cube(0., 0.97, -0.49, 0.12, 0.12, 0.12, GOLD);
-        s.cube(0., 0.144, 0.64, 0.14, 0.05, 0.045, 0xff4128);
+        scooter_model(s);
     }
     let torso = street::mark(s);
     s.origin += Quat::from_rotation_y(-yaw) * vec3(sway, bob, 0.);
@@ -802,7 +811,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         * weight
         * if gait.is_some() { 0. } else { 1. - blend }
         * if teacher { 0.052 } else { 0.141 };
-    if hero && !student {
+    if hero && !student && varsity {
         s.loft(
             0.,
             &[
@@ -884,6 +893,8 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         portrait::military_uniform(s, shirt, near);
     } else if teacher {
         portrait::jacket(s, shirt, near, scarf);
+    } else if !student && let Some(style) = look {
+        apparel::top(s, style, detail);
     } else if !guard && !student {
         if near && (varsity || track) {
             apparel::jersey(s, shirt, hero);
@@ -911,7 +922,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         walker,
         skin,
         near,
-        hero,
+        look,
         guard || shirt == 0x36576a || matches!(ride, Ride::EBike(..)),
         action.map_or(0., traversal::Pose::eye_closure),
     );
@@ -1012,6 +1023,10 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         s.cube(0., 1.72, -0.191, 0.04, 0.042, 0.011, 0xe8cb86);
     } else if student {
         student::pack(s, gait);
+    } else if let Some(style) = look {
+        if let Some(bag) = style.bag() {
+            backpack(s, true, detail, bag, gait);
+        }
     } else if !teacher && !long_hair && !track {
         let bag = if hero {
             0x163955
@@ -1044,6 +1059,33 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
 }
 fn backpack(s: &mut Scene, hero: bool, detail: i32, bag: u32, gait: Option<gait::Gait>) {
     for a in [-1., 1.] {
+        if hero {
+            // Wrap the harness continuously around the clavicle and chest.
+            let anchor = vec3(a * 0.145, 1.214, -0.139);
+            student::ribbon(
+                s,
+                &[
+                    vec3(a * 0.118, 1.384, 0.146),
+                    vec3(a * 0.142, 1.461, 0.067),
+                    vec3(a * 0.146, 1.476, -0.029),
+                    vec3(a * 0.145, 1.456, -0.098),
+                    vec3(a * 0.139, 1.395, -0.147),
+                    vec3(a * 0.136, 1.32, -0.15),
+                    anchor,
+                    vec3(a * 0.155, 1.137, -0.11),
+                    vec3(a * 0.178, 1.071, -0.066),
+                    vec3(a * 0.19, 1.055, 0.05),
+                    vec3(a * 0.135, 1.029, 0.185),
+                ],
+                Vec3::X * 0.026,
+                0.01,
+                bag,
+                dim_hex(bag, 0.56),
+            );
+            s.cube(anchor.x, anchor.y, -0.152, 0.054, 0.028, 0.009, 0x324051);
+            s.cube(anchor.x, anchor.y, -0.158, 0.034, 0.009, 0.004, 0xc5bc9b);
+            continue;
+        }
         s.rod(
             vec3(a * 0.137, 1.422, 0.14),
             vec3(a * 0.15, 1.455, -0.072),
@@ -1083,7 +1125,11 @@ fn backpack(s: &mut Scene, hero: bool, detail: i32, bag: u32, gait: Option<gait:
             (1.167, 0.25, 0.137, 0.068),
             (1.193, 0.241, 0.124, 0.045),
         ],
-        if hero { 0x295675 } else { dim_hex(bag, 0.87) },
+        if hero && bag == 0x163955 {
+            0x295675
+        } else {
+            dim_hex(bag, 0.87)
+        },
         detail,
     );
     if hero {
@@ -1221,7 +1267,7 @@ pub fn handlebars(s: &mut Scene, g: &Game) {
         g.face,
         (0., 0.),
         ride,
-        View::FirstPerson,
+        View::FirstPerson(g.look),
     );
     if bars == ebike::Bars::Board {
         board(s, g);

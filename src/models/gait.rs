@@ -287,6 +287,11 @@ impl Gait {
             + 0.54 * self.run
             + (0.58 + 0.30 * self.run) * trail
             + 0.067 * rest;
+        // The wrist changes direction a little after the elbow. Keep the arm
+        // softly flexed even at full backswing. IK grips exit above unchanged.
+        let follow = (self.phase - 0.66).cos() * drive;
+        let lower = lower + 0.073 * follow + 0.032 * self.relax;
+        let lower = upper + (lower - upper).clamp(0.17, 1.83);
         let (upper, lower) = if self.pedestrian {
             (
                 -0.13 + 0.335 * lead + 0.036 * rest,
@@ -318,7 +323,7 @@ impl Gait {
 
     pub(super) fn curl(self, side: f32) -> f32 {
         let swing = side * self.moving * (self.phase - 0.48).sin();
-        0.21 + 0.12 * self.moving + 0.48 * self.run + 0.085 * swing
+        0.21 + 0.12 * self.moving + 0.48 * self.run + 0.085 * swing + 0.047 * side * self.relax
     }
 
     pub(super) fn pack(self, s: &mut Scene, mark: street::Mark) {

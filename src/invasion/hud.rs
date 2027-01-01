@@ -211,6 +211,8 @@ impl Raid {
         let win = self.outcome == Result::Won;
         let (title, accent) = if win {
             ("防卫胜利", overlay::SUN)
+        } else if self.fatal_dive {
+            ("溺亡，生命耗尽", overlay::CORAL)
         } else if self.fatal_crash {
             ("碰撞，生命耗尽", overlay::CORAL)
         } else if self.fatal_fall {

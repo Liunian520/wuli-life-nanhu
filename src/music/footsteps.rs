@@ -41,9 +41,13 @@ fn blocked(g: &Game) -> bool {
 pub(super) fn should_open(g: &Game, paused: bool) -> bool {
     let m = &g.motion;
     !paused
-        && !blocked(g)
-        && (m.foot_cue.is_some()
-            || (m.grounded && !m.climbing() && m.stance != Stance::Crawl && m.step_speed >= 0.3))
+        && (!g.map && m.dive.cue.is_some()
+            || !blocked(g)
+                && (m.foot_cue.is_some()
+                    || (m.grounded
+                        && !m.climbing()
+                        && m.stance != Stance::Crawl
+                        && m.step_speed >= 0.3)))
 }
 
 impl Tracker {
@@ -88,6 +92,16 @@ impl Tracker {
         // Consume before any return: closing the map or unmuting cannot
         // replay an impact. A landing replaces the stride on that frame.
         let cue = g.motion.foot_cue.take();
+        // On the fatal tick the combat result already exists. Play the last
+        // exhalation once, even though ordinary strides are now blocked.
+        if let Some(cue) = g.motion.dive.cue.take() {
+            self.reset_beats();
+            if !g.map && gain > 0. {
+                self.sequence = self.sequence.wrapping_add(1);
+                return Some(voice::breath(cue, gain.min(0.54), self.sequence));
+            }
+            return None;
+        }
         if self.mode != Some(g.mode) {
             self.mode = Some(g.mode);
             self.reset_beats();
@@ -121,16 +135,18 @@ impl Tracker {
             surface::probe(scene, p, h, (g.weather_level() - 1.).max(0.))
         };
         self.sequence = self.sequence.wrapping_add(1);
-        Some(
-            voice::Voice {
-                floor,
-                wet,
-                depth,
-                crouch: g.motion.stance == Stance::Squat,
-                serial: self.sequence,
-            }
-            .render(action, gain.min(0.54)),
-        )
+        let mut samples = voice::Voice {
+            floor,
+            wet,
+            depth,
+            crouch: g.motion.stance == Stance::Squat,
+            serial: self.sequence,
+        }
+        .render(action, gain.min(0.54));
+        if g.motion.dive.submerged() {
+            voice::damp(&mut samples, 0.11);
+        }
+        Some(samples)
     }
 }
 
@@ -309,6 +325,28 @@ mod tests {
             return;
         }
         panic!("missing landing");
+    }
+
+    #[test]
+    fn breath_events_are_consumed_once_even_when_muted_or_on_the_result_frame() {
+        use crate::traversal::dive::Breath;
+        let mut tracker = Tracker::default();
+        let mut g = Game::default();
+        g.motion.dive.cue = Some(Breath::Enter);
+        assert!(!should_open(&g, true) && should_open(&g, false));
+        assert!(step(&mut g, &mut tracker, 0.).is_none());
+        assert!(step(&mut g, &mut tracker, 0.26).is_none());
+        g.map = true;
+        g.motion.dive.cue = Some(Breath::Warning);
+        assert!(step(&mut g, &mut tracker, 0.26).is_none());
+        g.map = false;
+        assert!(step(&mut g, &mut tracker, 0.26).is_none());
+        g.start_invasion(0);
+        assert!(g.raid.drowning_damage(100.));
+        g.motion.dive.cue = Some(Breath::Last);
+        assert!(should_open(&g, false));
+        assert!(step(&mut g, &mut tracker, 0.26).is_some());
+        assert!(step(&mut g, &mut tracker, 0.26).is_none());
     }
 
     #[test]

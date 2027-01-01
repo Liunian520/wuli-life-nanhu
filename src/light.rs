@@ -558,6 +558,21 @@ impl Light {
     }
     pub fn render(&self, cam: &Camera3D, g: &Game, scene: &Scene) {
         let source = sun(g.atmosphere).extend(if g.lite { 0. } else { 1. });
+        if g.motion.dive.submerged() && cam.position.y < 0. {
+            let mut moving = self.actor_scene.borrow_mut();
+            moving.reset_render(g.time);
+            g.underwater_scene(&mut moving, cam);
+            gl_use_material(&self.material);
+            self.material
+                .set_uniform("View", cam.position.extend(g.time));
+            self.material.set_uniform("DepthRow", depth_row(cam));
+            self.material.set_uniform("Sun", source);
+            self.material
+                .set_uniform("Flow", vec4(g.p.x, g.p.y, g.weather_level(), -1.));
+            moving.draw();
+            gl_use_default_material();
+            return;
+        }
         let (key, slope) = projection_key(g.atmosphere, g.weather);
         if self.shadow_key.get() != key {
             bake_height(scene, &self.shadow, &self.caster, &self.contacts, slope);

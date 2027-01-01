@@ -786,7 +786,7 @@ impl LeaderboardClient {
                         self.display_name = name;
                         self.next_change = next;
                         self.reload();
-                        self.banner(true, "昵称已保存，两张榜单同步更新");
+                        self.banner(true, "昵称已保存，各榜单同步更新");
                     }
                     Err(e) => self.banner(false, e),
                 }
