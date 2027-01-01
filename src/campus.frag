@@ -184,7 +184,7 @@ vec2 rainAccess(){
 vec2 shadowLight(float dist){
  // Rain uses the *vertical* roof mask. Do not soften its watershed or
  // misinterpret a covered floor as a directional contact shadow.
- if(Weather>1.5)return rainAccess();
+ if(Weather>1.)return rainAccess();
  vec2 st=lightUv*2048.-.5;
  vec2 p=floor(st+.5);
  vec2 delta=st-p;
@@ -236,12 +236,14 @@ vec3 sky(vec3 ray){
  float cloud=smoothstep(.46,.69,f)*smoothstep(.02,.16,ray.y);
  vec3 vapour=mix(cloud_col,zenith,.23*smoothstep(.52,.78,f)*(1.-a));
  // The reflected sun follows the same cloud-attenuated disc as the dome.
- if(Weather>.5){
-    float rain=Weather-1.;
+ if(Weather>0.){
+    float rain=max(0.,Weather-1.);
     vec3 edge=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),rain);
     vec3 top=mix(vec3(.57,.66,.76),vec3(.32,.41,.52),rain);
     vec3 clouded=mix(edge,top+.26*(f-.37),smoothstep(-.04,.55,ray.y));
-    return clouded+sun_col*(.04+.16*pow(a,4.))*(1.-.45*rain);
+    clouded+=sun_col*(.04+.16*pow(a,4.))*(1.-.45*rain);
+    if(Weather>=1.)return clouded;
+    return mix(mix(hue,vapour,.84*cloud)+sun_col*solarHalo(a,1.-.64*cloud,sun_col),clouded,Weather);
  }
  return mix(hue,vapour,.84*cloud)+sun_col*solarHalo(a,1.-.64*cloud,sun_col);
 }
@@ -523,8 +525,8 @@ void main(){
     float c=sin(across.y*13.+4.*a+clock*2.7+sin(p.x*2.2+clock));
     vec2 slope=vec2(.11*a-.16*b,.25*a+.21*b+.014*c)*(.24+.76*fade);
     vec3 ripples=vec3(0.);
-    if(Weather>1.5 && shade>.5){
-      ripples=shower(p,dist,footprint);
+    if(Weather>1. && shade>.5){
+      ripples=shower(p,dist,footprint)*(Weather-1.);
       slope+=ripples.xy*.144;
     }
     vec2 r=p-Player.xy;
@@ -568,7 +570,7 @@ void main(){
     // The wind ripple normal already moves the sun path. Blur the
     // smallest crests at distance, preserving the broader reflection.
     float sheen=.24*pow(sun,98.)+mix(.63,1.8,fade)*pow(sun,mix(320.,870.,fade));
-    base+=glint*sheen*shade*(Weather>.5?.055:1.);
+    base+=glint*sheen*shade*mix(1.,.055,min(Weather,1.));
     base+=vec3(.60,.78,.86)*ripples.z*.25;
     base+=vec3(.74,.89,.94)*(.045*a+.064*b+.106*crest+.013*c)*fade;
     base=mix(base,vec3(.83,.948,.94),clamp(foam*(.6+grain),0.,.89));
@@ -782,10 +784,10 @@ void main(){
  float wet=0.;
  float pool=0.;
  vec3 drops=vec3(0.);
- if(Weather>1.5 && norm.y>.87 && (road || stone) && shade>.01){
+ if(Weather>1. && norm.y>.87 && (road || stone) && shade>.01){
     // Rain darkens porous paving. Only low patches take a smooth film;
     // retain the joints and keep grass, vertical walls and covered floors dry.
-    wet=shade*smoothstep(.87,.993,norm.y);
+    wet=(Weather-1.)*shade*smoothstep(.87,.993,norm.y);
     float relief=.64*texture2D(Grain,p*.026).g+.36*(.5+broad)+.046*grain;
     pool=smoothstep(.50,.62,relief)*(1.-recess*.74);
     drops=shower(p,dist,footprint)*wet;
@@ -816,7 +818,7 @@ void main(){
       // Project the receiver as well as the caster on sloped terrain.
       float texel=2.*radius/1024.;
       vec2 origin=floor(Player.xy/texel+.5)*texel;
-      vec2 coord=(p-origin-P.y*(Weather>1.5?vec2(0.):Sun.xz))/(2.*radius)+.5;
+      vec2 coord=(p-origin-P.y*(Weather>1.?vec2(0.):Sun.xz))/(2.*radius)+.5;
       float silhouette=texture2D(Dynamic,coord).r;
       if(dist<40.){
         vec2 d=vec2(.84,.32)/1024.;
@@ -858,16 +860,17 @@ void main(){
  if(Mood>2.5){
     cool=vec3(.605,.696,.81);key=vec3(.666,.635,.567);warm=vec3(1.,.988,.95);
  }
- if(Weather>.5){
-    float rain=Weather-1.;
+ if(Weather>0.){
+    float rain=max(0.,Weather-1.);
     vec3 skyFill=mix(vec3(.772,.821,.888),vec3(.594,.687,.766),rain);
     // Warm low-angle light still filters through a grey cloud deck.
     vec3 tint=Mood<.5?vec3(.072,.002,-.036):(Mood<1.5?vec3(.035,.008,-.021):
               (Mood<2.5?vec3(.052,.013,.014):vec3(-.008,.02,.042)));
-    cool=mix(skyFill,cool,.18)+tint;
-    key*=mix(.42,.26,rain);
-    warm=mix(warm,skyFill,.71);
-    shade=mix(.42,1.,shade);
+    float cover=min(Weather,1.);
+    cool=mix(cool,mix(skyFill,cool,.18)+tint,cover);
+    key*=mix(1.,mix(.42,.26,rain),cover);
+    warm=mix(warm,skyFill,.71*cover);
+    shade=mix(shade,mix(.42,1.,shade),cover);
  }
  // Separate cool sky irradiance from the warmer ground return.
  vec3 bounce=mix(Look.groundFill*vec3(.488,.428,.381),Look.skyFill*cool,.24+.76*skyWeight);
@@ -875,7 +878,7 @@ void main(){
  float direct=max(0.,facing);
  if(leaf){
     direct=.32+.53*abs(facing);
-    base+=base*vec3(.43,.29,.06)*(Weather>.5?.2:1.)*shade*max(-facing,0.)*max(dot(ray,sunlight),0.);
+    base+=base*vec3(.43,.29,.06)*mix(1.,.2,min(Weather,1.))*shade*max(-facing,0.)*max(dot(ray,sunlight),0.);
  }
  vec3 light=bounce+key*shade*direct;
  if(glass || (t>3.5 && t<4.5))light=mix(light,vec3(1.),.56);
@@ -883,7 +886,7 @@ void main(){
  if(cloth){
     // Grazing cloth fibres catch skylight even on dark clothing. The
     // warm component faces the sun and disappears in cast shadow.
-    vec3 rim=mix(cool,warm,shade*direct*(Weather>.5?.2:.76));
+    vec3 rim=mix(cool,warm,shade*direct*mix(.76,.2,min(Weather,1.)));
     result+=Look.rim*rim*fres*(.25+.75*skyWeight)*(.78+.62*base);
  }else if(glass || paneMask>.001){
     vec3 bounceRay=reflect(ray,norm);
@@ -892,11 +895,11 @@ void main(){
     float band=smoothstep(-.16,.38,bounceRay.y);
     vec3 env=mix(vec3(.12,.164,.15),cool*1.12,band);
     result=mix(result,env,mask*(.057+.30*fres)*(.57+.43*shade));
-    result+=warm*mask*shade*direct*(Weather>.5?.145:1.)*(.14*pow(spec,63.)+.68*pow(spec,344.));
+    result+=warm*mask*shade*direct*mix(1.,.145,min(Weather,1.))*(.14*pow(spec,63.)+.68*pow(spec,344.));
  }
  if(hard && (Sun.w>.5 || silver || enamel)){
     float amount=silver?.88:(enamel?.64*(1.-paneMask):(road?.34:.49));
-    result=finishLight(result,base,norm,ray,sunlight,warm,cool,shade*(1.-paneMask)*(Weather>.5?.25:1.),rough,metal,amount);
+    result=finishLight(result,base,norm,ray,sunlight,warm,cool,shade*(1.-paneMask)*mix(1.,.25,min(Weather,1.)),rough,metal,amount);
  }
  if(wet>.01){
     vec3 reflection=rainReflection(reflect(ray,norm),drops.xy,pool);

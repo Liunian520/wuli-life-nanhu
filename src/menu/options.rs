@@ -90,13 +90,7 @@ unsafe extern "C" {
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn path() -> Option<std::path::PathBuf> {
-    let root = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|p| std::path::PathBuf::from(p).join(".local/share"))
-        })?;
-    Some(root.join("Nanhu").join("settings-v1.txt"))
+    crate::persistence::data_path("settings-v1.txt")
 }
 fn load() -> Option<Options> {
     #[cfg(target_arch = "wasm32")]
@@ -204,7 +198,10 @@ impl Menu {
                 o.fps_index =
                     (o.fps_index as i8 + delta).rem_euclid(frame_pacing::CAPS.len() as i8) as u8
             }
-            8 => o = self.defaults,
+            8 => {
+                o = self.defaults;
+                g.restore_sky();
+            }
             _ => return,
         }
         o.apply(g, controls, music);

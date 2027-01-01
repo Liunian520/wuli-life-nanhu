@@ -51,7 +51,7 @@ vec3 displayColor(vec3 color) {
 // lost to per-channel compression while retaining headroom in the sun.
 vec3 displaySky(vec3 c,float hour,float weather) {
     float dusk=1.-step(.5,hour);
-    float clear=1.-step(.5,weather);
+    float clear=1.-min(1.,weather);
     vec3 converted=displayColor(c*(1.+clear*(.055+.11*dusk)));
     vec3 chroma=c-luminance709(c);
     vec3 mapped=converted-luminance709(converted);
@@ -78,9 +78,10 @@ float solarHalo(float alignment,float transmission,vec3 tint) {
 // Thin out low haze above the canopy and retain visibility on the aerial map.
 float airFog(float dist,float eyeY,float surfaceY,float weather) {
     float range=dist*mix(1.,.27,smoothstep(18.,200.,eyeY));
-    float density=weather<.5 ? Look.fogDensity.x : mix(Look.fogDensity.y,Look.fogDensity.z,weather-1.);
+    float density=mix(Look.fogDensity.x,Look.fogDensity.y,min(weather,1.));
+    density=mix(density,Look.fogDensity.z,max(weather-1.,0.));
     float thickness=1.-.36*smoothstep(4.,54.,.5*(max(eyeY,0.)+max(surfaceY,0.)));
-    float depth=range*(density+range*(weather<.5?.00000265:.000004));
+    float depth=range*(density+range*mix(.00000265,.000004,min(weather,1.)));
     return 1.-exp(-depth*thickness);
 }
 vec3 airColor(float hour,float weather,float sunCos) {
@@ -88,10 +89,11 @@ vec3 airColor(float hour,float weather,float sunCos) {
                 : (hour<2.5 ? vec3(.985,.863,.795) : vec3(.77,.885,.968)));
     vec3 light=hour<.5 ? vec3(1.,.765,.521) : (hour<1.5 ? vec3(1.,.954,.87)
                 : (hour<2.5 ? vec3(1.,.842,.79) : vec3(1.,.988,.95)));
-    if(weather>.5){
-        haze=mix(vec3(.84,.876,.9),vec3(.65,.73,.775),weather-1.);
-        if(hour<.5 || (hour>1.5 && hour<2.5)) haze+=vec3(.07,.018,-.024);
+    if(weather>0.){
+        vec3 clouds=mix(vec3(.84,.876,.9),vec3(.65,.73,.775),max(weather-1.,0.));
+        if(hour<.5 || (hour>1.5 && hour<2.5)) clouds+=vec3(.07,.018,-.024);
+        haze=mix(haze,clouds,min(weather,1.));
     }
     float a=max(sunCos,0.);
-    return mix(haze,light,(weather>.5?.075:.24)*a*a*a*a*a);
+    return mix(haze,light,mix(.24,.075,min(weather,1.))*a*a*a*a*a);
 }

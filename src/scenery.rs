@@ -112,20 +112,19 @@ void main() {
         col*=mix(vec3(1.06,.96,.88),vec3(.96,.95,1.05),h);
         rim=vec3(1.,.73,.41);
     }
-    if (Weather>.5) {
-        float rain=Weather-1.;
+    // Cover the sun before the shower and bring it back as the clouds break.
+    if (Weather<1.) col+=rim*solarHalo(a,1.-bank*.74,rim);
+    if (Weather>0.) {
+        float rain=max(0.,Weather-1.);
         float strata=clamp(.52+(optical-.50)*2.34,.0,1.);
         vec3 horizon=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),rain);
         vec3 low=mix(vec3(.45,.54,.655),vec3(.22,.31,.405),rain);
         vec3 high=mix(vec3(.92,.95,.96),vec3(.646,.724,.782),rain);
         vec3 ceiling=mix(low,high,strata);
-        col=mix(horizon,ceiling,smoothstep(-.04,.42,d.y));
-        col+=rim*(.05+.20*pow(a,4.))*(1.-.43*rain);
-        col+=vec3(.07,.018,-.024)*(1.-h)*(morning+1.-step(.5,Mood));
-    } else {
-        // Cloud opacity gates the emitter before bloom, so bright
-        // cloud edges never generate an unrelated second halo.
-        col+=rim*solarHalo(a,1.-bank*.74,rim);
+        vec3 clouded=mix(horizon,ceiling,smoothstep(-.04,.42,d.y));
+        clouded+=rim*(.05+.20*pow(a,4.))*(1.-.43*rain);
+        clouded+=vec3(.07,.018,-.024)*(1.-h)*(morning+1.-step(.5,Mood));
+        col=mix(col,clouded,min(Weather,1.));
     }
     // Stable one-code-value dither on broad gradients. No temporal noise.
     float noise=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
@@ -195,9 +194,10 @@ void main() {
     vec3 cool_s = Mood < 0.5 ? vec3(0.56, 0.54, 0.68) : (Mood < 1.5 ? vec3(0.54, 0.63, 0.76) : vec3(0.62, 0.58, 0.70));
     vec3 warm_s = Mood < 0.5 ? vec3(1.16, 0.98, 0.84) : (Mood < 1.5 ? vec3(1.09, 1.05, 0.99) : vec3(1.10, 1.00, 0.98));
     if(Mood>2.5){cool_s=vec3(.60,.69,.79); warm_s=vec3(1.11,1.105,1.07);}
-    if(Weather>.5){
-        cool_s=mix(vec3(.67,.73,.79),vec3(.48,.58,.65),Weather-1.);
-        warm_s=mix(vec3(.996,1.,1.),vec3(.795,.86,.885),Weather-1.);
+    if(Weather>0.){
+        float rain=max(Weather-1.,0.);
+        cool_s=mix(cool_s,mix(vec3(.67,.73,.79),vec3(.48,.58,.65),rain),min(Weather,1.));
+        warm_s=mix(warm_s,mix(vec3(.996,1.,1.),vec3(.795,.86,.885),rain),min(Weather,1.));
     }
     vec3 light = mix(cool_s*Look.skyFill, warm_s*Look.key, shade);
     vec3 result = base * light;
@@ -248,9 +248,10 @@ void main() {
     vec3 cool_s = Mood < 0.5 ? vec3(0.56, 0.54, 0.68) : (Mood < 1.5 ? vec3(0.54, 0.63, 0.76) : vec3(0.62, 0.58, 0.70));
     vec3 warm_s = Mood < 0.5 ? vec3(1.16, 0.98, 0.84) : (Mood < 1.5 ? vec3(1.09, 1.05, 0.99) : vec3(1.10, 1.00, 0.98));
     if(Mood>2.5){cool_s=vec3(.60,.69,.79); warm_s=vec3(1.11,1.105,1.07);}
-    if(Weather>.5){
-        cool_s=mix(vec3(.67,.73,.79),vec3(.48,.58,.65),Weather-1.);
-        warm_s=mix(vec3(.996,1.,1.),vec3(.795,.86,.885),Weather-1.);
+    if(Weather>0.){
+        float rain=max(Weather-1.,0.);
+        cool_s=mix(cool_s,mix(vec3(.67,.73,.79),vec3(.48,.58,.65),rain),min(Weather,1.));
+        warm_s=mix(warm_s,mix(vec3(.996,1.,1.),vec3(.795,.86,.885),rain),min(Weather,1.));
     }
     vec3 light = mix(cool_s, warm_s, 0.84);
     vec3 result = t.rgb * v_col.rgb * light;
@@ -1495,7 +1496,7 @@ impl SceneryAssets {
         self.sky_mat
             .set_uniform("Sun", crate::light::sun(atmosphere));
         self.sky_mat.set_uniform("Mood", atmosphere as f32);
-        self.sky_mat.set_uniform("Weather", g.weather.shader());
+        self.sky_mat.set_uniform("Weather", g.weather_level());
         self.sky_mat.set_uniform("Thermal", thermal);
         self.sky_mat.set_uniform("CamPos", cam.position);
         draw_mesh(&self.sky_mesh);
@@ -1522,7 +1523,7 @@ impl SceneryAssets {
         self.cutout_mat
             .set_uniform("Sun", crate::light::sun(atmosphere));
         self.cutout_mat.set_uniform("Mood", mood);
-        self.cutout_mat.set_uniform("Weather", g.weather.shader());
+        self.cutout_mat.set_uniform("Weather", g.weather_level());
         self.cutout_mat.set_uniform("View", view);
         self.cutout_mat.set_uniform("Thermal", thermal);
         self.cutout_mat.set_uniform("Heat", 0.0_f32);
@@ -1563,7 +1564,7 @@ impl SceneryAssets {
         self.blend_mat
             .set_uniform("Sun", crate::light::sun(atmosphere));
         self.blend_mat.set_uniform("Lamp", 0.0_f32);
-        self.blend_mat.set_uniform("Weather", g.weather.shader());
+        self.blend_mat.set_uniform("Weather", g.weather_level());
         self.blend_mat.set_uniform("View", view);
         self.blend_mat.set_uniform("Thermal", thermal);
         self.blend_mat.set_uniform("Heat", 0.56_f32);

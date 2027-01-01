@@ -826,8 +826,8 @@ impl Menu {
                 5 => "轻柔模式只减弱镜头晃动，保留车轮和悬挂反馈",
                 6 => "流畅模式关闭动态阴影、水面倒影和实时后视镜",
                 7 => "左右切换 91 / 78 / 67 / 13 FPS，不改变画质",
-                8 | 9 if touch => "点按切换时段或天气，本次游戏有效",
-                8 | 9 => "Shift+F4 切换时段    F8 切换天气    本次游戏有效",
+                8 | 9 if touch => "点按切换，选自动可恢复天气或时段变化",
+                8 | 9 => "Shift+F4 时段    F8 天气    选自动恢复变化",
                 10 => "查看操作说明",
                 11 => "恢复初始设置，保留校园徽章和挑战纪录",
                 _ => "设置自动保存到本机",
@@ -840,8 +840,27 @@ impl Menu {
         };
         l.plate(Rect::new(0., 628., 480., 26.), accent);
         l.fit(font, hint, pt(14., 647.), l.body() - 1., 454., accent);
-        self.button(l, font, 8, &format!("时段    {}", g.hour_label()), None);
-        self.button(l, font, 9, &format!("天气    {}", g.weather.label()), None);
+        let mode = |weather| {
+            if g.automatic(weather) {
+                "自动 / "
+            } else {
+                ""
+            }
+        };
+        self.button(
+            l,
+            font,
+            8,
+            &format!("时段  {}{}", mode(false), g.hour_label()),
+            None,
+        );
+        self.button(
+            l,
+            font,
+            9,
+            &format!("天气  {}{}", mode(true), g.weather.label()),
+            None,
+        );
         self.button(l, font, 10, "操作指南", None);
         self.button(l, font, 11, "恢复默认", None);
         self.button(l, font, 12, "返回", None);

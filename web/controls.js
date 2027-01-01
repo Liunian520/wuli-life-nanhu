@@ -515,6 +515,19 @@
       }
       const journal = typeof window.crypto?.randomUUID === 'function';
       if (journal) flush();
+      // A separate, optional cursor. No changes to progress or synchronized preferences.
+      env.nanhu_sky_history = value => {
+        try {
+          const key = 'nanhu.sky.v1';
+          if (value === -1) {
+            const raw = window.localStorage.getItem(key);
+            return /^[1-9][0-9]{0,6}$/.test(raw) && Number(raw) <= 4194304 ? Number(raw) : 0;
+          }
+          if (!Number.isInteger(value) || value <= 0 || value > 4194304) return 0;
+          window.localStorage.setItem(key, String(value));
+          return 1;
+        } catch { return 0; }
+      };
       env.nanhu_preferences = value => {
         if (value !== -1 && !validSettings(value)) {
           warnSettings('设置格式无效，未保存。');
@@ -763,14 +776,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1780',
-            'X-App-Version-Name': '1.7.8',
+            'X-App-Version-Code': '1790',
+            'X-App-Version-Name': '1.7.9',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.7.8');
+          updVer = String(u.version_name || '1.7.9');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -788,7 +801,7 @@
           updNoticeIcon = top ? String(top.icon || top.level || 'info').trim() : 'info';
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1780) && updVer) {
+          if ((u.has_update || updCode > 1790) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -948,8 +961,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1780',
-          'X-App-Version-Name':'1.7.8',
+          'X-App-Version-Code':'1790',
+          'X-App-Version-Name':'1.7.9',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers

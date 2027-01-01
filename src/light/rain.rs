@@ -123,7 +123,7 @@ impl Rain {
     }
 
     pub(super) fn draw(&self, cam: &Camera3D, g: &Game, thermal: f32) {
-        let strength = (1. - thermal) * if g.calm { 0.48 } else { 1. };
+        let strength = (g.weather_level() - 1.) * (1. - thermal) * if g.calm { 0.48 } else { 1. };
         self.material
             .set_uniform("View", cam.position.extend(g.time));
         self.material.set_uniform("Strength", strength);

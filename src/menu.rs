@@ -613,7 +613,7 @@ impl Menu {
         self.glow = (self.glow + get_frame_time() * 6.).min(1.);
         let confirm = is_key_pressed(Enter) || is_key_pressed(Space) || click && hit.is_some();
         if self.page == Settings && (8..=9).contains(&self.selected) && (left || right || confirm) {
-            g.change_sky(self.selected == 9, left);
+            g.select_sky(self.selected == 9, left);
             return Action::Stay;
         }
         if self.page == Settings && self.selected < 8 && (left || right || confirm) {
@@ -716,6 +716,7 @@ impl Menu {
             (Return, 1) => {
                 g.mode = PlayMode::Daily;
                 g.reset_round(false);
+                g.advance_sky(0., true);
                 *hide = false;
                 self.change(Title, 0);
             }

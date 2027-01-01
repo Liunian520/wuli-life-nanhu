@@ -18,16 +18,32 @@ pub(crate) fn sun(mood: u8) -> Vec3 {
     }
 }
 
-pub(crate) fn horizon(hour: u8, weather: Weather) -> Color {
-    c(match weather {
-        Weather::Rain => 0xa5bac5,
-        Weather::Overcast => 0xd6dfe5,
-        Weather::Clear => match hour {
-            0 => 0xe8c7be,
-            2 => 0xfce0ce,
-            _ => 0xc6def3,
-        },
-    })
+pub(crate) fn horizon(hour: u8, level: f32) -> Color {
+    let color = |weather| {
+        c(match weather {
+            Weather::Rain => 0xa5bac5,
+            Weather::Overcast => 0xd6dfe5,
+            Weather::Clear => match hour {
+                0 => 0xe8c7be,
+                2 => 0xfce0ce,
+                _ => 0xc6def3,
+            },
+        })
+    };
+    let cloudy = color(Weather::Overcast);
+    if level > 1. {
+        cloudy
+            .to_vec()
+            .lerp(color(Weather::Rain).to_vec(), level - 1.)
+            .to_array()
+            .into()
+    } else {
+        color(Weather::Clear)
+            .to_vec()
+            .lerp(cloudy.to_vec(), level)
+            .to_array()
+            .into()
+    }
 }
 
 // With the sun behind the rain clouds, use the same height target for
@@ -626,7 +642,7 @@ impl Light {
                 ..Default::default()
             };
             set_camera(&reflected);
-            clear_background(horizon(g.atmosphere, g.weather));
+            clear_background(horizon(g.atmosphere, g.weather_level()));
             gl_use_material(&self.mirror);
             self.mirror.set_uniform("DepthRow", depth_row(&reflected));
             self.mirror.set_uniform("RearPass", 0.0_f32);
@@ -635,7 +651,7 @@ impl Light {
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
-            self.mirror.set_uniform("Weather", g.weather.shader());
+            self.mirror.set_uniform("Weather", g.weather_level());
             self.mirror.set_uniform("Sun", source);
             scene.visible(&reflected);
             moving.draw();
@@ -658,7 +674,7 @@ impl Light {
                 ..Default::default()
             };
             set_camera(&behind);
-            clear_background(horizon(g.atmosphere, g.weather));
+            clear_background(horizon(g.atmosphere, g.weather_level()));
             gl_use_material(&self.mirror);
             self.mirror.set_uniform("DepthRow", depth_row(&behind));
             self.mirror.set_uniform("RearPass", 1.0_f32);
@@ -666,7 +682,7 @@ impl Light {
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
-            self.mirror.set_uniform("Weather", g.weather.shader());
+            self.mirror.set_uniform("Weather", g.weather_level());
             self.mirror.set_uniform("Sun", source);
             scene.visible(&behind);
             moving.draw();
@@ -712,7 +728,7 @@ impl Light {
             self.prev_thermal.set(thermal);
         }
         self.material.set_uniform("Mood", g.atmosphere as f32);
-        self.material.set_uniform("Weather", g.weather.shader());
+        self.material.set_uniform("Weather", g.weather_level());
         self.material.set_uniform("Sun", source);
         let [left, right] = models::gait::Gait::contacts(g);
         self.material.set_uniform("FootL", left);
@@ -765,7 +781,7 @@ impl Light {
                     [[0.; 4]; 8]
                 },
                 mood: g.atmosphere as f32,
-                weather: g.weather.shader(),
+                weather: g.weather_level(),
                 sun: source.to_array(),
                 thermal: self.prev_thermal.get(),
                 car_contact: car_contact.to_array(),

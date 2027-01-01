@@ -1,4 +1,15 @@
 //! Keep unsaved changes in memory across transient file or browser storage errors.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn data_path(name: &str) -> Option<std::path::PathBuf> {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_DATA_HOME"))
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|p| std::path::PathBuf::from(p).join(".local/share"))
+        })?;
+    Some(root.join("Nanhu").join(name))
+}
+
 #[derive(Default)]
 pub(crate) struct SaveState<T> {
     committed: T,

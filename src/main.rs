@@ -298,6 +298,7 @@ struct Game {
     first_person: bool,
     atmosphere: u8,
     weather: Weather,
+    sky_cycle: Option<weather::Cycle>,
     lite: bool,
     fps_index: u8,
     calm: bool,
@@ -385,6 +386,7 @@ impl Default for Game {
             first_person: false,
             atmosphere: 0,
             weather: Weather::Clear,
+            sky_cycle: None,
             lite: false,
             fps_index: 0,
             calm: false,
@@ -505,6 +507,7 @@ impl Game {
             trial,
             atmosphere: self.atmosphere,
             weather: self.weather,
+            sky_cycle: self.sky_cycle,
             bike: trial,
             extraction_bank: self.extraction_bank,
             store: self.store,
@@ -832,6 +835,7 @@ impl Game {
         }
         self.library.step(dt);
         self.time += dt;
+        self.advance_sky(dt, false);
         self.ttl -= dt;
         if self.trial && self.visited != 127 {
             self.elapsed += dt;
@@ -2659,7 +2663,7 @@ async fn main() {
             campus::world_stage_cluster(&mut scene);
         })
         .await;
-    let (atmosphere, weather) = weather::startup(scripted_early);
+    let (atmosphere, weather, sky_cycle) = weather::startup(scripted_early);
     let light = loader
         .run("正在烘焙光影与天气…", 2.0, || {
             light::Light::bake(&scene, atmosphere, weather)
@@ -2696,6 +2700,7 @@ async fn main() {
     let mut g = Game {
         atmosphere,
         weather,
+        sky_cycle,
         ..Game::default()
     };
     let mut frame = 0usize;
@@ -2991,7 +2996,7 @@ async fn main() {
         if weather_survey && !shots.is_empty() {
             (g.atmosphere, g.weather, g.time) = survey::weather_case(frame / 2);
         }
-        let horizon = light::horizon(g.atmosphere, g.weather);
+        let horizon = light::horizon(g.atmosphere, g.weather_level());
         clear_background(horizon);
         #[cfg(not(target_arch = "wasm32"))]
         let player_cam = if contact_survey && !shots.is_empty() {
