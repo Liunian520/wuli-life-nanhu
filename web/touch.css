@@ -126,13 +126,27 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad.raid #dive {right:calc(5% + var(--ring)*.46); bottom:4%; width:calc(var(--ring)*.44)}
 #pad #dive.active {background:#a6efff; color:#0b2334}
 #action {right:calc(4% + var(--ring)*.57); bottom:18%}
-#guide {position:absolute; inset:0; display:grid; place-items:center; background:#061521a8}
-#guide>div {width:min(420px,80%); max-height:85%; overflow:auto; overscroll-behavior:contain; touch-action:pan-y; padding:16px 22px; background:#112f40; border-radius:18px; border:1px solid #ffffff40}
-#guide-heading {margin:0; font-size:18px; color:#ffdb8b}
-#guide p {margin:9px 0}
+/* Keep the close action visible even when the instructions scroll. */
+#guide {
+  --guide-width:min(464px,90%); position:absolute; inset:0; display:flex;
+  flex-direction:column; align-items:center; justify-content:center;
+  box-sizing:border-box; padding:calc(8px + var(--top)) var(--right) calc(8px + var(--bottom)) var(--left);
+  background:#061521a8;
+}
+#guide>div {
+  min-height:0; max-height:100%; width:var(--guide-width); box-sizing:border-box;
+  overflow:auto; overscroll-behavior:contain; touch-action:pan-y; scroll-padding-bottom:70px;
+  background:#112f40; border:1px solid #ffffff40; border-radius:18px;
+}
+#guide footer {
+  position:sticky; bottom:0; display:flex; padding:8px 16px;
+  background:#112f40; border-top:1px solid #ffffff30;
+}
+#guide-heading {margin:14px 18px 0; font-size:18px; color:#ffdb8b}
+#guide p {margin:9px 18px}
 @media (max-height:420px), (max-width:420px) {
-  #guide>div {width:min(560px,80%); padding:10px 16px}
-  #guide p {margin:6px 0}
+  #guide {--guide-width:min(592px,94%)}
+  #guide p {margin:6px 16px}
 }
 @media (max-height:330px), (max-width:330px) {
   #guide>div {font-size:12px; line-height:1.4}
