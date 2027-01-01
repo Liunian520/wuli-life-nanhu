@@ -17,7 +17,7 @@ const Z: Vec3 = Vec3::Z;
 
 // Rigid machines stay vertical. On a ramp or a step the footing takes up the
 // difference between the low and high corners; don't stretch onto a lower deck.
-fn footing(kind: usize, p: Vec2, yaw: f32, h: f32) -> Option<(Vec3, f32)> {
+pub(super) fn footing(kind: usize, p: Vec2, yaw: f32, h: f32) -> Option<(Vec3, f32)> {
     if kind == 0 || !(0.01..library::DECK).contains(&h) {
         return None;
     }

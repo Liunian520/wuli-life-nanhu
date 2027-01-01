@@ -21,22 +21,35 @@ pub(in crate::invasion) fn barricades() -> [Solid; 7] {
 
 impl Raid {
     pub(crate) fn defense_contacts(&self, p: Vec2, list: &mut Vec<Solid>) {
-        if self.defending() {
-            list.extend(barricades().into_iter().filter(|wall| wall.gap(p) < 16.));
+        let Some(d) = self.sortie.as_ref().and_then(|s| s.defense.as_ref()) else {
+            return;
+        };
+        list.extend(barricades().into_iter().filter(|wall| wall.gap(p) < 16.));
+        for tower in &d.towers {
+            if tower.p.distance_squared(p) < (16. + tower.contact_radius()).powi(2) {
+                list.extend(tower.solids().filter(|s| s.gap(p) < 16.));
+            }
         }
     }
 
     pub(in crate::invasion) fn cover_hit(&self, a: Vec3, b: Vec3) -> Option<Vec3> {
-        if !self.defending() || a.y.min(b.y) > HIGH || a.y.max(b.y) < 0. {
-            return None;
+        let d = self.sortie.as_ref()?.defense.as_ref()?;
+        let mut hit = None;
+        if a.y.min(b.y) <= HIGH && a.y.max(b.y) >= 0. {
+            let bounds = barricades().into_iter().map(|wall| {
+                (
+                    xyz(wall.p - wall.radius, wall.base),
+                    xyz(wall.p + wall.radius, wall.top),
+                )
+            });
+            hit = hall::first_box_hit(a, b, bounds);
         }
-        let bounds = barricades().into_iter().map(|wall| {
-            (
-                xyz(wall.p - wall.radius, wall.base),
-                xyz(wall.p + wall.radius, wall.top),
-            )
-        });
-        hall::first_box_hit(a, b, bounds)
+        for tower in &d.towers {
+            if let Some(point) = tower.ray_hit(a, hit.unwrap_or(b)) {
+                hit = Some(point);
+            }
+        }
+        hit
     }
 }
 

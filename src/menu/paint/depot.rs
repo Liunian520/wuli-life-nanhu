@@ -262,6 +262,13 @@ impl Depot {
             ..
         } = input;
         let hit = |r: Rect| click && r.contains(local);
+        // A delayed checkpoint write still owns the previous balance. Do not
+        // spend it in the shop or fitting room while that write is retried.
+        if g.guard.wallet_pending() {
+            self.room.bill = None;
+            self.msg = "守馆余额尚未保存，请稍后再试".into();
+            return pressed(Escape) || pressed(Backspace) || pressed(B) || hit(BACK);
+        }
         if self.room.bill.is_some() {
             self.room.act(g, input, &pressed, &mut self.msg);
             return false;
@@ -737,6 +744,21 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pending_guard_purchases_block_spending_but_allow_leaving() {
+        let mut d = Depot::default();
+        let mut g = Game {
+            extraction_bank: 3000,
+            ..Game::default()
+        };
+        d.goto(5);
+        g.guard = crate::guard::Guard::pending_purchase(1000);
+        let before = (g.store, g.extraction_bank);
+        assert!(!d.act(&mut g, BUY.center(), true, true, 0., |_| false));
+        assert_eq!((g.store, g.extraction_bank), before);
+        assert!(d.act(&mut g, BACK.center(), true, true, 0., |_| false));
+    }
+
     #[test]
     fn click_through_purchase_compare_drag_equip_and_deploy() {
         let mut d = Depot::default();

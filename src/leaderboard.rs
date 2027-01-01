@@ -18,28 +18,42 @@ pub enum BoardKey {
     InvasionScore,
     CampusTrial,
     LibraryDefense,
+    LibraryRelaxed,
 }
 
 impl BoardKey {
+    pub fn library(relaxed: bool) -> Self {
+        if relaxed {
+            Self::LibraryRelaxed
+        } else {
+            Self::LibraryDefense
+        }
+    }
+    pub fn is_library(self) -> bool {
+        matches!(self, Self::LibraryDefense | Self::LibraryRelaxed)
+    }
     pub fn as_str(self) -> &'static str {
         match self {
             Self::InvasionScore => "invasion_score",
             Self::CampusTrial => "campus_trial",
             Self::LibraryDefense => "library_defense",
+            Self::LibraryRelaxed => "library_relaxed",
         }
     }
     pub fn short_label(self) -> &'static str {
         match self {
             Self::InvasionScore => "奶蛙高分榜",
             Self::CampusTrial => "环校竞速榜",
-            Self::LibraryDefense => "图书馆守卫榜",
+            Self::LibraryDefense => "守馆标准榜",
+            Self::LibraryRelaxed => "守馆轻松榜",
         }
     }
     pub fn next(self) -> Self {
         match self {
             Self::InvasionScore => Self::CampusTrial,
             Self::CampusTrial => Self::LibraryDefense,
-            Self::LibraryDefense => Self::InvasionScore,
+            Self::LibraryDefense => Self::LibraryRelaxed,
+            Self::LibraryRelaxed => Self::InvasionScore,
         }
     }
 }
@@ -57,6 +71,30 @@ pub struct LeaderboardEntry {
     pub integrity_pct: Option<i64>,
     pub vehicle: String,
     pub edition: String,
+}
+
+impl LeaderboardEntry {
+    pub fn detail(&self, board: BoardKey) -> String {
+        let mut parts = Vec::new();
+        match board {
+            BoardKey::InvasionScore => {
+                if !self.grade.is_empty() {
+                    parts.push(self.grade.clone());
+                }
+                if !self.major.is_empty() {
+                    parts.push(self.major.clone());
+                }
+                if let Some(pct) = self.integrity_pct {
+                    parts.push(format!("{pct}%"));
+                }
+            }
+            BoardKey::CampusTrial => return self.vehicle.clone(),
+            BoardKey::LibraryDefense | BoardKey::LibraryRelaxed => {
+                return DefenseScore::detail(self.score_value);
+            }
+        }
+        parts.join(" · ")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +150,9 @@ impl DefenseScore {
 
 pub fn format_score(board: BoardKey, score_value: i64) -> String {
     match board {
-        BoardKey::InvasionScore | BoardKey::LibraryDefense => format!("{score_value} 分"),
+        BoardKey::InvasionScore | BoardKey::LibraryDefense | BoardKey::LibraryRelaxed => {
+            format!("{score_value} 分")
+        }
         BoardKey::CampusTrial => {
             let secs = (score_value.max(0) as f64) / 1000.0;
             format!("{secs:.2} 秒")
@@ -162,7 +202,7 @@ enum Action {
     List(u64),
     Me(u64),
     Run(u64, BoardKey),
-    Submit(BoardKey),
+    Submit(u64, BoardKey),
     Rename(String),
 }
 struct Score {
@@ -207,6 +247,8 @@ impl GuestSession {
 }
 pub struct LeaderboardClient {
     pub board: BoardKey,
+    pub defense_best: u32,
+    pub relaxed_best: u32,
     pub loading: bool,
     pub entries: Vec<LeaderboardEntry>,
     pub total: u32,
@@ -236,6 +278,8 @@ impl Default for LeaderboardClient {
     fn default() -> Self {
         Self {
             board: BoardKey::InvasionScore,
+            defense_best: 0,
+            relaxed_best: 0,
             loading: false,
             entries: Vec::new(),
             total: 0,
@@ -306,7 +350,7 @@ impl LeaderboardClient {
         }
     }
     pub fn explain_identity(&mut self) {
-        if self.board == BoardKey::LibraryDefense {
+        if self.board.is_library() {
             self.banner(
                 true,
                 "每波 10000 分，未过波每击败 100 分。第二波起完美防守比例 × 99，取整数。",
@@ -315,7 +359,7 @@ impl LeaderboardClient {
         }
         self.banner(
             true,
-            "本机三榜共用昵称，奶蛙和守馆保留最高分，竞速保留最短时间",
+            "本机四榜共用昵称，奶蛙和守馆保留最高分，竞速保留最短时间",
         );
     }
     pub fn take_toast(&mut self) -> Option<String> {
@@ -331,19 +375,20 @@ impl LeaderboardClient {
     }
     pub fn toggle_board(&mut self) {
         self.select_board(self.board.next());
+    }
+    pub fn select_board(&mut self, board: BoardKey) {
+        self.reset_board(board);
         self.refresh();
     }
-    fn select_board(&mut self, board: BoardKey) {
-        if self.board != board {
-            self.view_id += 1;
-            self.board = board;
-            self.loading = false;
-            self.entries.clear();
-            self.my_standing = None;
-            self.status_banner = None;
-            self.error.clear();
-            self.total = 0;
-        }
+    fn reset_board(&mut self, board: BoardKey) {
+        self.view_id += 1;
+        self.board = board;
+        self.loading = false;
+        self.entries.clear();
+        self.my_standing = None;
+        self.status_banner = None;
+        self.error.clear();
+        self.total = 0;
     }
     pub fn edit_name(&mut self) {
         if self.saving {
@@ -496,7 +541,7 @@ impl LeaderboardClient {
             .push(transport::Pending::start(action, path, body, headers));
     }
 
-    // Both boards, including profile changes, must resolve to the same device.
+    // All boards, including profile changes, must resolve to the same device.
     // An empty header list queues a short-lived session exchange in start().
     fn device_auth(&mut self) -> Option<Vec<(String, String)>> {
         if self.device.is_none() && !cfg!(test) {
@@ -595,11 +640,14 @@ impl LeaderboardClient {
             meta,
         });
     }
-    pub(crate) fn submit_defense(&mut self, score: DefenseScore, duration_ms: u32) {
+    pub(crate) fn submit_defense(&mut self, score: DefenseScore, duration_ms: u32, relaxed: bool) {
         if score.cleared == 0 {
             return;
         }
-        self.select_board(BoardKey::LibraryDefense);
+        let board = BoardKey::library(relaxed);
+        if self.board != board {
+            self.reset_board(board);
+        }
         let meta = format!(
             r#"{{"cleared":{},"wave_kills":{},"flawless":{},"edition":{}}}"#,
             score.cleared,
@@ -608,7 +656,7 @@ impl LeaderboardClient {
             json_escape(EDITION)
         );
         self.submit(Score {
-            board: BoardKey::LibraryDefense,
+            board,
             score: score.points(),
             duration_ms: duration_ms.max(1),
             meta,
@@ -634,13 +682,24 @@ impl LeaderboardClient {
             return;
         }
         let board = s.board;
-        let Some(run) = self.active_run.take().filter(|r| r.board == board) else {
+        if self
+            .active_run
+            .as_ref()
+            .is_some_and(|run| run.board != board)
+        {
+            return;
+        }
+        let Some(run) = self.active_run.take() else {
             let error = if self.run_error.is_empty() {
                 "未取得开局回执"
             } else {
                 &self.run_error
             };
-            self.toast_queue = Some(format!("成绩未上传：{error}"));
+            self.toast_queue = Some(if board.is_library() {
+                format!("{}未连接，成绩未上传", board.short_label())
+            } else {
+                format!("成绩未上传：{error}")
+            });
             return;
         };
         let Some(headers) = self.device_auth() else {
@@ -656,7 +715,7 @@ impl LeaderboardClient {
             s.meta
         );
         self.start(
-            Action::Submit(board),
+            Action::Submit(self.run_id, board),
             format!("{}/submit", board.path()),
             Some(body),
             headers,
@@ -677,7 +736,7 @@ impl LeaderboardClient {
     fn finish(&mut self, action: Action, result: Result<HttpResp, String>) {
         match &action {
             Action::List(id) | Action::Me(id) if *id != self.view_id => return,
-            Action::Run(id, _) if *id != self.run_id => return,
+            Action::Run(id, _) | Action::Submit(id, _) if *id != self.run_id => return,
             _ => {}
         }
         let response = result.and_then(|r| {
@@ -746,11 +805,11 @@ impl LeaderboardClient {
                     Ok(r) => self.active_run = Some(r),
                     Err(e) => self.run_error = e,
                 }
-                if let Some(score) = self.waiting.take() {
+                if let Some(score) = self.waiting.take().filter(|s| s.board == board) {
                     self.submit(score)
                 }
             }
-            Action::Submit(board) => match response.and_then(|raw| parse_submit_json(&raw)) {
+            Action::Submit(_, board) => match response.and_then(|raw| parse_submit_json(&raw)) {
                 Ok(b) => {
                     self.toast_queue = Some(format!("{}：{}", board.short_label(), b.message));
                     if self.board == board {
@@ -786,7 +845,7 @@ impl LeaderboardClient {
                         self.display_name = name;
                         self.next_change = next;
                         self.reload();
-                        self.banner(true, "昵称已保存，两张榜单同步更新");
+                        self.banner(true, "昵称已保存，所有榜单同步更新");
                     }
                     Err(e) => self.banner(false, e),
                 }
@@ -1635,7 +1694,8 @@ mod tests {
     fn defense_uses_its_own_receipt_and_keeps_the_breakdown_until_registered() {
         let board = BoardKey::LibraryDefense;
         assert_eq!(BoardKey::CampusTrial.next(), board);
-        assert_eq!(board.next(), BoardKey::InvasionScore);
+        assert_eq!(board.next(), BoardKey::LibraryRelaxed);
+        assert_eq!(board.next().next(), BoardKey::InvasionScore);
         assert_eq!(board.path(), "/api/v1/app/leaderboards/library_defense");
         let mut c = LeaderboardClient {
             device: Some("c".repeat(64)),
@@ -1643,14 +1703,14 @@ mod tests {
             run_id: 7,
             ..Default::default()
         };
-        c.submit_defense(DefenseScore::default(), 10);
+        c.submit_defense(DefenseScore::default(), 10, false);
         assert!(c.waiting.is_none());
         let score = DefenseScore {
             cleared: 3,
             wave_kills: 5,
             flawless: 1,
         };
-        c.submit_defense(score, 54000);
+        c.submit_defense(score, 54000, false);
         assert_eq!(c.board, board);
         let pending = c.waiting.as_ref().unwrap();
         assert_eq!(
@@ -1662,6 +1722,8 @@ mod tests {
             assert_eq!(meta.get(key).and_then(Json::as_i64), Some(val));
         }
         c.toggle_board();
+        assert_eq!(c.board, BoardKey::LibraryRelaxed);
+        c.toggle_board();
         c.finish(Action::Run(6, board), Err("old receipt".into()));
         assert!(c.waiting.is_some());
         c.finish(
@@ -1672,6 +1734,69 @@ mod tests {
         assert_eq!(c.board, BoardKey::InvasionScore);
         assert_eq!(format_score(board, 30549), "30549 分");
         assert_eq!(DefenseScore::detail(30549), "3 波 · 再击败 5 · 完美 +49");
+    }
+
+    #[test]
+    fn library_difficulty_keeps_rankings_and_stale_responses_separate() {
+        let mut c = LeaderboardClient::default();
+        let standard = BoardKey::library(false);
+        let relaxed = BoardKey::library(true);
+        assert_eq!(relaxed.path(), "/api/v1/app/leaderboards/library_relaxed");
+        c.select_board(standard);
+        let old = c.view_id;
+        let rows = r#"{"ok":true,"data":{"entries":[{"display_name":"守卫","score_value":30549}],"total":1}}"#;
+        c.finish(Action::List(old), ok(rows));
+        assert_eq!(c.entries[0].detail(standard), "3 波 · 再击败 5 · 完美 +49");
+        c.select_board(relaxed);
+        c.finish(Action::List(old), ok(rows));
+        assert!(c.loading && c.entries.is_empty() && c.total == 0);
+        c.finish(Action::List(c.view_id), ok(rows));
+        assert_eq!(c.entries[0].detail(relaxed), DefenseScore::detail(30549));
+        assert_eq!(format_score(relaxed, 30549), "30549 分");
+        c.select_board(relaxed);
+        c.finish(Action::List(c.view_id), Err("offline".into()));
+        assert!(c.entries.is_empty() && !c.error.is_empty());
+    }
+
+    #[test]
+    fn relaxed_score_uses_mainline_protocol_and_cannot_spend_a_standard_receipt() {
+        let mut c = LeaderboardClient {
+            run_pending: true,
+            run_id: 4,
+            ..Default::default()
+        };
+        let score = DefenseScore {
+            cleared: 3,
+            wave_kills: 5,
+            flawless: 1,
+        };
+        c.submit_defense(score, 54000, true);
+        assert_eq!(c.board, BoardKey::LibraryRelaxed);
+        let pending = c.waiting.as_ref().unwrap();
+        assert_eq!(
+            (pending.board, pending.score, pending.duration_ms),
+            (c.board, 30549, 54000)
+        );
+        let meta = parse_json(&pending.meta).unwrap();
+        for (key, val) in [("cleared", 3), ("wave_kills", 5), ("flawless", 1)] {
+            assert_eq!(meta.get(key).and_then(Json::as_i64), Some(val));
+        }
+        assert_eq!(meta.get("edition").and_then(Json::as_str), Some(EDITION));
+        c.finish(
+            Action::Submit(3, BoardKey::LibraryDefense),
+            Err("old run".into()),
+        );
+        assert!(c.take_toast().is_none() && c.waiting.is_some());
+        c.finish(
+            Action::Run(4, BoardKey::LibraryDefense),
+            ok(r#"{"ok":true,"data":{"run_uid":"standard-only"}}"#),
+        );
+        assert!(c.waiting.is_none());
+        c.submit_defense(score, 54000, true);
+        assert_eq!(
+            c.active_run.as_ref().unwrap().board,
+            BoardKey::LibraryDefense
+        );
     }
 
     #[test]

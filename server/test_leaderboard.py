@@ -1,4 +1,6 @@
 import concurrent.futures
+import io
+import json
 import tempfile
 import unittest
 from datetime import datetime
@@ -209,6 +211,78 @@ class BoardTest(unittest.TestCase):
             with self.assertRaises(lb.Denied):
                 self.request("submit", **body)
         self.assertEqual(self.request("")["total"], 0)
+
+    def test_library_difficulties_keep_separate_bests_and_receipts(self):
+        self.board = "library_defense"
+        self.request("profile", display_name="南湖守卫")
+        self.defense(2, 5, 1, 20599)
+        standard = self.request("runs")["run_uid"]
+        self.board = "library_relaxed"
+        self.assertEqual(self.request("")["entries"], [])
+        self.assertEqual(self.request("me")["display_name"], "南湖守卫")
+        relaxed = self.request("runs")["run_uid"]
+        packet = dict(score_value=30549, duration_ms=12000,
+                      metadata=dict(cleared=3, wave_kills=5, flawless=1, edition="standard"))
+        for board, wrong in (("library_defense", relaxed), ("library_relaxed", standard)):
+            self.board = board
+            with self.assertRaises(lb.Denied):
+                self.request("submit", run_uid=wrong, idempotency_key=wrong, **packet)
+        data = dict(run_uid=relaxed, idempotency_key=relaxed, **packet)
+        accepted = self.request("submit", **data)
+        self.assertEqual(accepted["decision"], "accepted")
+        self.assertEqual(self.request("submit", **data), accepted)
+        self.assertEqual(self.defense(3, 4, 2, 30499)["decision"], "ignored_not_better")
+        self.assertEqual(self.request("me")["my_entry"]["metadata"], packet["metadata"])
+        self.subject = lb.guest("b"*64)
+        self.defense(3, 5, 2, 30599)
+        self.assertEqual([row["score_value"] for row in self.request("")["entries"]], [30599, 30549])
+        self.subject = lb.guest("a"*64)
+        self.board = "library_defense"
+        self.assertEqual(self.request("")["total"], 1)
+        self.assertEqual(self.request("me")["my_entry"]["score_value"], 20599)
+
+    def test_both_library_boards_reject_bad_metadata_or_timing(self):
+        for self.board in ("library_defense", "library_relaxed"):
+            with self.subTest(board=self.board):
+                for fields in [(0, 0, 0, 0), (1, 13, 0, 11300), (1, 0, 1, 10099),
+                               (3, True, 0, 30100), (3, 5, 1, 30550), (3, 5, 1, 30549, 5),
+                               (3, 5, 1, 30549, 86400000)]:
+                    with self.subTest(fields=fields), self.assertRaises(lb.Denied):
+                        self.defense(*fields)
+                uid = self.request("runs")["run_uid"]
+                with self.assertRaises(lb.Denied):
+                    self.request("submit", run_uid=uid, idempotency_key=uid, score_value=7,
+                                 duration_ms=720, metadata={"mini_frogs": 92, "resumed": True})
+                self.assertEqual(self.request("")["total"], 0)
+
+    def test_local_web_assets_and_defense_round_trip(self):
+        def call(method, path, data=None):
+            raw = json.dumps(data).encode() if data else b""
+            env = {"PATH_INFO": path, "REQUEST_METHOD": method, "wsgi.input": io.BytesIO(raw),
+                   "CONTENT_LENGTH": str(len(raw)), "HTTP_X_LB_GUEST_TOKEN": "a"*64}
+            reply = []
+            with patch.object(lb, "DB", self.db):
+                result = lb.app(env, lambda status, headers: reply.append((status, dict(headers))))
+            self.assertEqual(reply[0][0], "200 OK")
+            return reply[0][1]["Content-Type"], b"".join(result)
+
+        for name, kind in (("touch.js", "text/javascript"), ("touch.css", "text/css"),
+                           ("delivery.js", "text/javascript")):
+            mime, content = call("GET", "/" + name)
+            self.assertEqual(mime, kind)
+            self.assertEqual(content, (lb.ROOT/"web"/name).read_bytes())
+        for board in ("library_defense", "library_relaxed"):
+            route = lb.PREFIX + board
+            uid = json.loads(call("POST", route + "/runs", {"partition_key": "default"})[1])["data"]["run_uid"]
+            data = {"run_uid": uid, "idempotency_key": uid, "duration_ms": 12000,
+                    "score_value": 30549, "metadata": {"cleared": 3, "wave_kills": 5, "flawless": 1}}
+            reply = json.loads(call("POST", route + "/submit", data)[1])["data"]
+            self.assertEqual(reply["decision"], "accepted")
+            rows = json.loads(call("GET", route)[1])["data"]["entries"]
+            self.assertEqual(rows[0]["score_value"], 30549)
+            self.assertEqual(rows[0]["metadata"], data["metadata"])
+            mine = json.loads(call("GET", route + "/me")[1])["data"]["my_entry"]
+            self.assertEqual(mine, rows[0])
 
 
 if __name__ == "__main__":

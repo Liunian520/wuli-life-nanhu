@@ -255,6 +255,65 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faster_sniper_rounds_are_limited_to_library_modes() {
+        let mut g = Game::default();
+        for mode in 0..3 {
+            match mode {
+                0 => g.start_invasion(0),
+                1 => g.start_extraction(),
+                _ => g.deploy_defense(0),
+            }
+            let r = &mut g.raid;
+            let k = FirearmKind::SniperRifle;
+            r.ammo[k.index()] = 5;
+            r.fire_firearm(k);
+            let p = r.firearm_projs[0];
+            let speed = if mode == 0 { 225. } else { 900. };
+            assert!((p.vel.length() - speed).abs() < 0.001);
+            assert!((p.vel.length() * p.life - 371.25).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn last_frame_sniper_sweep_stops_at_cover_range_or_enemy() {
+        let mut g = Game::default();
+        g.deploy_defense(0);
+        g.step_insertion(0., &campus::world(), true);
+        let r = &mut g.raid;
+        r.mini_frogs.retain(|f| f.pos == pt(0., -136.));
+        let target = r.mini_frogs[0].center();
+        let hp = r.mini_frogs[0].hp;
+        let mut fire = |distance: f32, range: f32| {
+            let origin = target - Vec3::Z * distance;
+            r.firearm_projs.push(FirearmProj {
+                pos: origin,
+                origin,
+                vel: Vec3::Z * 900.,
+                kind: FirearmKind::SniperRifle,
+                age: 0.,
+                life: range / 900.,
+            });
+            let count = r.sniper_wakes().len();
+            r.step_firearms(0.05, 100);
+            assert!(r.firearm_projs.is_empty());
+            assert_eq!(r.sniper_wakes().len(), count + 1);
+            (
+                r.sniper_wakes()[count].end.z,
+                r.mini_frogs.first().map_or(0., |f| f.hp),
+            )
+        };
+        let (end, health) = fire(15., 20.);
+        assert!((end + 145.52).abs() < 0.001);
+        assert_eq!(health, hp);
+        let (end, health) = fire(6., 2.);
+        assert!((end - (target.z - 4.)).abs() < 0.001);
+        assert_eq!(health, hp);
+        let (end, health) = fire(6., 8.);
+        assert!(end <= target.z && health < hp);
+    }
+
     #[test]
     fn bolt_cycle_queues_reload_without_adding_or_wasting_a_round() {
         let mut g = Game::default();

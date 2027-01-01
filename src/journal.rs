@@ -3,6 +3,8 @@ use super::*;
 use zhiyuan::PLACES;
 mod board;
 mod records;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use records::path as records_path;
 #[derive(Default, Clone, Copy)]
 pub struct Records {
     pub badges: u8,

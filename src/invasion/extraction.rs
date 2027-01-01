@@ -46,6 +46,7 @@ const ENTRY: Vec2 = Vec2::new(0., -162.);
 const EXITS: [Vec2; 2] = [Vec2::new(-15., -73.), Vec2::new(24., -166.)];
 const EXIT_RADIUS: f32 = 4.;
 const HOLD: f32 = 4.;
+const PICKUP_RADIUS: f32 = 2.15;
 const DURATION: f32 = 480.;
 const WEAPONS: [FirearmKind; 2] = [FirearmKind::Smg, FirearmKind::SniperRifle];
 const SUPPLIES: [Vec2; 5] = [
@@ -400,12 +401,9 @@ impl Raid {
         let mut i = 0;
         while i < run.loot.len() {
             let p = run.loot[i].pos;
-            if self.player.distance_squared(p) > 2.15 * 2.15
+            if self.player.distance_squared(p) > PICKUP_RADIUS * PICKUP_RADIUS
                 || (self.player_h - floor(p)).abs() > 2.
-                || run
-                    .indoor_grid(p)
-                    .or(self.mini_walls.as_ref())
-                    .is_some_and(|g| !g.can_hit(self.player, p))
+                || !run.pickup_clear(self.player, p, self.mini_walls.as_ref())
             {
                 i += 1;
                 continue;
@@ -433,8 +431,10 @@ impl Raid {
                 Kind::Pack | Kind::Rare => {
                     run.packs += 1;
                     let rare = item.kind == Kind::Rare;
-                    run.value = run.value.saturating_add(if rare { 1500 } else { 500 });
+                    let amount = if rare { 1500 } else { 500 };
+                    run.value = run.value.saturating_add(amount);
                     if let Some(d) = &mut run.defense {
+                        d.cash = d.cash.saturating_add(amount);
                         let rounds = if rare { [90, 9] } else { [30, 3] };
                         d.resupply(&mut self.ammo, &self.unlocked, &mut self.magazine, rounds);
                         run.notify(match (rare, WEAPONS.map(|k| self.unlocked[k.index()])) {
@@ -614,7 +614,7 @@ impl Raid {
             self.collect_sortie();
         }
         if defending {
-            self.defense_progress();
+            self.defense_progress(dt, input.skip_loot);
         } else {
             self.check_exit(dt);
         }

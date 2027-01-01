@@ -15,7 +15,8 @@ DB = ROOT / "output" / "nanhu-board.sqlite3"
 DENY = (ROOT / "assets/leaderboard-deny.txt").read_text("utf8").split()
 CN = timezone(timedelta(hours=8))
 PREFIX = "/api/v1/app/leaderboards/"
-ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC", "library_defense": "DESC"}
+LIBRARY_BOARDS = ("library_defense", "library_relaxed")
+ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC", **dict.fromkeys(LIBRARY_BOARDS, "DESC")}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players(
  subject TEXT PRIMARY KEY, name TEXT NOT NULL, next_change INTEGER NOT NULL DEFAULT 0
@@ -162,7 +163,7 @@ def submit(db, board, subject, payload, now):
     meta = payload.get("metadata", {})
     if not isinstance(meta, dict):
         raise Denied("对局信息无效")
-    clean = defense_result(score, duration, meta) if board == "library_defense" else {}
+    clean = defense_result(score, duration, meta) if board in LIBRARY_BOARDS else {}
     for key in ("grade", "major", "vehicle"):
         value = meta.get(key)
         if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9一-鿿 +·-]{1,24}", value):

@@ -36,12 +36,10 @@ impl Game {
         let Some(mut bag) = s.kit.bag.take() else {
             return;
         };
-        if let Some(d) = &s.defense {
-            // Cashing out and either loss all pass through the same single-use
-            // kit settlement. A pause, abandoned run or solo sortie cannot post.
-            self.extraction_bank = bank;
-            let score = d.score(raid.mini_frogs_defeated);
-            self.lb.submit_defense(score, raid.fight_duration_ms());
+        if s.defense.is_some() {
+            // Taking the issued bag above makes both score and wallet settlement
+            // single-use, whether the player retired or lost the defense.
+            self.finish_guard(bank);
             return;
         }
         if !won {
@@ -347,6 +345,20 @@ mod tests {
             assert_eq!(r.inspection(), 0.);
             r.fire_firearm(k);
             assert_eq!(r.firearm_projs.len(), g.pellets as usize);
+            let (speed, range) = match id {
+                0..=9 => (400., 102.),
+                10..=16 => (450., 102.),
+                17..=20 => (380., 59.4),
+                21..=29 => (650., 177.1),
+                30..=33 => (900., 371.25),
+                34 => (80., 6.8),
+                _ => unreachable!(),
+            };
+            for shot in &r.firearm_projs {
+                assert!((shot.vel.length() - speed).abs() < 0.001);
+                assert!((shot.vel.length() * shot.life - range).abs() < 0.001);
+            }
+            assert_eq!(r.firearm_cd, g.interval);
             assert_eq!(r.ammo[k.index()], total - 1);
             assert_eq!(r.cycling_bolt(), matches!(id, 30 | 31));
         }

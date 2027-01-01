@@ -26,7 +26,15 @@ const ICON: [Mark; 11] = [
 
 impl Defense {
     pub(super) fn hud_area(&self, l: Layout, m: Vec2) -> bool {
-        (m.x < 286. && m.y < 575.) || (m.x > l.w - 265. && m.y < 225.) || m.y > l.h - 84.
+        (m.x < 286.
+            && m.y
+                < if self.plan.selected.is_some() {
+                    602.
+                } else {
+                    560.
+                })
+            || (m.x > l.w - 265. && m.y < 225.)
+            || m.y > l.h - 84.
     }
     pub(super) fn buttons(&self, l: Layout, touch: bool) -> Vec<(Rect, Action)> {
         let mut v = vec![(Rect::new(l.w - 166., l.h - 62., 146., 42.), Cash)];
@@ -70,8 +78,9 @@ impl Defense {
         if self.plan.selected.is_some() {
             v.extend([
                 (Rect::new(145., 504., 123., 42.), Upgrade),
-                (Rect::new(30., 552., 109., 36.), Sell),
-                (Rect::new(145., 552., 123., 36.), Deselect),
+                (Rect::new(30., 552., 70., 38.), Move),
+                (Rect::new(106., 552., 98., 38.), Sell),
+                (Rect::new(210., 552., 58., 38.), Deselect),
             ]);
         } else {
             v.push((Rect::new(152., 498., 116., 56.), Kind(10)));
@@ -136,24 +145,50 @@ impl Defense {
         if draft {
             ui.center(
                 &format!(
-                    "守住 {} 波    {} 分    本局收益  +{}",
+                    "{}    守住 {} 波    {} 分    过波 +{}",
+                    if self.relaxed {
+                        "轻松守馆"
+                    } else {
+                        "标准守馆"
+                    },
                     self.cleared,
                     self.score(self.kills_at_clear).points(),
-                    value
+                    self.wave_reward(),
                 ),
                 x,
-                y - 177.,
+                y - 205.,
                 19.,
                 MINT,
                 620.,
+            );
+            ui.center(
+                &format!(
+                    "本局收益 +{}    净额 {:+}    仓库余额 {}",
+                    value,
+                    self.net(value),
+                    self.cash,
+                ),
+                x,
+                y - 174.,
+                17.,
+                SUN,
+                680.,
             );
             ui.center("选择本局强化", x, y - 123., 37., PAPER, 560.);
             ui.center(
                 "从第二波起，整波控制权未减少计为完美防守",
                 x,
-                y + 144.,
+                y + 136.,
                 18.,
                 PAPER,
+                600.,
+            );
+            ui.center(
+                "本波奖励已入仓。建造和搜打撤共用余额，回收全额退款",
+                x,
+                y + 166.,
+                16.,
+                MUTED,
                 600.,
             );
         } else {
@@ -164,16 +199,16 @@ impl Defense {
             ui.icon(Mark::Campus, 32., 35., 25., MINT);
             ui.text("防线部署", 68., 57., 23., PAPER);
             ui.line(
-                &format!("经费  {}", self.points),
-                pt(184., 55.),
+                &format!("余额  {}", self.cash),
+                pt(170., 55.),
                 18.,
                 SUN,
-                82.,
+                99.,
                 false,
             );
             ui.meter(32., 78., 231., 5., self.hp * 0.01, MINT);
             ui.text(
-                &format!("控制权 {:.0}%    工事 {}/28", self.hp, self.towers.len()),
+                &format!("控制权 {:.0}%    工事 {} 座", self.hp, self.towers.len()),
                 32.,
                 105.,
                 15.,
@@ -201,13 +236,29 @@ impl Defense {
             }
             ui.line(HELP[kind], pt(32., 487.), 15., PAPER, 233., false);
             if selected.is_none() {
-                ui.center("点地图部署", 212., 460., 14., MUTED, 106.);
+                ui.center(
+                    if p.armed {
+                        "可重叠部署"
+                    } else {
+                        "点地图部署"
+                    },
+                    212.,
+                    460.,
+                    14.,
+                    if p.armed { MINT } else { MUTED },
+                    106.,
+                );
             }
             let a = l.w - 252.;
             ui.surface(a, 16., 234., 188.);
             ui.line(
-                &format!("下一波   /   {wave}"),
-                pt(a + 18., 48.),
+                &if self.relaxed {
+                    let side = ["西路", "东路"][Self::first_lane(wave)];
+                    format!("第 {wave} 波  /  {side}先来")
+                } else {
+                    format!("下一波   /   {wave}")
+                },
+                pt(a + 18., 45.),
                 18.,
                 MUTED,
                 196.,
@@ -215,7 +266,7 @@ impl Defense {
             );
             ui.line(
                 Self::theme(wave),
-                pt(a + 18., 86.),
+                pt(a + 18., 76.),
                 26.,
                 if wave.is_multiple_of(5) { CORAL } else { PAPER },
                 195.,
@@ -223,12 +274,19 @@ impl Defense {
             );
             ui.line(
                 &format!(
-                    "{} 只   {} 分   收益 +{}",
+                    "预计 {} 只    {} 分",
                     Self::count_for(wave),
                     self.score(self.kills_at_clear).points(),
-                    value
                 ),
-                pt(a + 18., 116.),
+                pt(a + 18., 100.),
+                16.,
+                MINT,
+                199.,
+                false,
+            );
+            ui.line(
+                &format!("收益 +{}    净额 {:+}", value, self.net(value)),
+                pt(a + 18., 123.),
                 16.,
                 SUN,
                 199.,
@@ -236,11 +294,22 @@ impl Defense {
             );
             if !touch {
                 ui.surface(18., l.h - 62., l.w - 200., 42.);
-                ui.center("WASD 移动    滚轮缩放    右键拖动转向    点工事升级或回收    4 / 5 / 6 快建门禁、还书机、音响",(l.w-164.)*0.5,l.h-35.,16.,PAPER,l.w-238.);
+                ui.center("WASD 移动   滚轮缩放   右键转向   拖工事换位   连点切换重叠工事   4 / 5 / 6 快建门禁、还书机、音响",(l.w-164.)*0.5,l.h-35.,16.,PAPER,l.w-238.);
             }
-            if p.timer > 0. {
+            let hint = if p.timer > 0. {
+                Some(p.notice)
+            } else if p.moving {
+                Some("点地图换位 · 移动免费")
+            } else if p.armed {
+                Some("点地图部署 · 可叠放在已有工事上")
+            } else if touch && p.selected.is_some() && p.ghost.is_none() {
+                Some("拖动换位 · 再点同处切换工事")
+            } else {
+                None
+            };
+            if let Some(text) = hint {
                 ui.tile(x - 148., l.h - 126., 296., 42., 10., tint(NIGHT, 0.94));
-                ui.center(p.notice, x, l.h - 98., 18., SUN, 275.);
+                ui.center(text, x, l.h - 98., 18., SUN, 275.);
             }
         }
         for (rect, action) in self.buttons(l, touch) {
@@ -299,11 +368,11 @@ impl Defense {
                     ui.surface(x, y, w, h);
                     ui.icon(ICON[kind], x + 16., y + 11., 20., PAL[kind]);
                     ui.center(
-                        &format!("快建  {label}    {price} 点"),
+                        &format!("快建  {label}    {price} 元"),
                         x + w * 0.5 + 10.,
                         y + 27.,
                         18.,
-                        if self.points >= price { PAPER } else { CORAL },
+                        if self.cash >= price { PAPER } else { CORAL },
                         w - 72.,
                     );
                 }
@@ -332,11 +401,11 @@ impl Defense {
                     }
                     ui.icon(ICON[k], x + 10., y + 10., 16., col);
                     ui.text(
-                        &format!("{} 点", COST[k]),
+                        &format!("{} 元", COST[k]),
                         x + 35.,
                         y + 24.,
                         14.,
-                        if COST[k] <= self.points { col } else { CORAL },
+                        if COST[k] <= self.cash { col } else { CORAL },
                     );
                     ui.line(NAMES[k], pt(x + 11., y + 46.), 16., PAPER, w - 17., false);
                 }
@@ -355,7 +424,9 @@ impl Defense {
                         Rotate => "旋转   R",
                         Upgrade => "升级",
                         Sell => "回收",
-                        Deselect => "取消选择",
+                        Move if p.moving => "移动中",
+                        Move => "移动",
+                        Deselect => "取消",
                         Focus(i) => ["博学广场", "北门平台", "馆内中庭"][i],
                         Zoom(q) => {
                             if q {
@@ -366,7 +437,7 @@ impl Defense {
                         }
                         _ => unreachable!(),
                     };
-                    let main = matches!(action, Start | Upgrade);
+                    let main = matches!(action, Start | Upgrade) || (action == Move && p.moving);
                     let bg = if main {
                         MINT
                     } else if action == Cash && p.confirm {
@@ -380,7 +451,11 @@ impl Defense {
                     }
                     let price;
                     let label = if action == Upgrade {
-                        price = format!("升级   {} 点", COST[p.kind]);
+                        price = format!("升级   {} 元", COST[p.kind]);
+                        &price
+                    } else if action == Sell {
+                        let b = &self.towers[p.selected.unwrap()];
+                        price = format!("回收 +{}", COST[b.kind] * u32::from(b.level));
                         &price
                     } else {
                         label
@@ -483,22 +558,50 @@ impl Defense {
                 1.,
             );
         };
-        if let Some((pos, ok)) = p.ghost {
-            preview(&Tower::new(p.kind, pos, p.turn), ok);
-        }
-        if let Some(i) = p.selected {
-            preview(&self.towers[i], true);
-        }
-        for (i, b) in self.towers.iter().enumerate() {
-            let a = p.project(b.p, l);
-            let color = if p.selected == Some(i) {
-                MINT
-            } else {
-                PAL[b.kind]
-            };
+        let marker = |b: &Tower, pos: Vec2, color| {
+            let a = p.project(pos, l);
             ui.tile(a.x - 17., a.y - 15., 34., 30., 8., c(NIGHT));
             ui.icon(ICON[b.kind], a.x - 13., a.y - 8., 16., color);
             ui.text(&b.level.to_string(), a.x + 4., a.y + 6., 14., color);
+        };
+        // Draw the active layer last, even when the upper tower hides it.
+        for (i, b) in self.towers.iter().enumerate() {
+            if p.selected != Some(i) {
+                marker(b, b.p, PAL[b.kind]);
+            }
+        }
+        if let Some(i) = p.selected {
+            let b = &self.towers[i];
+            if let Some((pos, ok)) = p.ghost {
+                let mut ghost = Tower::new(b.kind, pos, b.yaw);
+                ghost.level = b.level;
+                let col = if ok { MINT } else { CORAL };
+                line(screen(b.p), screen(pos), 2., col, 0.8);
+                preview(&ghost, ok);
+                marker(b, pos, col);
+            } else {
+                preview(b, true);
+                marker(b, b.p, MINT);
+                let a = p.project(b.p, l);
+                let count = self
+                    .towers
+                    .iter()
+                    .filter(|t| p.project(t.p, l).distance_squared(a) < 18. * 18.)
+                    .count();
+                if count > 1 {
+                    ui.tile(a.x - 46., a.y - 43., 92., 23., 6., tint(NIGHT, 0.95));
+                    ui.center(
+                        &format!("{} 座 · 点切换", count),
+                        a.x,
+                        a.y - 27.,
+                        13.,
+                        MINT,
+                        86.,
+                    );
+                }
+            }
+        } else if let Some((pos, ok)) = p.ghost {
+            preview(&Tower::new(p.kind, pos, p.turn), ok);
         }
     }
 }

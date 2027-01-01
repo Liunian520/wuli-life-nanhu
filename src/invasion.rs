@@ -940,6 +940,7 @@ struct Input {
     cycle_dir: i8,
     toggle_briefing: bool,
     dismiss_briefing: bool,
+    skip_loot: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Result {
@@ -1688,6 +1689,7 @@ impl Game {
             cycle_dir,
             toggle_briefing: !self.raid.extracting() && is_key_pressed(K),
             dismiss_briefing: is_key_pressed(Enter) || is_key_pressed(Space),
+            skip_loot: is_key_pressed(Enter),
         };
         let cam = self.camera(&scene.walls);
         let cam_fwd = (cam.target - cam.position).normalize_or_zero();
@@ -4563,14 +4565,18 @@ impl Raid {
             FirearmKind::RocketLauncher => (1, 0.004, 58., 2.5),
             FirearmKind::Flamethrower => (2, 0.11, 27., 0.62),
         };
-        let (pellets, base_spread, spd, life) = if let Some(g) = profile {
-            let (spd, life) = match model {
-                Some(34) => (80., 0.085),
-                Some(17..=20) => (108., 0.55),
-                Some(21..=29) => (154., 1.15),
-                _ => (spd, life),
+        let (pellets, base_spread, spd, life) = if let Some((id, g)) = model.zip(profile) {
+            // Armoury shots fly faster but retain their previous maximum range.
+            let (speed, range) = match id {
+                0..=9 => (400., 120. * 0.85),
+                10..=16 => (450., 120. * 0.85),
+                17..=20 => (380., 108. * 0.55),
+                21..=29 => (650., 154. * 1.15),
+                30..=33 => (900., 225. * 1.65),
+                34 => (80., 80. * 0.085),
+                _ => (spd, spd * life),
             };
-            (g.pellets, g.spread, spd, life)
+            (g.pellets, g.spread, speed, range / speed)
         } else {
             (pellets, base_spread, spd, life)
         };
@@ -4778,19 +4784,6 @@ impl Raid {
         // Save the exact collision point before the projectile disappears.
         let mut stopped = Vec::new();
         let solo = self.extracting();
-        let mut stop = |pr: &FirearmProj, ev: HitEvent| {
-            if solo && pr.kind == FirearmKind::SniperRifle {
-                let p = match &ev {
-                    HitEvent::Frog(p, _)
-                    | HitEvent::Mini(_, p, _)
-                    | HitEvent::Student(_, p, _)
-                    | HitEvent::Building(_, p, _)
-                    | HitEvent::Ground(p, _) => *p,
-                };
-                stopped.push(extraction::Wake::from_shot(pr, p));
-            }
-            hits.push(ev);
-        };
         let targets = naiwa::Targets::new(self);
         let leader = self.leader_target();
         let minis: [Option<_>; extraction::ACTOR_CAP] = std::array::from_fn(|i| {
@@ -4801,8 +4794,16 @@ impl Raid {
         let students = &self.assimilated_students;
         let mut projs = std::mem::take(&mut self.firearm_projs);
         projs.retain_mut(|pr| {
-            pr.age += dt;
-            if pr.age >= pr.life {
+            // A low-frame-rate tick can include the entire last part of a
+            // sortie shot. Sweep that part up to its range before retiring it.
+            let travel = if solo {
+                dt.min((pr.life - pr.age).max(0.))
+            } else {
+                dt
+            };
+            let prev = if pr.age <= 1e-5 { pr.origin } else { pr.pos };
+            pr.age += travel;
+            if !solo && pr.age >= pr.life {
                 return false;
             }
             match pr.kind {
@@ -4811,19 +4812,13 @@ impl Raid {
                 FirearmKind::Flamethrower => pr.vel.y += 2.6 * dt,
                 _ => {}
             }
-            let old_pos = pr.pos;
-            let prev = if pr.age <= dt + 1e-5 {
-                pr.origin
-            } else {
-                old_pos
-            };
-            pr.pos += pr.vel * dt;
+            pr.pos += pr.vel * travel;
             // Pick the closest swept-segment target hit along prev -> pr.pos.
-            let mut best: Option<(f32, HitEvent)> = None;
+            let mut best: Option<(f32, Vec3, HitEvent)> = None;
             let mut offer = |q: Vec3, ev: HitEvent| {
                 let d2 = prev.distance_squared(q);
-                if best.as_ref().is_none_or(|(bd, _)| d2 < *bd) {
-                    best = Some((d2, ev));
+                if best.as_ref().is_none_or(|(bd, _, _)| d2 < *bd) {
+                    best = Some((d2, q, ev));
                 }
             };
             // 1. Assimilated Classmates (purify shield hits).
@@ -4855,23 +4850,50 @@ impl Raid {
             if let Some(q) = self.hall_hit(prev, pr.pos) {
                 offer(q, HitEvent::Building(6, q, pr.kind));
             }
-            if let Some((_, ev)) = best {
-                stop(pr, ev);
+            if solo {
+                // Match the reticle's outdoor sampling interval. At 30 fps
+                // one sniper step spans 30 m, potentially crossing a building
+                // and a target behind it. Hall fixtures use exact hits above.
+                let end = best.as_ref().map_or(pr.pos, |(_, q, _)| *q);
+                let steps = (prev.distance(end) / 0.9).ceil() as usize;
+                for i in 1..=steps {
+                    let p = prev.lerp(end, i as f32 / steps as f32);
+                    let event = if let Some(id) = self.hit_building_at(p) {
+                        HitEvent::Building(id, p, pr.kind)
+                    } else if p.y <= ground(p.xz()) + 0.12 {
+                        HitEvent::Ground(p, pr.kind)
+                    } else {
+                        continue;
+                    };
+                    best = Some((prev.distance_squared(p), p, event));
+                    break;
+                }
+                if pr.kind == FirearmKind::SniperRifle && (best.is_some() || pr.age >= pr.life) {
+                    let end = best.as_ref().map_or(pr.pos, |(_, q, _)| *q);
+                    stopped.push(extraction::Wake::from_shot(pr, end));
+                }
+            }
+            if let Some((_, _, ev)) = best {
+                hits.push(ev);
                 return false;
+            }
+            if solo {
+                return pr.age < pr.life;
             }
             // 4. Check all 14 Nanhu Campus building zones (Boxue + 8 landmarks).
             let mid = prev.lerp(pr.pos, 0.5);
             let mid_bid = self.hit_building_at(mid);
             if let Some(bid) = mid_bid.or_else(|| self.hit_building_at(pr.pos)) {
-                stop(
-                    pr,
-                    HitEvent::Building(bid, if mid_bid.is_some() { mid } else { pr.pos }, pr.kind),
-                );
+                hits.push(HitEvent::Building(
+                    bid,
+                    if mid_bid.is_some() { mid } else { pr.pos },
+                    pr.kind,
+                ));
                 return false;
             }
             // 5. Check ground impact.
             if pr.pos.y <= ground(pr.pos.xz()) + 0.12 {
-                stop(pr, HitEvent::Ground(pr.pos, pr.kind));
+                hits.push(HitEvent::Ground(pr.pos, pr.kind));
                 return false;
             }
             true

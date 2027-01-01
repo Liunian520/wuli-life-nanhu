@@ -10,7 +10,7 @@ unsafe extern "C" {
     fn nanhu_store(badges: u32, lap: u32, trial: u32) -> i32;
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn path() -> Option<std::path::PathBuf> {
+pub(crate) fn path() -> Option<std::path::PathBuf> {
     let root = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("XDG_DATA_HOME"))
         .map(std::path::PathBuf::from)
@@ -75,12 +75,18 @@ impl Game {
         &mut self,
         file: std::path::PathBuf,
     ) -> Option<(std::path::PathBuf, SaveState<StockRow>)> {
+        let row = Self::stored_bank(&file)?;
+        (self.extraction_bank, self.store) = row;
+        Some((file, SaveState::new(row)))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn stored_bank(file: &std::path::Path) -> Option<StockRow> {
         use std::io::ErrorKind::NotFound;
         // Only missing files permit fallback. A broken newer record must
         // never be overwritten with an older balance or a starter kit.
         let mut row = (3000, crate::armory::Armory::default());
         for (source, tag) in [
-            (file.clone(), Some("NANHU3")),
+            (file.to_path_buf(), Some("NANHU3")),
             (file.with_file_name("extraction-v2.txt"), Some("NANHU2")),
             (file.with_file_name("extraction-v1.txt"), None),
         ] {
@@ -101,8 +107,7 @@ impl Game {
         }
         // The first change goes to the new path. Never edit legacy files
         // or write anything merely because the user opened the game.
-        (self.extraction_bank, self.store) = row;
-        Some((file, SaveState::new(row)))
+        Some(row)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn write_bank(file: &std::path::Path, (bank, store): StockRow) -> bool {

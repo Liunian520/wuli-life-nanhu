@@ -13,6 +13,7 @@ mod effects;
 mod first_person;
 mod frame_pacing;
 mod geometry;
+mod guard;
 #[cfg(local_guest)]
 mod guest;
 mod guide;
@@ -290,6 +291,7 @@ struct Game {
     extraction_bank: u32,
     store: armory::Armory,
     stash_warning: bool,
+    guard: guard::Guard,
     raid: invasion::Raid,
     p: Vec2,
     yaw: f32,
@@ -377,6 +379,7 @@ impl Default for Game {
             extraction_bank: 0,
             store: Default::default(),
             stash_warning: cfg!(target_arch = "wasm32"),
+            guard: Default::default(),
             raid: Default::default(),
             p: START,
             yaw: 0.,
@@ -509,6 +512,7 @@ impl Game {
             extraction_bank: self.extraction_bank,
             store: self.store,
             stash_warning: self.stash_warning,
+            guard: std::mem::take(&mut self.guard),
             first_person: self.roam_view(),
             lite: self.lite,
             fps_index: self.fps_index,
@@ -751,8 +755,11 @@ impl Game {
             && self.raid.restart_ready()
             && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::R))
         {
+            if self.raid.extracting() && self.guard.wallet_pending() {
+                return;
+            }
             if self.raid.defending() {
-                self.deploy_defense(self.raid.drop_index());
+                self.start_guard(self.raid.drop_index(), self.guard.relaxed);
             } else if self.raid.extracting() {
                 self.deploy(self.raid.drop_index());
             } else {
@@ -2767,6 +2774,9 @@ async fn main() {
         g.stash_warning = state.is_none();
         state
     };
+    if !scripted && !menu_preview {
+        g.load_guard();
+    }
     let mut saved = SaveState::new(if scripted { [0; 3] } else { g.load_records() });
     #[cfg(feature = "frame-benchmark")]
     let (mut bench, mut sample) = (benchmark::Benchmark::new(), 0);
@@ -2906,7 +2916,7 @@ async fn main() {
                             .pause_step("正在部署物资和奶蛙…", 1.0, 0.28)
                             .await;
                         inv_loader.finish().await;
-                        controls.resume();
+                        controls.resume_mission(g.raid.planning());
                     }
                     menu::Action::Quit => break,
                 }
@@ -2935,15 +2945,22 @@ async fn main() {
                     }
                 }
             }
+            g.sync_guard(get_time());
             let silent = controls.suspended() || g.raid.planning();
             music.update(&mut g, silent);
             menu.sync(&g, &controls, &music);
+            let committed = g.guard.committed.take();
             #[cfg(target_arch = "wasm32")]
-            g.sync_web_bank(&mut web_bank);
+            {
+                if committed.is_some() {
+                    web_bank = committed;
+                }
+                g.sync_web_bank(&mut web_bank);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some((path, saved)) = &mut bank_file {
                 saved.sync((g.extraction_bank, g.store), get_time(), |v| {
-                    Game::write_bank(path, v)
+                    Some(v) == committed || Game::write_bank(path, v)
                 });
                 g.stash_warning = saved.pending();
             }
@@ -3141,6 +3158,20 @@ async fn main() {
                     Some(&vfx.terrain_icons),
                     Some(cam),
                 );
+                if g.raid.defending()
+                    && (g.raid.planning() || g.raid.finished())
+                    && (g.guard.warning() || g.stash_warning)
+                {
+                    let ui = overlay::Hud::new(&font);
+                    let mid = ui.layout.w * 0.5;
+                    let msg = if g.guard.unavailable {
+                        "守馆存档不可用或已在其他窗口更新，请重新打开"
+                    } else {
+                        "进度或仓库尚未保存，请暂时不要退出"
+                    };
+                    ui.surface(mid - 222., 76., 444., 36.);
+                    ui.center(msg, mid, 100., 16., overlay::SUN, 422.);
+                }
                 if g.shared_pickup_available() {
                     g.prompt(&font);
                 }

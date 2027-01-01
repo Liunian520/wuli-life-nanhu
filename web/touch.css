@@ -144,6 +144,12 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad.solo #panels button:not([data-code="Escape"]) {display:none}
 #stage:has(#pad.solo[data-mode="1"]:not(.ended)) #fps {top:39%}
 #pad.raid.solo #play .top button.map-button {display:grid}
+#pad:not(.defense) #skip-loot {display:none}
+#pad #skip-loot:not([hidden]) {
+  position:absolute; left:50%; top:28%; transform:translateX(-50%);
+  background:#174845eb; color:#a7ffe5; border-color:#72edc9;
+}
+#pad #skip-loot.active {background:#72edc9; color:#092438}
 #pad.solo #play .top {top:29%; max-width:calc(40% - 8px); flex-wrap:wrap}
 #pad.solo #play .top button {padding:0 7px; min-width:var(--unit)}
 #pad.solo #spells {grid-template-columns:repeat(4,1fr)}

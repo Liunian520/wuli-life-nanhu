@@ -32,6 +32,13 @@ impl Game {
                 0.066,
             ),
             12 => (pt(23., -137.), 0., 0.145),
+            19 => (pt(0., -128.), 0., 0.18),
+            20 => (pt(-21., -117.), -0.05, 0.07),
+            21 => (
+                center + pt(-library::NORTH_STAIR_X, library::NORTH_LANDING_Z),
+                0.,
+                0.34,
+            ),
             _ => (center + pt(-2., -21.), 0.21, 0.025),
         };
         self.p = p;
@@ -51,7 +58,32 @@ impl Game {
             r.mini_frogs.retain(|f| hall::inside(f.pos));
             d.visited = true;
         }
-        if idx == 17 || idx == 18 {
+        if matches!(idx, 20 | 21) {
+            r.mini_frogs.clear();
+            d.visited = true;
+            d.relaxed = true;
+            s.value = 2000;
+            d.cash = s.bank + s.value;
+            d.launch();
+            let frames = if idx == 20 { 12 * 60 } else { 21 * 60 };
+            for _ in 0..frames {
+                r.advance_defense(1. / 60., None, 80);
+                r.time += 1. / 60.;
+            }
+        } else if idx == 19 {
+            r.mini_frogs.clear();
+            d.visited = true;
+            d.wave = 3;
+            r.mini_frogs_defeated = 37;
+            s.value = 5500;
+            d.cash = s.bank + s.value;
+            s.drop_pack(p + pt(-2., -6.), true);
+            s.drop_pack(p + pt(3., -11.), false);
+            s.drop_pack(p + pt(-7., -16.), false);
+            s.notice_time = 0.;
+            r.defense_progress(0., false);
+            r.defense_progress(4.5, false);
+        } else if idx == 17 || idx == 18 {
             self.p = pt(0., -129.);
             self.h = floor(self.p);
             self.yaw = 0.;
@@ -84,7 +116,8 @@ impl Game {
             d.plan.choices = Some([3, 8, 6]);
             d.pick(0);
             d.plan.lift = 1.;
-            d.points = 38;
+            s.value = 6500;
+            d.cash = s.bank + s.value;
             d.plan.timer = 0.;
             for (kind, x, z) in [
                 (0, -22., -130.),
@@ -149,7 +182,7 @@ impl Game {
             d.visited = true;
             r.mini_frogs_defeated = 6;
             if idx == 2 {
-                r.defense_progress();
+                r.defense_progress(0., false);
                 let d = r.sortie.as_mut().unwrap().defense.as_mut().unwrap();
                 d.plan.lift = 1.;
                 d.plan.choices = Some([3, 8, 6]);
@@ -166,7 +199,7 @@ impl Game {
                 d.kills_at_clear = r.mini_frogs_defeated;
                 d.begin();
                 s.value = 3000;
-                d.points = 24;
+                d.cash = s.bank + s.value;
                 for n in 0..3 {
                     d.quick(n);
                 }
@@ -183,7 +216,7 @@ impl Game {
                         break;
                     }
                     r.advance_defense(1. / 60., None, 80);
-                    r.defense_progress();
+                    r.defense_progress(1. / 60., false);
                     r.time += 1. / 60.;
                 }
                 if idx == 9 && !r.finished() {
@@ -200,6 +233,7 @@ impl Game {
                     d.flawless = 7;
                     d.pending = 0;
                     s.value = 5000;
+                    d.cash = (i64::from(s.bank) + d.net(s.value)).max(0) as u32;
                     r.mini_frogs.clear();
                     r.finish_defense(true);
                 }

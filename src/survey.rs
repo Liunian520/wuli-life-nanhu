@@ -43,7 +43,7 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
                     6
                 },
             ),
-            ("--defense", "defense", 19),
+            ("--defense", "defense", 22),
             ("--guard-reel", "guard", 420),
             ("--move-reel", "move", 180),
             ("--guard-action", "assault", 240),

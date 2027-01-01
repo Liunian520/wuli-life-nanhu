@@ -190,7 +190,11 @@
     if (!p) return;
     pointers.delete(id);
     if (p.kind === 'fire') firing = false;
-    if (p.kind === 'menu') menuPointer('up', p);
+    if (p.kind === 'menu') {
+      // A touch cancellation must release the button without committing a
+      // planning drag at the last sampled map position.
+      menuPointer('up', mode === 7 && !confirmed ? {x:-32, y:-32} : p);
+    }
     if (p.kind === 'stick') stick.firstElementChild.style.transform = '';
     p.el.classList.remove('active');
     syncKeys();
@@ -372,6 +376,11 @@
     },
     soloItem(item) { soloItem = item; itemChanged = true; },
     state(flags) {
+      if (flags === -12 || flags === -13) {
+        const skip = byId('skip-loot'), hidden = flags === -13;
+        if (skip.hidden !== hidden) skip.hidden = hidden;
+        return 1;
+      }
       if (flags === -10 || flags === -11) {
         const available = flags === -10;
         pad.classList.toggle('pickup', available);

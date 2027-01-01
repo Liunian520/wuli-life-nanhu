@@ -998,12 +998,59 @@ impl Menu {
                 ("安全撤离", "在绿色区域停留 4 秒，受伤或离开会中断。"),
             ],
         };
-        for (i, (label, order)) in orders.into_iter().enumerate() {
-            let y = 253. + i as f32 * if guide { 36. } else { 27. };
-            l.text(font, label, 24., y, 16., c(SUN));
-            l.text(font, order, 117., y, 16., WHITE);
+        if defense && !guide {
+            for (relaxed, key, label) in [
+                (false, "1", "标准   双路齐攻"),
+                (true, "2", "轻松   双路错峰"),
+            ] {
+                let rect = pace_button(relaxed);
+                let active = self.relaxed == relaxed;
+                let ink = if active { c(MINT) } else { c(PALE) };
+                l.rect(rect, c(if active { 0x15504f } else { 0x1b374e }));
+                if active {
+                    l.rect(Rect::new(rect.x, rect.y, 4., rect.h), ink);
+                }
+                l.text(
+                    font,
+                    label,
+                    rect.x + if touch { 41. } else { 20. },
+                    rect.y + 30.,
+                    18.,
+                    ink,
+                );
+                if !touch {
+                    l.key(font, key, rect.x + 169., rect.y + 11., 24.);
+                }
+            }
+            let plan = if self.relaxed {
+                "先夺馆，再轮流守两路。每波预告哪边先来。"
+            } else {
+                "先夺馆，再同时守两路。每五波迎战首领。"
+            };
+            l.text(font, plan, 24., 308., 16., WHITE);
+        } else {
+            for (i, (label, order)) in orders.into_iter().enumerate() {
+                let y = 253. + i as f32 * if guide { 36. } else { 27. };
+                l.text(font, label, 24., y, 16., c(SUN));
+                l.text(font, order, 117., y, 16., WHITE);
+            }
         }
-        let (policy, ink) = if defense {
+        let replacing =
+            !guide && defense && g.guard.wave.is_some() && self.replace_until > get_time();
+        let (policy, ink) = if replacing {
+            ("再次确认将替换守馆存档，已入仓余额保留。", 0xffb78d)
+        } else if (defense || g.guard.wallet_pending()) && !guide && g.guard.warning() {
+            (
+                if g.guard.unavailable {
+                    "存档不可用或已在其他窗口更新，请重新打开。"
+                } else {
+                    "存档写入失败，正在重试。"
+                },
+                0xffb78d,
+            )
+        } else if defense && !guide {
+            ("捡包 20 秒，整备存档入仓。与搜打撤共用余额。", MINT)
+        } else if defense {
             ("无需搜集物资，失败也保留装备和已得奖励。", MINT)
         } else {
             ("撤离可带回物资，失败会损失带入的装备，刀保留。", 0xffb78d)
@@ -1024,13 +1071,58 @@ impl Menu {
                 "轻按空格跳跃，前进时按住空格翻越矮障碍。",
             ]
         };
-        for (i, line) in instructions.into_iter().enumerate() {
-            let y = if guide {
-                426. + i as f32 * 34.
+        if defense && !guide {
+            let [resume, scores] = guard_actions();
+            let active = g.guard.wave.is_some() && !g.guard.warning();
+            let best = if self.relaxed {
+                g.lb.relaxed_best
             } else {
-                375. + i as f32 * 22.
+                g.lb.defense_best
             };
-            l.text(font, line, 24., y, 16., WHITE);
+            l.rect(resume, c(if active { MINT } else { 0x172f41 }));
+            let text = if let Some(w) = g.guard.wave.filter(|_| active) {
+                format!(
+                    "继续守馆  ·  {} {} 波{}",
+                    if g.guard.relaxed { "轻松" } else { "标准" },
+                    w,
+                    if touch { "" } else { "   C" }
+                )
+            } else if best > 0 {
+                format!("本机最佳    {} 波", best)
+            } else {
+                "暂无守馆存档".into()
+            };
+            l.fit(
+                font,
+                &text,
+                pt(40., 396.),
+                18.,
+                236.,
+                c(if active { NAVY } else { PALE }),
+            );
+            l.rect(scores, c(0x26455b));
+            l.text(
+                font,
+                match (self.relaxed, touch) {
+                    (true, true) => "轻松守馆榜",
+                    (true, false) => "轻松榜    L",
+                    (false, true) => "标准守馆榜",
+                    (false, false) => "标准榜    L",
+                },
+                331.,
+                396.,
+                18.,
+                c(SUN),
+            );
+        } else {
+            for (i, line) in instructions.into_iter().enumerate() {
+                let y = if guide {
+                    426. + i as f32 * 34.
+                } else {
+                    375. + i as f32 * 22.
+                };
+                l.text(font, line, 24., y, 16., WHITE);
+            }
         }
         if guide {
             self.button(l, font, 0, "返回", None);
@@ -1040,7 +1132,11 @@ impl Menu {
                 l,
                 font,
                 0,
-                if defense {
+                if replacing {
+                    "确认重开"
+                } else if defense && g.guard.wave.is_some() {
+                    "重新空降"
+                } else if defense {
                     "空降夺馆"
                 } else {
                     "开始突围"
@@ -1742,18 +1838,49 @@ impl Menu {
         g: &Game,
     ) {
         let lb = &g.lb;
-        self.button(l, font, 0, lb.board.short_label(), None);
-        self.button(l, font, 1, "刷新", None);
         let editing = lb.draft.is_some();
-        let hint = if lb.next_change.is_empty() {
-            "三榜共用昵称 · 每月可改一次".to_owned()
+        let defense = lb.board.is_library();
+        let relaxed = lb.board == leaderboard::BoardKey::LibraryRelaxed;
+        let (history, best) = if relaxed {
+            (&g.guard.relaxed_history, lb.relaxed_best)
+        } else {
+            (&g.guard.history, lb.defense_best)
+        };
+        let local = defense
+            && !editing
+            && (self.guard_history
+                || (lb.entries.is_empty()
+                    && (lb.loading || !lb.error.is_empty())
+                    && !history.is_empty()));
+        let title = if local && relaxed {
+            "守馆轻松榜 · 本机"
+        } else if local {
+            "守馆标准榜 · 本机"
+        } else {
+            lb.board.short_label()
+        };
+        self.button(l, font, 0, title, None);
+        self.button(l, font, 1, "刷新", None);
+        let hint = if defense && !editing {
+            if self.guard_history {
+                "查看云榜   L".to_owned()
+            } else if best > 0 {
+                format!("本机最佳 {best} 波 · 前十 L")
+            } else {
+                "本机记录   L".to_owned()
+            }
+        } else if lb.next_change.is_empty() {
+            "各榜共用昵称 · 每月可改一次".to_owned()
         } else {
             format!(
                 "可改名时间 {}",
                 lb.next_change.chars().take(16).collect::<String>()
             )
         };
-        l.rect(Rect::new(404., 178., 256., 44.), overlay::tint(NAVY, 0.94));
+        l.rect(
+            HISTORY_BUTTON,
+            overlay::tint(if defense && !editing { 0x26455b } else { NAVY }, 0.94),
+        );
         l.fit(font, &hint, pt(416., 206.), 17., 232., c(0x79f1c6));
         l.plate(Rect::new(0., 234., 660., 332.), c(SUN));
 
@@ -1798,9 +1925,18 @@ impl Menu {
                 0xffb24c
             }),
         );
-        if lb.entries.is_empty() {
-            let (message, ink, face) = if lb.loading {
+        let empty = if local {
+            history.is_empty()
+        } else {
+            lb.entries.is_empty()
+        };
+        if empty {
+            let (message, ink, face) = if local {
+                ("本机暂无记录，守住第一波并结算后开始记录", c(PALE), font)
+            } else if lb.loading {
                 ("正在拉取云端排行榜…", c(PALE), font)
+            } else if defense && !lb.error.is_empty() {
+                ("守卫云榜未连接，点刷新重试", c(0xffb89f), font)
             } else if !lb.error.is_empty() {
                 if has_cloud_font {
                     flush_cloud_glyphs(&lb.error);
@@ -1808,8 +1944,8 @@ impl Menu {
                 (lb.error.as_str(), c(0xffb89f), cloud_font)
             } else {
                 (
-                    if lb.board == leaderboard::BoardKey::LibraryDefense {
-                        "守住第一波后，主动结算或失败都可上榜"
+                    if defense {
+                        "连续守馆通过首波，结算后可上榜。续守只记本机"
                     } else {
                         "暂无上榜记录，快来拿下榜首！"
                     },
@@ -1830,13 +1966,46 @@ impl Menu {
             l.rect(Rect::new(16., 276., 628., 29.), c(0x1b3c51));
             for (label, x) in [
                 ("排名", 22.),
-                ("玩家昵称", 80.),
+                (
+                    if local {
+                        "本机前十"
+                    } else {
+                        "玩家昵称"
+                    },
+                    80.,
+                ),
                 ("成绩", 292.),
                 ("详情", 418.),
             ] {
                 l.text(font, label, x, 297., 16., c(PALE));
             }
-            for (idx, row) in lb.entries.iter().take(10).enumerate() {
+            let count = if local {
+                history.len()
+            } else {
+                lb.entries.len()
+            };
+            for idx in 0..count.min(10) {
+                let (rank, who, score, detail) = if local {
+                    let record = &history[idx];
+                    (
+                        idx as u32 + 1,
+                        if record.resumed {
+                            "续战"
+                        } else {
+                            "连续守馆"
+                        },
+                        record.score(),
+                        format!("{} 波 · 共击败 {} 只", record.waves, record.kills),
+                    )
+                } else {
+                    let row = &lb.entries[idx];
+                    (
+                        row.rank,
+                        row.display_name.as_str(),
+                        row.score_value,
+                        row.detail(lb.board),
+                    )
+                };
                 let y = 322. + idx as f32 * 22.;
                 if idx % 2 == 1 {
                     l.rect(
@@ -1844,57 +2013,31 @@ impl Menu {
                         overlay::tint(0x244961, 0.42),
                     );
                 }
-                if lb
-                    .my_standing
-                    .as_ref()
-                    .is_some_and(|me| me.is_public_listed && me.rank == Some(row.rank))
+                if !local
+                    && lb
+                        .my_standing
+                        .as_ref()
+                        .is_some_and(|me| me.is_public_listed && me.rank == Some(rank))
                 {
                     l.rect(
                         Rect::new(16., y - 15., 628., 20.),
                         Color::new(0.13, 0.58, 0.47, 0.35),
                     );
                 }
-                let rank_col = match row.rank {
+                let rank_col = match rank {
                     1 => 0xffcf68,
                     2 => 0xd9e4ec,
                     3 => 0xe0a16b,
                     _ => 0xb9cdd6,
                 };
-                l.fit(
-                    font,
-                    &format!("#{}", row.rank),
-                    pt(22., y),
-                    18.,
-                    52.,
-                    c(rank_col),
-                );
-                let who = &row.display_name;
-                let detail = match lb.board {
-                    leaderboard::BoardKey::InvasionScore => {
-                        let mut parts = Vec::new();
-                        if !row.grade.is_empty() {
-                            parts.push(row.grade.clone());
-                        }
-                        if !row.major.is_empty() {
-                            parts.push(row.major.clone());
-                        }
-                        if let Some(pct) = row.integrity_pct {
-                            parts.push(format!("{pct}%"));
-                        }
-                        parts.join(" · ")
-                    }
-                    leaderboard::BoardKey::CampusTrial => row.vehicle.clone(),
-                    leaderboard::BoardKey::LibraryDefense => {
-                        leaderboard::DefenseScore::detail(row.score_value)
-                    }
-                };
+                l.fit(font, &format!("#{rank}"), pt(22., y), 18., 52., c(rank_col));
                 if has_cloud_font {
                     flush_cloud_glyphs(&format!("{who}{detail}"));
                 }
                 // Browser nicknames use the system font, with up to one em per character.
                 let name_size = (198. / who.chars().count().max(1) as f32).min(18.);
                 l.nickname(cloud_font, who, 80., y, name_size);
-                let score_str = leaderboard::format_score(lb.board, row.score_value);
+                let score_str = leaderboard::format_score(lb.board, score);
                 l.fit(font, &score_str, pt(292., y), 18., 116., c(SUN));
                 l.fit(cloud_font, &detail, pt(418., y), 18., 222., c(PALE));
             }
@@ -1909,8 +2052,20 @@ impl Menu {
                 "2 至 12 个汉字、英文字母或数字 · 确认后一个月内不能再改".into(),
                 0xffcf68,
             )
+        } else if defense && self.guard_history {
+            ("本机按积分记录前十 · 续守不上传云榜".into(), 0x79f1c6)
         } else if !lb.error.is_empty() && !lb.entries.is_empty() {
             ("刷新失败，当前显示上次的榜单".into(), 0xff856e)
+        } else if local && lb.loading {
+            ("正在连接守卫云榜 · 当前显示本机前十".into(), 0xffcf68)
+        } else if defense && !lb.error.is_empty() && lb.status_banner.as_ref().is_none_or(|b| !b.ok)
+        {
+            let msg = if local {
+                "守卫云榜未连接 · 当前显示本机前十 · 点刷新重试"
+            } else {
+                "守住第一波并结算后即可查看本机成绩"
+            };
+            (msg.into(), 0xffcf68)
         } else if let Some(b) = &lb.status_banner {
             (b.message.clone(), if b.ok { 0x79f1c6 } else { 0xff856e })
         } else if let Some(me) = &lb.my_standing {
@@ -1979,7 +2134,7 @@ impl Menu {
                 l,
                 font,
                 3,
-                if lb.board == leaderboard::BoardKey::LibraryDefense {
+                if defense {
                     "计分说明"
                 } else {
                     "本机游客说明"
@@ -2057,7 +2212,13 @@ impl Menu {
                 l.fit(
                     font,
                     if home && g.mode == PlayMode::Invasion && g.raid.defending() {
-                        "结束本局将中止图书馆守卫，仓库装备会保留。"
+                        if g.guard.warning() {
+                            "存档尚未写入，离开可能丢失进度。"
+                        } else if g.guard.wave.is_some() {
+                            "保留上次整备进度，准备页可继续守馆。"
+                        } else {
+                            "尚未存档，整备后才能继续守馆。"
+                        }
                     } else if home && g.mode == PlayMode::Invasion && g.raid.extracting() {
                         "结束本局将失去带入装备与未撤离物资，刀保留。"
                     } else if home {

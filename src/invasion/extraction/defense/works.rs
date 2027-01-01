@@ -1,4 +1,4 @@
-//! Build costs are local to this sortie. A tower owns both its position and cooldown.
+//! Use the same currency for the shop and field equipment. A tower owns both its position and cooldown.
 use super::*;
 
 pub(in crate::invasion::extraction) const NAMES: [&str; 11] = [
@@ -14,7 +14,8 @@ pub(in crate::invasion::extraction) const NAMES: [&str; 11] = [
     "小蛋蛋车",
     "广场门禁",
 ];
-pub(super) const COST: [u32; 11] = [2, 4, 4, 3, 3, 2, 3, 3, 4, 5, 2];
+pub(super) const COST: [u32; 11] = [500, 1000, 1000, 750, 750, 500, 750, 750, 1000, 1250, 500];
+pub(super) const GRANT: u32 = 1000;
 
 // The turnstile's outer posts sit three metres either side of its centre.
 pub(super) fn half_width(kind: usize) -> f32 {
@@ -46,7 +47,7 @@ pub(super) const PERKS: [(&str, &str); 11] = [
     ("工交车", "附近三种工事联动提速"),
     ("厚德博学", "本局武器伤害 +20%"),
     ("校门口见", "校门和校车冷却缩短"),
-    ("经费到账", "立即获得 4 点建设经费"),
+    ("奖金到账", "立即获得 1000 现金"),
     ("紧急修缮", "恢复 30% 图书馆控制权"),
     ("追求卓越", "所有工事等级上限 +1"),
     ("应急供电", "下波工事充能速度 +50%"),
@@ -61,6 +62,7 @@ pub(in crate::invasion::extraction) struct Tower {
     pub(super) flash: f32,
     pub(super) shot: Option<(u32, Vec2)>,
     pub(super) reload: f32,
+    pub(super) linked: bool,
     uses: u8,
 }
 impl Tower {
@@ -73,6 +75,7 @@ impl Tower {
             flash: 0.,
             shot: None,
             reload: 0.,
+            linked: false,
             uses: 0,
         }
     }
@@ -98,31 +101,43 @@ impl Tower {
 }
 
 impl Defense {
+    // Lifetime net is for the results screen only. Never reapply it to the
+    // wallet: earlier waves may already have funded purchases in the shop.
+    pub(in crate::invasion::extraction) fn net(&self, earnings: u32) -> i64 {
+        let invested = self
+            .towers
+            .iter()
+            .map(|b| i64::from(COST[b.kind]) * i64::from(b.level))
+            .sum::<i64>();
+        i64::from(earnings) + i64::from(self.grants) * i64::from(GRANT) - invested
+    }
     pub(super) fn max_level(&self) -> u8 {
         3 + self.bonuses[8]
     }
-    pub(super) fn reward(&mut self, kills: u32) {
-        if self.wave > self.cleared && self.wave > 1 && !self.breached {
+    pub(super) fn record_clear(&mut self, kills: usize) {
+        if self.wave <= self.cleared {
+            return;
+        }
+        if self.wave > 1 && !self.breached {
             self.flawless += 1;
         }
         self.cleared = self.wave;
-        self.kills_at_clear = kills as usize;
+        self.kills_at_clear = kills;
+    }
+    pub(super) fn reward(&mut self, kills: u32) {
+        self.record_clear(kills as usize);
         self.break_time = BREAK;
         self.surge = None;
-        self.points = self.points.saturating_add(if self.wave == 1 {
-            6
-        } else if self.wave.is_multiple_of(5) {
-            5
-        } else {
-            3
-        });
         self.plan.new_break(self.wave, kills, self.bonuses, self.hp);
     }
     pub(super) fn pick(&mut self, index: usize) {
         if let Some(choices) = self.plan.choices.take() {
             let i = choices[index];
             match i {
-                6 => self.points = self.points.saturating_add(4),
+                6 => {
+                    self.grants = self.grants.saturating_add(1);
+                    self.cash = self.cash.saturating_add(GRANT);
+                }
                 7 => self.hp = (self.hp + 30.).min(100.),
                 9 | 10 => self.surge = Some(i),
                 _ => self.bonuses[i] += 1,
@@ -157,7 +172,7 @@ impl Defense {
             if matches!(self.towers[i].kind, 0 | 10) != slow_pass {
                 continue;
             }
-            let link = if self.bonuses[3] > 0 && self.linked(i) {
+            let link = if self.towers[i].linked {
                 1. + self.bonuses[3] as f32 * 0.25
             } else {
                 1.

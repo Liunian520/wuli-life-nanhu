@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="stylesheet" href="./touch.css?v=7">
+<link rel="stylesheet" href="./touch.css?v=8">
 <link rel="icon" href="data:,"><title>武理人生-南湖 · 武汉理工大学</title>
 <style>
 html,body,canvas{width:100%;height:100%;margin:0;overflow:hidden;background:#102336}
@@ -103,6 +103,7 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
     <button data-code="Enter" id="retry-round">再来一局</button>
   </div>
   <div id="play">
+    <button id="skip-loot" data-code="Enter" hidden>提前整备</button>
     <div class="row top">
       <button data-code="Escape" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
       <button class="map-button" data-code="KeyM">地图</button><button data-code="F2">手册</button>
@@ -168,7 +169,7 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
       <p>左手推摇杆移动，推到底加速。右手滑动画面转动视角，双指捏合调整远近。</p>
       <p>奶蛙入侵中，按住攻击并滑动可转向，点开镜切换视野。点换弹装填备用弹药，弹匣打空后自动换弹。</p>
       <p>图书馆攻防中，点「装备」切枪或检视，点急救回血。按住下蹲可蹲行，前进时长按跳跃可翻越矮障碍。</p>
-      <p>守馆捡包可补弹。波间选卡后点地图布防或点底部快建。建好音响后，在「装备」里点广播震退来敌。</p>
+      <p>标准档双路齐攻，轻松档双路错峰。清场后有 20 秒捡包补弹，可提前整备。选工事可叠放，拖动换位，连点切换重叠工事。底部可快建。建好音响后，在「装备」里点广播震退来敌。整备时收入自动入仓并存档，建造使用仓库余额。准备页可续局或看守馆榜。</p>
       <p>点「更多」可换载具或进入全屏，点「下车」返回步行。</p>
       <p>竖屏时请将手机向左转。浏览器不支持锁定方向时，画面和按钮会一起横置。</p>
       <button id="dismiss" aria-label="知道了，关闭触控指南">知道了</button>
@@ -191,13 +192,13 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
     <label id="name-heading" for="nickname">修改昵称</label>
     <input id="nickname" type="text" inputmode="text" enterkeyhint="done" autocomplete="off"
            autocapitalize="off" spellcheck="false" aria-describedby="name-hint" placeholder="输入新昵称">
-    <p id="name-hint" role="status">2 至 12 个汉字、字母或数字。两榜共用，每月可改一次。</p>
+    <p id="name-hint" role="status">2 至 12 个汉字、字母或数字。各榜共用，每月可改一次。</p>
     <div><button type="button" id="name-cancel">取消</button><button type="submit">确认保存</button></div>
   </form>
 </div>
 <script src="./mq_js_bundle.js?v=34"></script>
-<script src="./touch.js?v=4"></script>
+<script src="./touch.js?v=6"></script>
 <script src="./delivery.js?v=3"></script>
-<script src="./controls.js?v=delivery14"></script>
+<script src="./controls.js?v=guard15"></script>
 </body>
 </html>

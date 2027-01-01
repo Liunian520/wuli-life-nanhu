@@ -552,6 +552,39 @@ fn hall_opening_passes_aim_but_glazing_stops_a_swept_hit() {
 }
 
 #[test]
+fn north_door_pickup_uses_the_opening_and_respects_glass_stairs_and_floors() {
+    let mut g = round();
+    g.prepare_invasion_scene(&campus::world());
+    let r = &mut g.raid;
+    let at = |x, z| library::CENTER + pt(x, z);
+    let mut check = |player, pack, height, allowed| {
+        let run = r.sortie.as_mut().unwrap();
+        run.loot.clear();
+        run.drop_pack(pack, false);
+        r.player = player;
+        r.player_h = floor(player) + height;
+        r.collect_sortie();
+        assert_eq!(
+            r.sortie.as_ref().unwrap().loot.is_empty(),
+            allowed,
+            "{player:?} -> {pack:?}"
+        );
+    };
+    let outside = at(1., -35.35);
+    let inside = at(1., -34.53);
+    check(outside, inside, 0., true);
+    check(inside, outside, 0., true);
+    check(outside, outside, 5.1, false);
+    check(at(1., -37.6), outside, 0., false);
+    check(at(4., -35.2), at(4., -33.8), 0., false);
+    for side in [-1., 1.] {
+        check(at(side * 39.4, -61.7), at(side * 40.7, -61.7), 0., false);
+        check(at(side * 44., -61.7), at(side * 44., -59.8), 0., true);
+        check(at(side * 44., -47.), at(side * 44., -48.9), 0., true);
+    }
+}
+
+#[test]
 fn hall_encounter_is_once_per_round_and_loot_stays_on_its_floor() {
     let scene = campus::world();
     let mut g = round();

@@ -74,6 +74,8 @@ impl Magazine {
 #[cfg(target_arch = "wasm32")]
 impl super::Raid {
     pub(crate) fn touch_flags(&self) -> i32 {
+        // The weapon, vehicle and ammo fields occupy the entire flag word.
+        crate::controls::nanhu_touch(if self.scavenging() { -12 } else { -13 });
         // A finished round only needs the result controls. Bit 9 now gates retry.
         // For solo runs bits 4/5 identify defense and inventory mode, including results.
         let solo = (i32::from(self.defending()) << 4) | (i32::from(self.extracting()) << 5);
