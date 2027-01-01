@@ -1,4 +1,5 @@
 use super::*;
+mod photo_review;
 mod workshop_tab;
 const NAMES: [&str; 6] = [
     "操场约跑",
@@ -240,6 +241,7 @@ impl Game {
         if let Some(close) = self.workshop_input(&p, click, walls) {
             return close;
         }
+        let ordinary = matches!(self.mode, PlayMode::Sightseeing | PlayMode::Daily);
         let j = &mut self.journal;
         for (i, k) in [Key1, Key2, Key3, Key4, Key5, Key6].into_iter().enumerate() {
             if is_key_pressed(k) || click && p.row() == Some(i) {
@@ -257,9 +259,16 @@ impl Game {
                 j.page = (j.page + 2) % 3;
             }
             if is_key_pressed(Right)
-                || click && Rect::new(358., 91., 456., 172.).contains(p.cursor())
+                || !ordinary && click && Rect::new(358., 91., 456., 172.).contains(p.cursor())
             {
                 j.page = (j.page + 1) % 3;
+            }
+            if ordinary
+                && click
+                && let Some(action) = photo_review::hit(p.cursor())
+            {
+                j.page = photo_review::advance(j.page, action);
+                return false;
             }
         }
         if is_key_pressed(Enter) || click && p.button() {
@@ -357,22 +366,8 @@ impl Game {
             p.rect(78., y + 38., 211., 3., muted);
             p.rect(78., y + 38., 211. * n as f32 / total as f32, 3., color);
         }
-        let photo = j.photos[j.page].as_ref().filter(|_| t == Photos);
-        if let Some(tex) = photo {
-            p.rect(358., 91., 456., 172., 0x0a1925);
-            draw_texture_ex(
-                tex,
-                p.x + 433. * p.s,
-                p.y + 91. * p.s,
-                WHITE,
-                DrawTextureParams {
-                    dest_size: Some(pt(306., 172.) * p.s),
-                    ..Default::default()
-                },
-            );
-        } else {
-            p.print(t, tint);
-        }
+        let ordinary_photo =
+            t == Photos && matches!(self.mode, PlayMode::Sightseeing | PlayMode::Daily);
         let caption = if t == Photos {
             format!(
                 "{} / 3   {}",
@@ -384,9 +379,29 @@ impl Game {
         } else {
             TITLES[idx].into()
         };
-        let cw = if t == Run { 167. } else { 133. };
-        p.rect(358., 91., cw, 32., 0x11212e);
-        text(&caption, 370., 113., 14., tint);
+        if ordinary_photo {
+            photo_review::draw(&p, f, j, tint, &caption);
+        } else {
+            let photo = j.photos[j.page].as_ref().filter(|_| t == Photos);
+            if let Some(tex) = photo {
+                p.rect(358., 91., 456., 172., 0x0a1925);
+                draw_texture_ex(
+                    tex,
+                    p.x + 433. * p.s,
+                    p.y + 91. * p.s,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(pt(306., 172.) * p.s),
+                        ..Default::default()
+                    },
+                );
+            } else {
+                p.print(t, tint);
+            }
+            let cw = if t == Run { 167. } else { 133. };
+            p.rect(358., 91., cw, 32., 0x11212e);
+            text(&caption, 370., 113., 14., tint);
+        }
         let goal = if t == Photos && self.progress(Photos).0 != 3 {
             format!("下一处   /   {}", self.objective(t))
         } else {
@@ -398,10 +413,26 @@ impl Game {
         } else {
             goal
         };
-        text(&goal, 358., 303., 22., white);
+        text(
+            &goal,
+            358.,
+            if ordinary_photo { 349. } else { 303. },
+            22.,
+            white,
+        );
         let hints = if touch { &TOUCH_HINTS } else { &HINTS };
         for (k, line) in hints[idx].iter().enumerate() {
-            text(line, 358., 338. + k as f32 * 27., 16., sub);
+            text(
+                line,
+                358.,
+                if ordinary_photo {
+                    371. + k as f32 * 23.
+                } else {
+                    338. + k as f32 * 27.
+                },
+                16.,
+                sub,
+            );
         }
         p.rect(358., 406., 456., 48., if p.button() { white } else { tint });
         let (n, total) = self.progress(t);

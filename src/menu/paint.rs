@@ -302,7 +302,7 @@ impl Layout {
             WHITE,
         );
     }
-    fn icon(&self, id: usize, x: f32, y: f32, col: Color) {
+    fn icon(&self, id: usize, x: f32, y: f32, col: Color, power_arc: &[Vec2; 25]) {
         let o = pt(x, y);
         let stroke = |x1, y1, x2, y2| self.line(o + pt(x1, y1), o + pt(x2, y2), 1.85, col);
         match id {
@@ -341,9 +341,8 @@ impl Layout {
                 stroke(0., -6., 0., 9.);
             }
             4 => {
-                for i in 0..24 {
-                    let angle = |n: i32| 0.54 + (TAU - 1.08) * n as f32 / 24.;
-                    self.line(o + dir(angle(i)) * 9., o + dir(angle(i + 1)) * 9., 2., col);
+                for pair in power_arc.windows(2) {
+                    self.line(o + pair[0] * 9., o + pair[1] * 9., 2., col);
                 }
                 stroke(0., -11., 0., 0.);
             }
@@ -415,29 +414,6 @@ impl Layout {
     }
 }
 
-fn shade_edge(w: f32, h: f32, left: Color, right: Color, bottom: bool) {
-    let points = [Vec2::ZERO, pt(w, 0.), pt(w, h), pt(0., h)];
-    let vertices = points
-        .into_iter()
-        .map(|p| {
-            Vertex::new2(
-                p.extend(0.),
-                Vec2::ZERO,
-                if (if bottom { p.y } else { p.x }) == 0. {
-                    left
-                } else {
-                    right
-                },
-            )
-        })
-        .collect();
-    draw_mesh(&Mesh {
-        vertices,
-        indices: vec![0, 1, 2, 0, 2, 3],
-        texture: None,
-    });
-}
-
 impl Menu {
     fn background(&self, l: &Layout) {
         let (w, h) = (l.w, l.h);
@@ -453,33 +429,9 @@ impl Menu {
                 ..Default::default()
             },
         );
-        let wash = |a| Color::new(0.012, 0.09, 0.145, a);
         let panel = !matches!(self.page, Title | Pause);
-        let width = (l.origin.x + l.scale * if panel { 940. } else { 720. }).max(w * 0.55);
-        shade_edge(
-            width,
-            h,
-            wash(if panel { 1. } else { 0.96 }),
-            wash(0.),
-            false,
-        );
-        if panel {
-            shade_edge(width * 0.91, h, wash(0.89), wash(0.), false);
-        }
-        shade_edge(w, h, wash(0.), wash(0.14), true);
-        // The sloping shadow keeps the keyboard prompts readable on bright paving.
-        let a = l.point(-200., 597.);
-        let b = l.point(535., 597.);
-        let end = h.max(a.y + 2.);
-        let corners = [(a, 0.), (b, 0.), (pt(b.x, end), 0.), (pt(a.x, end), 0.93)];
-        draw_mesh(&Mesh {
-            vertices: corners
-                .into_iter()
-                .map(|(p, alpha)| Vertex::new2(p.extend(0.), Vec2::ZERO, wash(alpha)))
-                .collect(),
-            indices: vec![0, 1, 2, 0, 2, 3],
-            texture: None,
-        });
+        let frame = paint_static::Frame::new(w, h, l.origin, l.scale);
+        self.static_geometry.draw_background(frame, panel);
     }
 
     fn summer(&self, l: &Layout, calm: bool) {
@@ -490,43 +442,8 @@ impl Menu {
         } else {
             (get_time() % 3600.) as f32
         };
-        let (w, h) = (l.w, l.h);
-        let center = pt(w * 0.86, -h * 0.09);
-        let mut vertices = vec![Vertex::new2(
-            center.extend(0.),
-            Vec2::ZERO,
-            Color::new(1., 0.89, 0.59, 0.4),
-        )];
-        let mut indices = Vec::new();
-        for i in 0..=36u16 {
-            let p = center + dir(i as f32 * TAU / 36.) * h * 0.73;
-            vertices.push(Vertex::new2(
-                p.extend(0.),
-                Vec2::ZERO,
-                Color::new(1., 0.89, 0.59, 0.),
-            ));
-            if i > 0 {
-                indices.extend([0, i, i + 1]);
-            }
-        }
-        draw_mesh(&Mesh {
-            vertices,
-            indices,
-            texture: None,
-        });
-        for i in 0..40 {
-            let seed = i as f32 * 15.37;
-            let depth = 0.55 + 0.45 * seed.cos();
-            let t = time * (0.26 + depth * 0.48) + seed;
-            let x =
-                (0.31 + (seed * 0.18 + time * 0.007).rem_euclid(0.7)) * w + 17. * t.sin() * l.scale;
-            let y =
-                ((seed * 0.159 - time * 0.012).rem_euclid(1.1) - 0.05) * h + 9. * (0.81 * t).cos();
-            let glow = (0.35 + 0.34 * t.cos()) * depth;
-            let r = l.scale * (0.6 + depth * 1.6);
-            draw_circle(x, y, 2.3 * r, Color::new(1., 0.9, 0.52, glow * 0.16));
-            draw_circle(x, y, r, Color::new(1., 0.96, 0.73, glow));
-        }
+        let frame = paint_static::Frame::new(l.w, l.h, l.origin, l.scale);
+        self.static_geometry.draw_summer(frame, time);
     }
 
     fn school(&self, l: &Layout, font: &Font) {
@@ -648,7 +565,13 @@ impl Menu {
                 SUN
             };
             l.tab(Rect::new(0., y - 38., 51., 43.), c(tint));
-            l.icon(icon, 25., y - 16., c(NAVY));
+            l.icon(
+                icon,
+                25.,
+                y - 16.,
+                c(NAVY),
+                self.static_geometry.power_arc(),
+            );
             l.text(font, name, 64., y, 38., WHITE);
             let start = 82. + text_width(font, name, 36) * 38. / 36.;
             if start + 30. < self.page.width() {
@@ -718,7 +641,13 @@ impl Menu {
                 1.3,
                 overlay::tint(line, 0.32),
             );
-            l.icon(id, r.x + 31. + active, y, ink);
+            l.icon(
+                id,
+                r.x + 31. + active,
+                y,
+                ink,
+                self.static_geometry.power_arc(),
+            );
             let size = if l.scale < 0.75 { 26. } else { 23. };
             l.text(font, name, r.x + 72. + active, y + size * 0.35, size, ink);
         } else {
@@ -914,7 +843,7 @@ impl Menu {
             let compact = r.h < 96.;
             l.option(r, active);
             let cy = r.y + if compact { 19. } else { 25. };
-            l.icon(icon, 34., cy, accent);
+            l.icon(icon, 34., cy, accent, self.static_geometry.power_arc());
             l.chevron(r.w - 34., cy, 1., accent);
             l.text(
                 font,
@@ -970,7 +899,7 @@ impl Menu {
                 l.rect(Rect::new(r.x, r.y + r.h - 3., r.w, 3.), ink);
             }
             let y = r.center().y;
-            l.icon(icon, r.x + 28., y, ink);
+            l.icon(icon, r.x + 28., y, ink, self.static_geometry.power_arc());
             l.text(font, mission.name(), r.x + 53., y + 7., 20., ink);
             if !controls::touch_screen() {
                 l.key(font, key, r.x + 190., y - 12., 26.);
@@ -1987,7 +1916,7 @@ impl Menu {
                 overlay::tint(0x143349, 0.85),
             );
             l.ring(pt(330., 365.), 28., 2., c(SUN));
-            l.icon(6, 330., 365., c(SUN));
+            l.icon(6, 330., 365., c(SUN), self.static_geometry.power_arc());
             let size = 23_f32.min(580. * 36. / text_width(face, message, 36).max(1.));
             let x = 330. - text_width(face, message, 36) * size / 72.;
             l.text(face, message, x, 442., size, ink);

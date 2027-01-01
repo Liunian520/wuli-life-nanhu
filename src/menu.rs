@@ -2,6 +2,7 @@
 use super::*;
 mod options;
 mod paint;
+mod paint_static;
 use options::Options;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -219,6 +220,7 @@ pub(crate) struct Menu {
     slider: Option<usize>,
     glow: f32,
     art: Texture2D,
+    static_geometry: paint_static::MenuGeometry,
     title: Font,
     #[cfg(local_marks)]
     signature: Texture2D,
@@ -267,6 +269,7 @@ impl Menu {
                 include_bytes!("../assets/nanhu.png"),
                 Some(ImageFormat::Png),
             ),
+            static_geometry: paint_static::MenuGeometry::default(),
             title,
             #[cfg(local_marks)]
             signature: Texture2D::from_file_with_format(
