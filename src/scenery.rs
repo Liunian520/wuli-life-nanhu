@@ -7,6 +7,7 @@ use macroquad::miniquad::{
 };
 use macroquad::prelude::*;
 use std::cell::RefCell;
+mod petals;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const MAX_VERTS: usize = 5500;
@@ -1576,9 +1577,14 @@ impl SceneryAssets {
         koi_b.flush();
 
         self.blend_mat.set_uniform("Heat", 0.0_f32);
-        if !raining {
+        if !raining && !petals::indoor(g, cam_pos) {
             let mut petal_b = SceneryBatch::new(Some(&self.flora_lake), &mut scratch);
-            emit_petals(
+            let emit = if petals::ordinary(g) {
+                petals::emit
+            } else {
+                emit_petals
+            };
+            emit(
                 cam_pos,
                 &planes,
                 cam_right,
