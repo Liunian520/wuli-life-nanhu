@@ -16,8 +16,13 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
             .map(|i| (format!("{folder}/grip-{i:03}.png"), g.camera(&scene.walls)))
             .collect();
     }
+    if std::env::args().any(|a| a == "--dive") {
+        return (0..6)
+            .map(|i| (format!("{folder}/dive-{i:02}.png"), g.camera(&scene.walls)))
+            .collect();
+    }
     if std::env::args().any(|a| a == "--spill") {
-        return (0..15)
+        return (0..21)
             .map(|i| (format!("{folder}/spill-{i:02}.png"), g.camera(&scene.walls)))
             .collect();
     }
@@ -273,14 +278,36 @@ pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
     if std::env::args().any(|a| a == "--impact") {
         return impact_shot(idx, g, scene);
     }
+    // --survey <dir> --fps --dive: exhale, distress, exhaustion and recovery.
+    if std::env::args().any(|a| a == "--dive") {
+        *g = Game {
+            mode: PlayMode::Daily,
+            p: pt(104., -371.),
+            first_person: idx == 1,
+            yaw: if idx == 1 { 0. } else { 1.12 },
+            health: if idx == 4 { 10. } else { 100. },
+            ..Default::default()
+        };
+        (g.atmosphere, g.weather, g.time) = weather_case(9);
+        g.foot_step(1. / 60., false, false);
+        for i in 0..[212, 195, 948, 1235, 1320, 760][idx] {
+            if !g.step_fall(1. / 60.) {
+                let up = idx == 5 && i >= 600;
+                g.step_dive(1. / 60., i < 150, up);
+            }
+        }
+        return g.camera(&scene.walls);
+    }
     // --survey <dir> --fps --spill: contact, separation, rest on each chassis.
     if std::env::args().any(|a| a == "--spill") {
-        let group = idx / 3;
+        // Last six views cover a survivable stop on both shared bikes.
+        let bracing = idx >= 15;
+        let group = if bracing { idx / 3 - 5 } else { idx / 3 };
         *g = Game {
             mode: PlayMode::Daily,
             p: pt(-381., 87.),
-            health: 2.,
-            first_person: true,
+            health: if bracing { 100. } else { 2. },
+            first_person: !bracing,
             bike: group != 4,
             scooter: group == 3,
             driving: group == 4,
@@ -295,6 +322,14 @@ pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
         g.h = traversal::vehicle_ground(g.p);
         g.motion.grounded = true;
         g.nearby_solids(scene);
+        if bracing {
+            g.yaw = -1.08;
+            g.zoom = 2.85;
+            g.pitch = -0.06;
+            g.receive_impact(incident::crash::Hit::seated(10., Vec2::X, false));
+            g.motion.crash.step([0.06, 0.32, 0.8][idx % 3]);
+            return g.camera(&scene.walls);
+        }
         let away = [-Vec2::Y, Vec2::Y, Vec2::X, -Vec2::X, -Vec2::Y][group];
         g.receive_impact(incident::crash::Hit::seated(14.25, away, g.driving));
         g.step_fall([0., 0.29, 0.85][idx % 3]);

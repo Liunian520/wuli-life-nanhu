@@ -364,7 +364,19 @@ vec3 belowLake(float kind){
  float grain=texture2D(Grain,uv*.14+warp*.008).r;
  float shafts=.5+.5*sin(1.12*uv.x+.39*uv.y+sin(uv.y*.67+View.w*.22));
  vec3 color;
- if(kind>91.5){
+ if(kind>92.5){
+   // A reflected patch of sky above and a thinner glint below.
+   vec2 q=ST.xy*2.-1.;
+   float r2=dot(q,q);
+   if(r2>1.) discard;
+   float rim=smoothstep(.49,.97,r2);
+   float glint=1.-smoothstep(.005,.055,dot(q-vec2(-.38,.52),q-vec2(-.38,.52)));
+   // Preserve the actual basin/actor through the transparent center. This
+   // opaque depth pass needs neither a sorted alpha pass nor a scene copy.
+   if(r2<.57+.07*q.y && glint<.08) discard;
+   color=mix(vec3(.085,.32,.36),vec3(.58,.89,.93),rim*.84);
+   color+=vec3(.82,.87,.86)*glint+vec3(.23,.4,.42)*max(0.,-q.y)*rim;
+ }else if(kind>91.5){
    // Bright overhead window, fading to total internal reflection at the rim.
    float windowLight=smoothstep(.60,.78,ray.y+.053*warp);
    color=mix(vec3(.08,.34,.36),vec3(.52,.81,.76),windowLight);
@@ -380,7 +392,6 @@ vec3 belowLake(float kind){
    float key=.76+.35*max(dot(n,normalize(vec3(.35,1.,-.22))),0.);
    float rim=pow(max(0.,1.-abs(dot(n,ray))),3.);
    color=C.rgb*vec3(.76,1.06,1.07)*(key+.12*band)+vec3(.14,.32,.31)*rim;
-   if(C.g>.9 && C.b>.9 && C.r<.7)color=vec3(.25,.57,.61)+rim*.63;
  }
  float light=daylight*(.77+.23*exp(.32*min(P.y,0.)));
  float haze=smoothstep(0.,4.,d)*(1.-smoothstep(7.,15.,d));

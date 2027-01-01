@@ -82,6 +82,16 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
         await page.tap('#menu-tools [data-code=Escape]');
         await wait(300);
         await tap(96,309);await tap(96,245);await tap(96,601);
+        await page.waitForSelector('canvas[data-menu-page="fitting"]');
+        const dress=async(x,y)=>{
+          await page.touchscreen.tap(390-y*390/720,422+(x-560)*390/720);
+          await wait(320);
+        };
+        await dress(995,72);await field.waitFor({timeout:4000});
+        assert.equal(await field.inputValue(),'南湖小桨7');
+        await page.tap('#name-cancel');await wait(300);
+        assert.equal(saves.length,1);
+        await dress(955,634);
         await page.waitForFunction(()=>document.querySelector('canvas').dataset.mode==='playing',null,{timeout:6500});
         for(const scale of [5,1]){
           await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:scale});

@@ -1072,7 +1072,7 @@ pub(super) fn head(
     if near {
         let clock = s.actor_time + walker.map_or(0., Walker::offset);
         let blink = (1. - ((clock % 3.83) - 2.65).abs() / 0.088).max(0.);
-        let open = 1. - blink * blink;
+        let open = 1. - (blink * blink).max(eye_closure);
         for a in [-1., 1.] {
             s.ball(
                 vec3(a * 0.096, 1.609, -0.042),

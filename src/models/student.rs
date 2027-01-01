@@ -108,7 +108,18 @@ pub(super) fn arm(s: &mut Scene, side: f32, shoulder: Vec3, elbow: Vec3, wrist: 
     );
 }
 
-pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
+pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3, colors: Option<(u32, u32)>) {
+    // Share the layered sole, heel tape and lace profile with the mission
+    // uniform. Keep the default uniform palette until the player changes it.
+    let (upper, accent, foxing, laces) =
+        colors.map_or((IVORY, ORANGE, 0x426487, NAVY), |(shoe, trim)| {
+            let lace = if shoe == 0xdedbd0 || shoe == 0x6a8fa8 {
+                NAVY
+            } else {
+                MILK
+            };
+            (shoe, trim, dim_hex(shoe, 0.72), lace)
+        });
     let point = |x, y, z| ankle + vec3(side * x, y, z);
     let ring = |y: f32, z: f32, width, depth| (ankle.y + y, ankle.z + z, width, depth);
     let shoe = |s: &mut Scene, color, rings: &[(f32, f32, f32, f32)]| {
@@ -134,7 +145,7 @@ pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
     );
     shoe(
         s,
-        0x426487,
+        foxing,
         &[
             ring(-0.092, -0.059, 0.071, 0.151),
             ring(-0.073, -0.060, 0.068, 0.146),
@@ -143,7 +154,7 @@ pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
     );
     shoe(
         s,
-        IVORY,
+        upper,
         &[
             ring(-0.054, -0.056, 0.068, 0.141),
             ring(-0.014, -0.019, 0.063, 0.096),
@@ -159,16 +170,21 @@ pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
             point(a * 0.053, -0.022, 0.029),
             0.011,
             0.007,
-            ORANGE,
+            accent,
             6,
         );
     }
+    // Cross the rounded vamp in short segments. Flat laces used to vanish
+    // below the mesh in the close-up view of the fitting room.
+    let eye = |i: f32, k: f32| point(k * 0.032, -0.048 + 0.010 * i, -0.170 + 0.0205 * i);
     for i in 0..4 {
         let t = i as f32;
-        let p = point(0., -0.044 + 0.010 * t, -0.180 + 0.0205 * t);
         for k in [-1., 1.] {
-            let eyelet = p + vec3(k * 0.032, 0., 0.016);
-            s.rod(p, eyelet, 0.004, 0.004, NAVY, 5);
+            let a = eye(t, k);
+            let b = eye(t + 1., -k);
+            let raised = (a + b) * 0.5 + vec3(0., 0.003 + k * 0.0015, -0.017);
+            s.rod(a, raised, 0.003, 0.003, laces, 5);
+            s.rod(raised, b, 0.003, 0.003, laces, 5);
         }
     }
     s.rod(
@@ -176,7 +192,7 @@ pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
         point(0., 0.006, 0.069),
         0.014,
         0.012,
-        ORANGE,
+        accent,
         7,
     );
 }

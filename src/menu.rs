@@ -167,6 +167,21 @@ impl Page {
     }
 }
 
+// The editor holds the requested start, while the underlying page keeps its
+// cursor, mission, route and drop selection. Nothing is issued or timed yet.
+#[derive(Clone, Copy)]
+enum Launch {
+    Roam(PlayMode, Option<usize>),
+    Activity(PlayMode),
+    Invasion(usize),
+    Library(Mission, usize),
+}
+enum FitAction {
+    Editing,
+    Back,
+    Enter(Launch),
+}
+
 pub(crate) enum Action {
     Stay,
     Play,
@@ -305,6 +320,42 @@ impl Menu {
         }
     }
 
+    fn dress_before_start(&mut self, g: &mut Game, launch: Launch) -> Action {
+        g.lb.ensure_profile();
+        self.fitting = Some(Box::new(paint::Fitting::new(g.look, launch)));
+        Action::Stay
+    }
+
+    fn enter(&mut self, launch: Launch, g: &mut Game, scene: &Scene, hide: &mut bool) -> Action {
+        let action = match launch {
+            Launch::Roam(mode, route) => {
+                g.mode = mode;
+                if let Some(i) = route {
+                    g.start_campus_route(&scene.walls, i);
+                }
+                Action::Play
+            }
+            Launch::Activity(mode) => {
+                g.mode = mode;
+                g.start_workshop();
+                Action::Play
+            }
+            Launch::Invasion(id) => {
+                g.start_invasion(id);
+                Action::PlayInvasion
+            }
+            Launch::Library(mission, drop) => {
+                match mission {
+                    Mission::Defend => g.deploy_defense(drop),
+                    Mission::Extract => g.deploy(drop),
+                }
+                Action::PlayInvasion
+            }
+        };
+        *hide = false;
+        action
+    }
+
     pub(crate) fn update(
         &mut self,
         g: &mut Game,
@@ -328,27 +379,11 @@ impl Menu {
         } else if self.notice_idx >= notice_len {
             self.notice_idx = notice_len - 1;
         }
-        if self.page == Title && self.fitting.is_none() && self.updater.take_auto_prompt() {
+        if self.page == Title && self.updater.take_auto_prompt() {
             self.open(Update);
             return Action::Stay;
         }
         let esc = is_key_pressed(Escape);
-        if matches!(self.page, Workshop(_))
-            && (esc || is_key_pressed(Backspace))
-            && g.journal.workshop.back_in_picker()
-        {
-            return Action::Stay;
-        }
-        if let Some(depot) = &mut self.depot {
-            if depot.update(g) {
-                self.change(Extraction, 0);
-            }
-            return Action::Stay;
-        }
-        if self.page == Extraction && is_key_pressed(KeyCode::B) {
-            self.open_armory();
-            return Action::Stay;
-        }
         if self.page == Leaderboard || self.fitting.is_some() {
             #[cfg(target_arch = "wasm32")]
             if g.lb.web_editor_active() {
@@ -386,17 +421,36 @@ impl Menu {
                 return Action::Stay;
             }
             if let Some(fitting) = &mut self.fitting {
-                if fitting.update(g) {
-                    self.fitting = None;
-                    self.cursor = mouse_position().into();
+                let result = fitting.update(g);
+                if matches!(result, FitAction::Editing) {
+                    return Action::Stay;
                 }
-                return Action::Stay;
+                self.fitting = None;
+                self.cursor = mouse_position().into();
+                return match result {
+                    FitAction::Enter(launch) => self.enter(launch, g, scene, hide),
+                    _ => Action::Stay,
+                };
             }
-            if esc {
-                self.back();
-                return Action::Stay;
+        }
+        // Modal input takes precedence over workshop back and armory B.
+        if matches!(self.page, Workshop(_))
+            && (esc || is_key_pressed(Backspace))
+            && g.journal.workshop.back_in_picker()
+        {
+            return Action::Stay;
+        }
+        if let Some(depot) = &mut self.depot {
+            if depot.update(g) {
+                self.change(Extraction, 0);
             }
-        } else if esc || is_key_pressed(Backspace) {
+            return Action::Stay;
+        }
+        if self.page == Extraction && is_key_pressed(KeyCode::B) {
+            self.open_armory();
+            return Action::Stay;
+        }
+        if esc || is_key_pressed(Backspace) {
             match self.page {
                 Pause if esc => return Action::Play,
                 Title | Pause => {}
@@ -421,10 +475,7 @@ impl Menu {
                     self.selected = usize::from(mode == PlayMode::Daily);
                 }
                 PickerAction::Start => {
-                    g.mode = mode;
-                    g.start_workshop();
-                    *hide = false;
-                    return Action::Play;
+                    return self.dress_before_start(g, Launch::Activity(mode));
                 }
                 PickerAction::Stay => {}
             }
@@ -448,12 +499,6 @@ impl Menu {
         let layout = paint::Layout::new(self.page);
         let pos = layout.local(mouse);
         let click = is_mouse_button_pressed(MouseButton::Left);
-        if self.page == Title && (is_key_pressed(KeyCode::C) || click && paint::DRESS.contains(pos))
-        {
-            g.lb.refresh();
-            self.fitting = Some(Box::new(paint::Fitting::new(g.look)));
-            return Action::Stay;
-        }
         if self.page == Title && click && paint::update_badge_rect(&layout).contains(pos) {
             self.open(Update);
             return Action::Stay;
@@ -599,9 +644,7 @@ impl Menu {
                 }
                 1..=9 => {
                     let id = self.major_group * invasion::majors::PER_GROUP + self.major_slot;
-                    g.start_invasion(id);
-                    *hide = false;
-                    return Action::PlayInvasion;
+                    return self.dress_before_start(g, Launch::Invasion(id));
                 }
                 _ => self.back(),
             }
@@ -703,12 +746,7 @@ impl Menu {
                 self.open_extraction();
             }
             (Extraction, 0) => {
-                match self.mission {
-                    Mission::Defend => g.deploy_defense(self.drop_index),
-                    Mission::Extract => g.deploy(self.drop_index),
-                }
-                *hide = false;
-                return Action::PlayInvasion;
+                return self.dress_before_start(g, Launch::Library(self.mission, self.drop_index));
             }
             (Extraction, 1) => self.open_armory(),
             (Modes(route), i @ 0..=1) => {
@@ -724,12 +762,7 @@ impl Menu {
                     self.change(Majors, 1 + self.major_slot);
                     return Action::Stay;
                 }
-                g.mode = mode;
-                if let Some(i) = route {
-                    g.start_campus_route(&scene.walls, i);
-                }
-                *hide = false;
-                return Action::Play;
+                return self.dress_before_start(g, Launch::Roam(mode, route));
             }
             (Settings, 10) => self.change(Guide, 0),
             (Settings, 11) => self.adjust(8, 0, None, g, controls, music),
@@ -805,7 +838,10 @@ impl Menu {
             (Extraction, "original.png"),
             (About, "about.png"),
             (Workshop(PlayMode::Sightseeing), "workshop.png"),
-            (Title, "character.png"),
+            (Notice(None, PlayMode::Daily), "character.png"),
+            (Notice(None, PlayMode::Daily), "character-face.png"),
+            (Notice(None, PlayMode::Daily), "character-back.png"),
+            (Notice(None, PlayMode::Daily), "character-shoes.png"),
         ]
         .get(index)?;
         g.journal.workshop.campus = (file == "routes.png").then_some(0);
@@ -819,8 +855,8 @@ impl Menu {
         if index >= DEPOT_START && page == Extraction {
             self.depot = Some(paint::Depot::preview(index - DEPOT_START));
         }
-        if file == "character.png" {
-            self.fitting = Some(Box::new(paint::Fitting::new(g.look)));
+        if file.starts_with("character") {
+            self.fitting = Some(Box::new(paint::Fitting::preview(g.look, file)));
         }
         self.glow = 1.;
         Some(file)

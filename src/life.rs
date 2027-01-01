@@ -373,27 +373,30 @@ fn draw_bike_rider(
     let delivery = i == RIDES.len();
     let look = models::Walker::Student(if delivery { 214 } else { 200 + i });
     let reaction = rider.reaction;
-    let (feet, ride) = if reaction.knocked() {
+    let (feet, heading, ride) = if reaction.knocked() {
         let t = reaction.fall_phase();
         let pose = rider
             .spill
             .map_or_else(|| traversal::Pose::collapse(t), |spill| spill.pose(t));
-        (reaction.landing(p, rider.landing), Ride::Action(pose))
+        let (at, facing) = rider.pose(p, yaw);
+        (at, facing, Ride::Action(pose))
     } else if waiting {
         (
             p + dir(yaw).perp() * 0.64,
+            yaw,
             reaction.pose(yaw).map_or(Ride::Walk, Ride::Action),
         )
     } else {
         (
             p,
+            yaw,
             Ride::EBike(None, ebike::Rider::default().bracing(reaction.lean(yaw))),
         )
     };
     look.draw(
         s,
         xyz(feet, traversal::vehicle_ground(feet) + street::ground(feet)),
-        yaw,
+        heading,
         (time * 8. + i as f32, 0.),
         ride,
         false,

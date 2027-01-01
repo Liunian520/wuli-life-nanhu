@@ -6,6 +6,7 @@ const AIR: f32 = 20.;
 const RECOVERY: f32 = 4.;
 const DAMAGE: f32 = 10.;
 const SETTLE: f32 = 2.15;
+const ASCENT: f32 = 2.25;
 const WATERLINE: f32 = 0.32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,8 +19,37 @@ pub(crate) enum Breath {
     Last,
 }
 
+// Store the emission, not individual particles. A turn, camera change or
+// sudden stop cannot pull a previous breath back towards the swimmer.
+#[derive(Default, Clone, Copy)]
+struct Exhale {
+    mouth: Vec3,
+    forward: Vec2,
+    drift: Vec2,
+    age: f32,
+    count: u8,
+}
+
+impl Exhale {
+    fn bubble(&self, i: u8) -> Option<(Vec3, f32)> {
+        let k = i as f32;
+        let t = self.age - 0.033 * k;
+        if !(0.0..2.5).contains(&t) {
+            return None;
+        }
+        let phase = 3.7 * k;
+        let r = (0.018 + 0.009 * phase.sin() + 0.004 * t) * ease(t * 10.) * ease((2.5 - t) * 4.);
+        let rise = (0.78 + 0.18 * phase.sin()) * t;
+        let spread = (0.018 + t * 0.085) * (phase + t * 4.).sin();
+        let drift = self.drift * (1. - (-t * 3.).exp()) + self.forward.perp() * spread;
+        let center = self.mouth + xyz(drift, rise);
+        (r > 0.001 && center.y + r < 0.).then_some((center, r))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Dive {
+    bursts: [Exhale; 3],
     pub(crate) depth: f32,
     vertical: f32,
     used: f32,
@@ -50,16 +80,30 @@ impl Dive {
     pub(super) fn animating(&self) -> bool {
         self.death.is_some_and(|t| t < SETTLE)
     }
+    fn return_air(&self) -> f32 {
+        // Integrating the ascent velocity gives a conservative upper bound.
+        ((self.depth - WATERLINE) + (ASCENT + self.vertical) * 0.1) / ASCENT + 0.6
+    }
     fn stress(&self) -> f32 {
         ease((self.used / AIR - 0.72) / 0.28)
     }
     fn slack(&self) -> f32 {
         self.death.map_or(0., |t| ease((t - 0.22) / 1.3))
     }
+    fn age_bubbles(&mut self, dt: f32) {
+        for burst in &mut self.bursts {
+            burst.age += dt;
+            if burst.age > 3. {
+                burst.count = 0;
+            }
+        }
+    }
+
     pub(super) fn settle(&mut self, dt: f32, p: Vec2) -> bool {
         if !self.animating() {
             return false;
         }
+        self.age_bubbles(dt);
         let t = self.death.as_mut().unwrap();
         *t = (*t + dt).min(SETTLE);
         // The last air escapes, then the body gradually loses lift.
@@ -67,10 +111,10 @@ impl Dive {
         true
     }
 
-    fn tick(&mut self, dt: f32, room: f32, down: bool, up: bool) -> bool {
+    fn tick(&mut self, dt: f32, room: f32, down: bool, up: bool) -> (bool, Option<Breath>) {
         let was = self.submerged();
         let target = if up {
-            -2.25
+            -ASCENT
         } else if down {
             1.55
         } else if self.depth < WATERLINE {
@@ -78,19 +122,25 @@ impl Dive {
         } else {
             0.
         };
-        self.vertical += (target - self.vertical) * (1. - (-dt * 10.).exp());
-        self.depth = (self.depth + self.vertical * dt).clamp(0., room);
+        // Integrate the same exponential stroke at low and high frame rates.
+        // Arrest the glide quickly on release, but keep an eased pose.
+        let rate = if target == 0. { 26. } else { 10. };
+        let dv = (target - self.vertical) * (1. - (-dt * rate).exp());
+        self.depth = (self.depth + target * dt - dv / rate).clamp(0., room);
+        self.vertical += dv;
         if self.depth <= 0. || self.depth >= room {
             self.vertical = 0.;
         }
         if !self.submerged() {
+            let cue = was.then_some(Breath::Surface(self.used / AIR));
             if was {
-                self.cue = Some(Breath::Surface(self.used / AIR));
+                self.bursts = Default::default();
             }
             self.used = (self.used - dt * RECOVERY).max(0.);
             self.deprived = 0.;
-            return false;
+            return (false, cue);
         }
+        self.age_bubbles(dt);
         let previous = self.used;
         self.used = (previous + dt).min(AIR);
         self.deprived += (dt - (AIR - previous)).max(0.);
@@ -99,22 +149,24 @@ impl Dive {
         if hit {
             self.deprived = (self.deprived - 1.).max(0.);
         }
-        if !was {
-            self.cue = Some(Breath::Enter);
+        let cue = if !was {
             self.next_breath = 2.6;
+            Some(Breath::Enter)
         } else if hit || (previous < AIR && self.used >= AIR) {
-            self.cue = Some(Breath::Choke);
+            Some(Breath::Choke)
         } else if self.used < AIR
             && (self.next_breath <= 0. || (previous < 15. && self.used >= 15.))
         {
-            self.cue = Some(if self.used >= 15. {
+            self.next_breath = 3.15 - 2.1 * self.stress();
+            Some(if self.used >= 15. {
                 Breath::Warning
             } else {
                 Breath::Exhale
-            });
-            self.next_breath = 3.15 - 2.1 * self.stress();
-        }
-        hit
+            })
+        } else {
+            None
+        };
+        (hit, cue)
     }
 }
 
@@ -143,16 +195,17 @@ impl Game {
         if !down && d.depth == 0. && d.used == 0. {
             return;
         }
-        let hit = d.tick(dt, room, down, up);
+        let (hit, cue) = d.tick(dt, room, down, up);
+        // Audio can be consumed later than this tick. Only emit once.
+        d.cue = cue.or(d.cue);
         if !d.submerged() {
             return;
         }
         self.bird = false;
         self.wildlife.watching = false;
-        if !hit {
-            return;
-        }
-        let dead = if self.mode == PlayMode::Invasion {
+        let dead = if !hit {
+            false
+        } else if self.mode == PlayMode::Invasion {
             self.raid.drowning_damage(DAMAGE)
         } else {
             self.lose_health(DAMAGE);
@@ -166,6 +219,28 @@ impl Game {
             self.velocity = Vec2::ZERO;
             self.motion.dive.death = Some(0.);
             self.motion.dive.cue = Some(Breath::Last);
+        }
+        if let Some(breath) = if dead { Some(Breath::Last) } else { cue } {
+            let forward = dir(self.face);
+            let mouth = xyz(
+                self.p + forward * if self.eye_view() { 0.43 } else { 0.65 },
+                self.motion.head_height() - 0.10,
+            );
+            let bursts = &mut self.motion.dive.bursts;
+            bursts.rotate_right(1);
+            bursts[0] = Exhale {
+                mouth,
+                forward,
+                drift: forward * 0.21 + self.velocity.clamp_length_max(3.) * 0.11,
+                age: 0.,
+                count: match breath {
+                    Breath::Last => 14,
+                    Breath::Enter | Breath::Warning => 8,
+                    Breath::Exhale => 6,
+                    Breath::Choke => 3,
+                    Breath::Surface(_) => 0,
+                },
+            };
         }
     }
 
@@ -237,14 +312,19 @@ impl Game {
         } else {
             overlay::MINT
         };
-        ui.surface(x - 122., y, 244., 55.);
+        let half = if d.submerged() { 152. } else { 122. };
+        ui.surface(x - half, y, half * 2., 55.);
         let status = if d.submerged() {
             if left <= 0. {
                 "缺氧  立即上浮"
+            } else if left <= d.return_air() {
+                "立即上浮"
             } else if warn {
                 "屏息  快上浮"
-            } else {
+            } else if controls::touch_screen() {
                 "屏息"
+            } else {
+                "屏息  空格上浮"
             }
         } else if d.used > 0. {
             "换气"
@@ -257,16 +337,40 @@ impl Game {
             } else {
                 status
             };
-        ui.line(status, pt(x - 108., y + 23.), 17., color, 146., false);
+        if d.submerged() {
+            // Display stable depth below the waterline, excluding head bob.
+            ui.center(
+                &format!("{:.1} 米", d.depth - 0.24),
+                x + 37.,
+                y + 23.,
+                16.,
+                overlay::PAPER,
+                68.,
+            );
+        }
+        ui.line(status, pt(x - half + 14., y + 23.), 17., color, 136., false);
         ui.center(
             &format!("{:.0} 秒", left.ceil()),
-            x + 82.,
+            x + half - 40.,
             y + 23.,
             17.,
             overlay::PAPER,
             62.,
         );
-        ui.meter(x - 107., y + 34., 214., 8., left / AIR, color);
+        let width = half * 2. - 30.;
+        ui.meter(x - width * 0.5, y + 34., width, 8., left / AIR, color);
+        if d.submerged() && left > 0. {
+            // Moving notch estimates the air needed to reverse and ascend.
+            let reserve = width * d.return_air() / AIR;
+            ui.tile(
+                x - width * 0.5 + reserve - 1.,
+                y + 32.,
+                2.,
+                12.,
+                1.,
+                c(overlay::PAPER),
+            );
+        }
     }
 }
 
@@ -320,7 +424,6 @@ impl Game {
             92.,
         );
         let dive = &self.motion.dive;
-        let eye = self.motion.head_height();
         let mut pos = self.p;
         if self.eye_view() {
             pos -= dir(self.face) * 0.25;
@@ -336,25 +439,30 @@ impl Game {
         // The character mesh leaves its skeleton transform on the scene.
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
-        // World-space exhalation: buoyancy, drift and a brief final burst.
-        let f = dir(self.face);
-        for i in 0..if self.lite { 8 } else { 16 } {
-            let k = i as f32;
-            let age = if let Some(t) = dive.death {
-                t - 0.035 * k
-            } else {
-                (self.time + k * 0.22).rem_euclid(3.6)
-            };
-            let rise = age * (0.74 + 0.016 * k);
-            let y = eye + rise - 0.12;
-            if age < 0. || y >= 0. || age > 2.7 {
-                continue;
+        // One facing quad per bubble. The lake shader reconstructs its rim
+        // and reflection from UVs, without affecting bright clothing.
+        let facing = (cam.position - cam.target).normalize_or_zero();
+        let side = cam.up.cross(facing).normalize_or_zero();
+        let up = facing.cross(side);
+        let mut budget = if self.lite { 8 } else { 16 };
+        for burst in &dive.bursts {
+            for i in 0..burst.count {
+                let Some((p, r)) = burst.bubble(i) else {
+                    continue;
+                };
+                let x = side * r;
+                let y = up * (r * 0.91);
+                s.emit_quad(
+                    [p - x - y, p + x - y, p + x + y, p - x + y],
+                    WHITE,
+                    93.,
+                    [facing; 4],
+                );
+                budget -= 1;
+                if budget == 0 {
+                    return;
+                }
             }
-            let off = f.perp() * (0.16 * (k * 3.7 + age * 4.).sin() + 0.04 * age);
-            let p = self.p + off + f * (if self.eye_view() { 0.43 } else { 0.65 })
-                - self.velocity * age * 0.55;
-            let radius = (0.018 + 0.011 * k.sin() + 0.004 * age) * ease(age * 9.);
-            s.ball(xyz(p, y), vec3(radius, 0.88 * radius, radius), 0xa3eeee);
         }
     }
 }
@@ -371,6 +479,65 @@ mod tests {
         g.foot_step(1. / 60., false, false);
         assert!(g.can_dive());
         g
+    }
+
+    #[test]
+    fn bubbles_keep_their_origin_and_follow_the_simulation_clock() {
+        let mut g = swimmer(PlayMode::Daily);
+        // Entry bubbles already breach the surface before the next
+        // exhale. Sample deep water for the pause and turn assertions.
+        for _ in 0..10 {
+            g.step_dive(0.1, true, false);
+        }
+        assert!(g.motion.dive.bursts[0].bubble(0).is_none());
+        for _ in 0..25 {
+            g.step_dive(0.1, true, false);
+        }
+        let burst = g.motion.dive.bursts[0];
+        assert_eq!(g.motion.dive.cue, Some(Breath::Exhale));
+        let (before, _) = burst.bubble(0).unwrap();
+        g.face += PI;
+        g.velocity = pt(2., 0.);
+        g.p += pt(0.4, 0.);
+        g.first_person = !g.first_person;
+        g.map = true;
+        g.step_dive(0.1, false, false);
+        assert_eq!(g.motion.dive.bursts[0].bubble(0).unwrap().0, before);
+        g.map = false;
+        g.step_dive(0.1, true, false);
+        let after = g.motion.dive.bursts[0];
+        assert_eq!(after.mouth, burst.mouth);
+        assert!(after.age > burst.age);
+        let (risen, _) = after.bubble(0).unwrap();
+        assert!(risen.y > before.y && risen.xz().distance(before.xz()) < 0.1);
+        assert_eq!(g.motion.dive.bursts[1].count, 0);
+        g.motion.dive.age_bubbles(3.);
+        assert!(g.motion.dive.bursts.iter().all(|b| b.count == 0));
+    }
+
+    #[test]
+    fn stroke_distance_and_ascent_reserve_hold_at_different_frame_rates() {
+        for hz in [10, 30, 60, 144] {
+            let dt = 1. / hz as f32;
+            let mut d = Dive::default();
+            for _ in 0..hz {
+                d.tick(dt, 3.8, true, false);
+            }
+            assert!((d.depth - 1.395).abs() < 0.001);
+            for _ in 0..hz {
+                d.tick(dt, 3.8, false, false);
+            }
+            assert!((d.depth - 1.455).abs() < 0.001);
+            for _ in 0..(2 * hz) {
+                d.tick(dt, 3.8, true, false);
+            }
+            d.used = AIR - d.return_air();
+            for _ in 0..(2 * hz) {
+                d.tick(dt, 3.8, false, true);
+            }
+            assert!(!d.submerged() && d.used < AIR);
+            assert!(d.bursts.iter().all(|b| b.count == 0));
+        }
     }
 
     #[test]

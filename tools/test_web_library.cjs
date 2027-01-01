@@ -29,9 +29,9 @@ async function run(browser,origin,width,height) {
   };
   const portrait=height>width,w=Math.max(width,height),h=Math.min(width,height);
   async function hit(x,y,span=480) {
-    const depot=span===1058;
-    const scale=depot?Math.min(w/1096,h/686):Math.min(w/(span+80),h/720);
-    const a=(depot?(w-1058*scale)/2:Math.min(.076*w,128*scale))+x*scale;
+    const depot=span===1058, fitting=span===1120;
+    const scale=depot?Math.min(w/1096,h/686):Math.min(w/(fitting?1120:span+80),h/720);
+    const a=(depot||fitting?(w-span*scale)/2:Math.min(.076*w,128*scale))+x*scale;
     const b=h/2+(y-(depot?328:360))*scale;
     await page.touchscreen.tap(...(portrait?[width-b,a]:[a,b]));
     await wait();
@@ -78,7 +78,14 @@ async function run(browser,origin,width,height) {
     assert.equal(await read(),snapshot);
     await hit(942,45,1058);await menu('library');
     if(portrait) await hit(369,199,486);
-    await hit(75,570,486);
+    const beforeStart=await read();
+    await hit(75,570,486);await menu('fitting');
+    await page.keyboard.down('b');await wait();await menu('fitting');
+    await page.keyboard.up('b');
+    await hit(742,632,1120);await menu('library');
+    assert.equal(await read(),beforeStart,'back must not issue equipment');
+    await hit(75,570,486);await menu('fitting');await shot('character');
+    await hit(978,632,1120);
     await page.waitForSelector('#pad.solo[data-mode="1"]');
     await wait(450);await tap('#jump');await wait(700);
     await shot('play');

@@ -1,7 +1,7 @@
 use super::*;
 mod about;
 mod fitting;
-pub(super) use fitting::{DRESS, Fitting};
+pub(super) use fitting::Fitting;
 mod depot;
 pub(super) use depot::Depot;
 
@@ -1206,7 +1206,7 @@ impl Menu {
             self.button(l, font, 1, "重选模式", None);
             return;
         }
-        self.button(l, font, 0, "我知道了，出发", None);
+        self.button(l, font, 0, "下一步  角色打扮", None);
         self.button(l, font, 1, "重选模式", None);
     }
     fn guide(&self, l: &Layout, font: &Font, peaceful: bool) {
@@ -1271,9 +1271,9 @@ impl Menu {
         let tint = c(g.tint);
 
         let tip = if controls::touch_screen() {
-            "点左右箭头切换学科，点专业直接加入。"
+            "点左右箭头切换学科，选好专业后打扮角色。"
         } else {
-            "Q / E 切换学科，方向键选择专业，回车加入。"
+            "Q / E 切换学科，方向键选择专业，回车打扮角色。"
         };
         l.fit(font, tip, pt(2., 174.), 19., 496., c(PALE));
 
@@ -1391,8 +1391,8 @@ impl Menu {
             466.,
             c(PALE),
         );
-        self.button(l, font, 9, "加入守卫队", None);
-        self.button(l, font, 12, "返回", None);
+        self.button(l, font, 9, "下一步  角色打扮", None);
+        self.button(l, font, 10, "返回", None);
     }
     fn update_badge(&self, l: &Layout, font: &Font) {
         let r = update_badge_rect(l);
@@ -2057,7 +2057,6 @@ impl Menu {
         match self.page {
             Workshop(_) => unreachable!(),
             Title => {
-                fitting::entry(&l, font);
                 for (i, &(_, name, icon)) in TITLE_ROWS[..Title.count()].iter().enumerate() {
                     self.button(&l, font, i, name, Some(icon));
                 }

@@ -15,6 +15,8 @@ pub struct Rider {
     lift: f32,
     tilt: f32,
     roll: f32,
+    support: f32,
+    sole_height: f32,
 }
 
 impl Rider {
@@ -25,13 +27,33 @@ impl Rider {
             pedals: None,
             lift: (s.rider_lift - s.lift + s.seat_lift).clamp(-0.026, 0.045),
             roll: 0.,
+            support: 0.,
+            sole_height: 0.,
             tilt: s.rider_pitch - s.pitch - 0.08 * s.brake + s.head_pitch
                 - s.road_pitch.unwrap_or_default(),
         }
     }
 
     pub fn for_game(g: &Game) -> Self {
+        let support = g.motion.crash.support(g.velocity.length());
+        let s = &g.suspension;
+        // Compensate the local pose for suspension lift and bank. The body
+        // origin is 45 mm below the frame and the sole 144 mm below the ankle.
+        let sole_height = if support != 0. {
+            let reach = support.signum() * 0.32;
+            let foot = g.p + dir(g.face).perp() * reach;
+            0.189
+                + (traversal::vehicle_ground(foot) - g.h + street::ground(foot)
+                    - s.lift
+                    - s.road_lift
+                    - reach * (s.roll - s.lean).sin())
+                .clamp(-0.05, 0.08)
+        } else {
+            0.
+        };
         Self {
+            support,
+            sole_height,
             controls: Bars::for_game(g),
             pedals: g
                 .borrowed
@@ -40,6 +62,19 @@ impl Rider {
             ..Self::new(&g.suspension)
         }
         .bracing(g.motion.crash.lean(g.face))
+    }
+    pub(crate) fn brace_foot(self, ankle: Vec3, side: f32) -> Vec3 {
+        let t = (side * self.support).max(0.);
+        if t == 0. {
+            return ankle;
+        }
+        // Sweep out past the crank/footboard before lowering the shoe.
+        let to = vec3(side * 0.32, self.sole_height, -0.025);
+        let swing = traversal::ease(t * 1.65);
+        let lower = traversal::ease((t - 0.28) / 0.72);
+        let mut foot = ankle.lerp(to, swing);
+        foot.y = ankle.y + (to.y - ankle.y) * lower + 0.045 * (PI * t).sin();
+        foot
     }
     // Shoulder and chest share the same rotation. The hands stay on the
     // grips while the arms absorb the change in reach.
@@ -650,6 +685,25 @@ pub fn draw(s: &mut Scene, g: &Game, close: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bracing_places_one_sole_on_ground_and_leaves_the_other_on_the_pedal() {
+        for side in [-1., 1.] {
+            let rider = Rider {
+                support: side,
+                sole_height: 0.189,
+                ..Default::default()
+            };
+            for phase in [0., 1., PI] {
+                let foot = life::cycles::pedal(phase, side) + vec3(0., 0.121, 0.056);
+                let down = rider.brace_foot(foot, side);
+                assert!((down.y - 0.045 - 0.144).abs() < 1e-5);
+                assert!(down.x * side > 0.30);
+                assert_eq!(rider.brace_foot(foot, -side), foot);
+                assert!(down.distance(vec3(0.094 * side, 0.878, 0.)) < 0.822);
+            }
+        }
+    }
 
     #[test]
     fn dashboard_uses_actual_speed_in_any_direction() {

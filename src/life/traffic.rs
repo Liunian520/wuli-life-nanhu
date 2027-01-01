@@ -348,11 +348,22 @@ impl Impact {
 pub(super) struct RiderState {
     lost: f32,
     pub reaction: Reaction,
-    pub landing: Vec2,
+    takeoff: (Vec2, f32),
+    landing: Vec2,
     pub spill: Option<traversal::Spill>,
 }
 
 impl RiderState {
+    // Secondary impacts can rotate the unoccupied chassis. Keep the person
+    // in the original frame until they actually start getting back on.
+    pub(super) fn pose(self, p: Vec2, yaw: f32) -> (Vec2, f32) {
+        let (slide, remount) = self.reaction.separation();
+        let (seat, heading) = self.takeoff;
+        (
+            seat.lerp(self.landing, slide).lerp(p, remount),
+            heading + angle(yaw - heading) * remount,
+        )
+    }
     fn step(&mut self, b: &mut Body, hit: Hit, scene: &Scene, dt: f32) -> f32 {
         self.reaction.step(dt);
         let mut loss = 0.;
@@ -366,6 +377,7 @@ impl RiderState {
                     .filter(|s| s.gap(b.p) < 2.)
                     .collect();
                 let spill = traversal::Spill::new(VehicleKind::Bike, b.p, b.yaw, hit, &nearby);
+                self.takeoff = (b.p, b.yaw);
                 self.landing = slide(&scene.walls, b.p, spill.offset, 0.31);
                 self.spill = Some(spill);
                 // Cut drive on separation, then allow ordinary braking
@@ -905,6 +917,9 @@ mod tests {
         rider.step(&mut bike, Hit::default(), &s, 3.);
         assert!(rider.reaction.fatal && rider.reaction.knocked());
         assert_eq!(rider.lost, 100.);
+        let resting = rider.pose(bike.p, bike.yaw);
+        assert_eq!(resting, (rider.landing, bike.yaw));
+        assert_eq!(rider.pose(bike.p + Vec2::Y, bike.yaw + 1.2), resting);
     }
 
     #[test]

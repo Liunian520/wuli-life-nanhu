@@ -3154,6 +3154,9 @@ async fn main() {
                     Some(cam),
                 );
             }
+            if fps_survey && std::env::args().any(|a| a == "--dive") {
+                g.breath_hud(&font);
+            }
             if frame % 2 == 1 {
                 if let Some(target) = &cam.render_target {
                     target

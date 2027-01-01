@@ -876,14 +876,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1810',
-            'X-App-Version-Name': '1.8.1',
+            'X-App-Version-Code': '1820',
+            'X-App-Version-Name': '1.8.2',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.8.1');
+          updVer = String(u.version_name || '1.8.2');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -891,7 +891,7 @@
           setNotices(data.announcements);
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1810) && updVer) {
+          if ((u.has_update || updCode > 1820) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -1081,8 +1081,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1810',
-          'X-App-Version-Name':'1.8.1',
+          'X-App-Version-Code':'1820',
+          'X-App-Version-Name':'1.8.2',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers

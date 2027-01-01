@@ -64,7 +64,9 @@ impl Hit {
     }
 
     pub fn strongest(&mut self, other: Self) {
-        if other.damage > self.damage {
+        // Damage is rounded. For a tie keep the faster closing contact
+        // so corner impacts use the same direction regardless of probe order.
+        if other.damage > self.damage || (other.damage == self.damage && other.speed > self.speed) {
             *self = other;
         }
     }
@@ -175,6 +177,7 @@ pub(crate) struct Reaction {
     age: f32,
     pub fatal: bool,
     down: bool,
+    support_side: i8,
 }
 
 impl Reaction {
@@ -197,6 +200,7 @@ impl Reaction {
             age: 0.,
             fatal,
             down: exposed && (fatal || hit.heavy()),
+            support_side: 0,
         }
     }
 
@@ -211,14 +215,14 @@ impl Reaction {
         self.age.min(0.72) * ease((GET_UP - self.age) / 0.68)
     }
 
-    pub fn landing(self, seat: Vec2, ground: Vec2) -> Vec2 {
+    pub fn separation(self) -> (f32, f32) {
         let slide = ease(self.age / 0.32);
         let rise = if self.fatal {
             1.
         } else {
             ease((GET_UP - self.age) / 0.39)
         };
-        seat.lerp(ground, slide * rise)
+        (slide, 1. - rise)
     }
 
     pub fn pose(self, face: f32) -> Option<traversal::Pose> {
@@ -235,6 +239,17 @@ impl Reaction {
         }
         let duration = 0.34 + 0.42 * self.hit.flinch();
         self.hit.flinch() * ease(self.age / 0.10) * ease((duration - self.age) / (duration * 0.72))
+    }
+
+    // Keep the chosen foot fixed through the recoil even if the player steers.
+    pub(crate) fn support(self, speed: f32) -> f32 {
+        if self.support_side == 0 {
+            return 0.;
+        }
+        self.support_side as f32
+            * ease((self.age - 0.035) / 0.18)
+            * ease((0.78 - self.age) / 0.33)
+            * ease((2.7 - speed) / 1.95)
     }
 
     pub fn lean(self, yaw: f32) -> Vec2 {
@@ -272,15 +287,26 @@ impl Game {
         };
         let exposed = !self.driving && !self.bike && self.motion.grounded;
         self.motion.crash = Reaction::start(hit, fatal, exposed);
+        if self.bike && !self.scooter && !fatal && hit.damage >= 5. {
+            let right = dir(self.face).perp();
+            let preferred = if hit.away.dot(right) > 0. { 1 } else { -1 };
+            for side in [preferred, -preferred] {
+                let foot = self.p + right * (0.32 * side as f32);
+                if (traversal::vehicle_ground(foot) - self.h).abs() <= 0.10
+                    && !self
+                        .motion
+                        .solids
+                        .iter()
+                        .any(|s| s.overlaps(foot, 0.14, self.h + 0.02, self.h + 0.55))
+                {
+                    self.motion.crash.support_side = side;
+                    break;
+                }
+            }
+        }
         if fatal && let Some(kind) = self.current_vehicle() {
             // Preserve the heading of the vehicle at contact.
-            self.motion.spill = Some(traversal::Spill::new(
-                kind,
-                self.p,
-                self.face,
-                hit,
-                &self.motion.solids,
-            ));
+            self.motion.spill = Some(traversal::Spill::at_contact(self, kind, hit));
         } else if fatal || self.motion.crash.knocked() {
             self.face = hit.away.x.atan2(-hit.away.y);
         }
@@ -452,6 +478,40 @@ mod tests {
 
     fn impact(speed: f32) -> Hit {
         Hit::pedestrian(Vec2::X * speed, Vec2::ZERO, Vec2::X, 1.)
+    }
+
+    #[test]
+    fn support_foot_follows_contact_and_retracts_when_riding_away() {
+        let mut g = Game {
+            p: pt(-381., 87.),
+            bike: true,
+            face: 0.,
+            ..Default::default()
+        };
+        g.h = traversal::vehicle_ground(g.p);
+        g.receive_impact(Hit::seated(9., Vec2::X, false));
+        assert_eq!(g.motion.crash.support(0.), 0.);
+        g.motion.crash.step(0.27);
+        assert_eq!(g.motion.crash.support(0.), 1.);
+        assert_eq!(g.motion.crash.support(3.), 0.);
+        g.face = PI;
+        assert_eq!(g.motion.crash.support(0.), 1.);
+        g.motion.crash.step(COOLDOWN);
+        assert_eq!(g.motion.crash.support(0.), 0.);
+        g.receive_impact(Hit::seated(4., -Vec2::X, false));
+        g.motion.crash.step(0.27);
+        assert_eq!(g.motion.crash.support(0.), 0.);
+    }
+
+    #[test]
+    fn equal_rounded_damage_uses_stronger_contact_in_both_orders() {
+        let a = Hit::seated(10., Vec2::X, false);
+        let b = Hit::seated(10.1, Vec2::Y, false);
+        assert_eq!(a.damage, b.damage);
+        for (mut first, other) in [(a, b), (b, a)] {
+            first.strongest(other);
+            assert_eq!(first.away, Vec2::Y);
+        }
     }
 
     #[test]

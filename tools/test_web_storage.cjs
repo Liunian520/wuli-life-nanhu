@@ -72,7 +72,7 @@ async function run(browser,origin,test){
   const shot=async label=>{if(output){fs.mkdirSync(output,{recursive:true});await page.screenshot({path:path.join(output,id+'-'+label+'.png')});}};
   const state=()=>page.evaluate(()=>({read:qa.read,raw:qa.raw(),writes:qa.writes,
     warning:document.getElementById('record-warning').getBoundingClientRect().height>0}));
-  const enter=async()=>{await keys('Enter','Enter','Enter');await mode('playing');};
+  const enter=async()=>{await keys('Enter','Enter','Enter','Enter');await mode('playing');};
   const options=()=>keys('ArrowDown','ArrowDown','ArrowDown','Enter');
   try{
     await page.goto(origin+'/');await mode('menu');await wait(350);

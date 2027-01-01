@@ -73,8 +73,13 @@ async function run(browser,origin) {
       return {entry,next,reverse,prev};
     };
     const title=await traverse('title');
+    await key('c');
+    assert.equal(await game.locator('canvas').getAttribute('data-menu-page'),'title');
     for(let i=0;i<3;i++) await key('Enter');
-    await mode('playing');
+    await game.locator('canvas[data-menu-page=fitting]').waitFor();
+    await key('Escape');await game.locator('canvas[data-menu-page=panel]').waitFor();
+    await key('Enter');await game.locator('canvas[data-menu-page=fitting]').waitFor();
+    await key('Enter');await mode('playing');
     const active=await state('start');
     await key('Tab');const playTab=await state('play Tab');
     await key('Shift+Tab');const playBack=await state('play reverse');
@@ -178,7 +183,7 @@ async function run(browser,origin) {
       console.log(label,'turn matrix delta',delta(initial,turned));
       assert(delta(initial,turned)>0.01);
     };
-    for(let i=0;i<3;i++) await key('Enter');
+    for(let i=0;i<4;i++) await key('Enter');
     await checkInput('direct start');
     await key('Escape');
     await standalone('direct pause');

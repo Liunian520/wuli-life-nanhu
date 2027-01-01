@@ -156,31 +156,64 @@ async function run(browser,origin,host){
     await mode('menu');await wait(280);
     // Use real touch events in the rotated canvas and in the landscape frame.
     // The DOM back/fullscreen toolbar must not cover the canvas save button.
-    const dress=async (x,y,title=false)=>{
+    const dressPoint=async (x,y,title=false)=>{
       const dims=await size(),w=Math.max(...dims),h=Math.min(...dims);
       const s=title?h/720:Math.min(w/1120,h/720);
       const left=title?Math.min(w*.076,128*s):(w-1120*s)/2;
-      const pos=at(dims,left+x*s,(h-720*s)/2+y*s);
+      return at(dims,left+x*s,(h-720*s)/2+y*s,1);
+    };
+    const dress=async (...args)=>{
+      const pos=await dressPoint(...args);
       await page.touchscreen.tap(pos.x,pos.y);await wait(330);
     };
     const pageId=()=>game.locator('#glcanvas').getAttribute('data-menu-page');
     const look=()=>game.evaluate(()=>localStorage.getItem('nanhu.look.v1'));
+    // The former title shortcut must not bypass mode selection.
     await dress(387,309,true);
-    assert.equal(await pageId(),'fitting');
+    assert.equal(await pageId(),'title');
+    const beginRoam=async()=>{
+      for(const y of [309,245,601]) await menu(y);
+      assert.equal(await pageId(),'fitting');
+    };
+    const backMenu=()=>tap('#menu-tools [data-code="Escape"]');
+    await beginRoam();
     assert.equal(await game.locator('#menu-tools').isVisible(),false);
     await dress(1051,253); // next hairstyle, automatic head shot
     await dress(685,313);  // hair pigment
     await dress(957,185);  // apparel
     await dress(1051,253);
+    const initialLook=await look();
+    await dress(1051,493);  // turn to the bag
+    await start(await dressPoint(410,50)); await wait(360);
+    await shot(host?'outfit-original':'outfit-original-portrait');
+    await end(); await wait(300);
+    await shot(host?'outfit-draft':'outfit-draft-portrait');
+    assert.equal(await look(),initialLook);
+    await dress(725,553);   // frame the shoes
+    await dress(570,632);   // reset the entire draft
+    await dress(215,50);    // undo reset
+    await dress(302,50);    // redo reset
+    await dress(215,50);    // undo reset before saving
     await dress(978,632);
-    assert.equal(await pageId(),'title');
+    await mode('playing');await wait(450);
     const equipped=await look();
-    assert(+equipped>0x40000000);
-    await dress(387,309,true);
+    // v1 slots: hair 1, pigment 1, top 1, bag 1, shoes 2.
+    assert.equal(+equipped,0x40000000+1+8+38400+18432000+2*73728000);
+    const toTitle=async()=>{
+      await tap('#play [data-code="Escape"]');await mode('menu');
+      await menu(446);
+      const ok=await dressPoint(330,438,true);
+      await page.touchscreen.tap(ok.x,ok.y);await wait(360);
+      assert.equal(await pageId(),'title');
+    };
+    await toTitle();
+    await beginRoam();
     await dress(570,632); // preview the default without committing
     await dress(742,632);
-    assert.equal(await pageId(),'title');
+    assert.equal(await pageId(),'panel');
     assert.equal(await look(),equipped);
+    await backMenu();await backMenu();
+    assert.equal(await pageId(),'title');
     // Probe the actual touch bridge and hit areas in one frame so the game
     // cannot advance between pickup, mount and dismount messages.
     const bays=await game.evaluate(()=>{
@@ -222,7 +255,6 @@ async function run(browser,origin,host){
     assert(bays.every(Boolean),JSON.stringify(bays));
     // The touch help overlay belongs to Settings > Guide, including when paused.
     const tips=game.locator('#tips');
-    const backMenu=()=>tap('#menu-tools [data-code="Escape"]');
     const checkGuide=async y=>{
       assert(!await tips.isVisible());
       await menu(y);await menu(600);
@@ -245,7 +277,10 @@ async function run(browser,origin,host){
     await bookTap(132,272); // Timed campus tour
     await bookTap(570,430); // Choose mode
     await game.locator('canvas[data-menu-page="panel"]').waitFor();
-    await backMenu();await workshop.waitFor();
+    await menu(245);await menu(601);
+    assert.equal(await pageId(),'fitting');
+    await dress(742,632); // back to the selected route's notice
+    await backMenu();await backMenu();await workshop.waitFor();
     await backMenu();await workshop.waitFor(); // Back to packs, not the title.
     await bookTap(226,33);await guide.waitFor();
     await bookTap(304,32);
@@ -272,6 +307,9 @@ async function run(browser,origin,host){
     await bookTap(700,35);
     assert(await game.locator('#pad.title').count());
     await menu(361);await bookTap(430,35);await bookTap(570,430);
+    assert.equal(await pageId(),'fitting');
+    await dress(742,632); await workshop.waitFor();
+    await bookTap(570,430); await dress(978,632);
     await mode('playing');await wait(360);
     await tap('#play [data-code="F2"]');await mode('journal');
     await bookTap(226,33);await guide.waitFor();
@@ -285,7 +323,7 @@ async function run(browser,origin,host){
     const ok=at(dims,Math.min(w*.076,128*h/720)+330*h/720,438*h/720);
     await page.touchscreen.tap(ok.x,ok.y);await wait(360);
     assert(await game.locator('#pad.title').count());
-    for(const y of [309,245,601]) await menu(y);
+    await beginRoam();await dress(978,632);
     await mode('playing');await wait(450);
     await game.evaluate(()=>{window.footQA.length=0;});
     await tap('#jump');

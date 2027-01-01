@@ -520,6 +520,29 @@ impl LeaderboardClient {
         }
         self.reload();
     }
+    const FILTER: &'static str = "partition=default&period=current&min_trust=guest";
+
+    // The pre-game editor only needs the current nickname. Opening it
+    // repeatedly must not refresh standings or enqueue duplicate requests.
+    pub(crate) fn ensure_profile(&mut self) {
+        let pending = |a: &Action| matches!(a, Action::Me(id) if *id == self.view_id);
+        if self.my_standing.is_some()
+            || self.saving
+            || self.requests.iter().any(|r| pending(&r.action))
+            || self.guest_queue.iter().any(|call| pending(&call.action))
+        {
+            return;
+        }
+        if let Some(headers) = self.device_auth() {
+            self.start(
+                Action::Me(self.view_id),
+                format!("{}/me?{}", self.board.path(), Self::FILTER),
+                None,
+                headers,
+            );
+        }
+    }
+
     fn reload(&mut self) {
         self.view_id += 1;
         self.loading = true;
@@ -527,21 +550,14 @@ impl LeaderboardClient {
         self.error.clear();
         self.status_banner = None;
         let path = self.board.path();
-        let filter = "partition=default&period=current&min_trust=guest";
+        let filter = Self::FILTER;
         self.start(
             Action::List(self.view_id),
             format!("{path}?{filter}&limit=10"),
             None,
             vec![],
         );
-        if let Some(headers) = self.device_auth() {
-            self.start(
-                Action::Me(self.view_id),
-                format!("{path}/me?{filter}"),
-                None,
-                headers,
-            );
-        }
+        self.ensure_profile();
     }
     pub fn begin_run(&mut self, board: BoardKey) {
         if cfg!(test) {

@@ -351,6 +351,11 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         } else {
             vec3(x, 0.122 + lift, tilt)
         };
+        let ankle = if let Ride::EBike(None, rider) = ride {
+            rider.brace_foot(ankle, side)
+        } else {
+            ankle
+        };
         let knee = vec3(
             x,
             0.49 + bob + lift * 0.64,
@@ -455,15 +460,14 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             s.rod(ankle, hem, 0.059, 0.061, 0x202833, detail);
         }
         let shoe_mark = street::mark(s);
-        if student {
-            student::trainer(s, side, ankle);
+        if hero {
+            let colors = (!student).then_some((Shoes.palette()[outfit.get(Shoes)], shirt));
+            student::trainer(s, side, ankle, colors);
         } else {
             let shoe = if lecturer {
                 0x241912
             } else if teacher {
                 0x463530
-            } else if let Some(style) = look {
-                Shoes.palette()[style.get(Shoes)]
             } else {
                 0xc9c6b9
             };
@@ -514,7 +518,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             );
             s.cube(x, lift + 0.082, tilt + 0.075, 0.064, 0.024, 0.018, 0x923c2b);
             if near && !teacher {
-                apparel::trainer(s, side, ankle, if hero { shirt } else { 0x48617b });
+                apparel::trainer(s, side, ankle, 0x48617b);
             }
         }
         if gait.is_some() {
@@ -917,16 +921,20 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         }
     }
     let head = street::mark(s);
+    // A fall releases the vehicle immediately but keeps the helmet attached
+    // to the head, including the tucked-hair silhouette during the roll.
+    let helmet =
+        matches!(ride, Ride::EBike(..)) || action.is_some_and(traversal::Pose::riding_helmet);
     let long_hair = portrait::head(
         s,
         walker,
         skin,
         near,
         look,
-        guard || shirt == 0x36576a || matches!(ride, Ride::EBike(..)),
+        guard || shirt == 0x36576a || helmet,
         action.map_or(0., traversal::Pose::eye_closure),
     );
-    if matches!(ride, Ride::EBike(..)) {
+    if helmet {
         s.loft(
             0.,
             &[(1.674, -0.041, 0.129, 0.153), (1.696, -0.041, 0.132, 0.156)],

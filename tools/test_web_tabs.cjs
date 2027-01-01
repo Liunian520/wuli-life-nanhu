@@ -75,7 +75,7 @@ const settings='nanhu.settings.v1',records='nanhu.records.v1';
     const merged=await check(a,'A after B sensitivity');
     await keys(a,'ArrowUp','ArrowUp','ArrowUp','ArrowRight');
     await wait(500);const live=await check(b,'A next sensitivity');
-    await keys(b,'Escape','ArrowUp','ArrowUp','ArrowUp','Enter','Enter','Enter');
+    await keys(b,'Escape','ArrowUp','ArrowUp','ArrowUp','Enter','Enter','Enter','Enter');
     await mode(b,'playing');
     await a.evaluate(()=>qa.store(1,6123,9750));await wait(440);
     for(let n=0;n<3;n++){await keys(b,'k');await wait(1200);await keys(b,'g');}

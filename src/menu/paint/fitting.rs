@@ -1,11 +1,13 @@
-//! Local fitting room. Only "保存形象" commits the preview. Nickname edits
+//! Pre-game fitting room. Only entering commits a changed appearance. Nickname edits
 //! use the existing leaderboard form, server acknowledgement and cooldown.
 use super::*;
-use crate::appearance::{Look, PARTS};
+use crate::appearance::{Look, PARTS, Part};
 use macroquad::texture::{RenderTargetParams, render_target_ex};
 use std::cell::RefCell;
 
-pub(in crate::menu) const DRESS: Rect = Rect::new(306., 286., 184., 46.);
+const UNDO: Rect = Rect::new(176., 27., 79., 46.);
+const REDO: Rect = Rect::new(263., 27., 79., 46.);
+const COMPARE: Rect = Rect::new(350., 27., 128., 46.);
 const STAGE: Rect = Rect::new(16., 80., 462., 510.);
 const TURN_L: Rect = Rect::new(24., 306., 58., 68.);
 const TURN_R: Rect = Rect::new(412., 306., 58., 68.);
@@ -49,96 +51,223 @@ fn center(l: &Layout, font: &Font, r: Rect, label: &str, px: f32, color: Color) 
     );
 }
 
-pub(super) fn entry(l: &Layout, font: &Font) {
-    let active = DRESS.contains(l.local(mouse_position().into()));
-    let ink = if active { c(NAVY) } else { c(MINT) };
-    l.tab(
-        DRESS,
-        if active {
-            c(MINT)
-        } else {
-            overlay::tint(0x09263a, 0.94)
-        },
-    );
-    let p = DRESS.center() - pt(58., 0.);
-    l.ring(p - pt(0., 6.), 5., 2., ink);
-    for a in [-1., 1.] {
-        l.line(p + pt(0., 2.), p + pt(10. * a, 6.), 2., ink);
-        l.line(p + pt(10. * a, 6.), p + pt(10. * a, 11.), 2., ink);
-    }
-    l.text(font, "角色打扮", p.x + 21., p.y + 7., 21., ink);
-    #[cfg(target_arch = "wasm32")]
-    if controls::nanhu_touch(-3) != 0 {
-        return;
-    }
-    if !active {
-        l.key(font, "C", p.x + 115., p.y - 12., 22.);
+impl Launch {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Roam(_, Some(_)) => "校园挑战",
+            Self::Roam(mode, None) => mode.label(),
+            Self::Activity(_) => "创意工坊",
+            Self::Invasion(_) => PlayMode::Invasion.label(),
+            Self::Library(mission, _) => mission.name(),
+        }
     }
 }
 
+// This history belongs to one visit. Nickname changes use the separate
+// leaderboard form and must never be rolled back by an outfit edit.
+#[derive(Default)]
+struct History {
+    past: Vec<Look>,
+    future: Vec<Look>,
+}
+impl History {
+    fn record(&mut self, before: Look, after: Look) {
+        if before == after {
+            return;
+        }
+        if self.past.len() == 24 {
+            self.past.remove(0);
+        }
+        self.past.push(before);
+        self.future.clear();
+    }
+    fn step(&mut self, draft: &mut Look, redo: bool) -> bool {
+        let (from, to) = if redo {
+            (&mut self.future, &mut self.past)
+        } else {
+            (&mut self.past, &mut self.future)
+        };
+        let Some(next) = from.pop() else {
+            return false;
+        };
+        to.push(std::mem::replace(draft, next));
+        true
+    }
+}
+
+// Orthographic framing: target height, visible span and camera lift.
+const BODY: Vec3 = Vec3::new(0.996, 2.13, 0.22);
+const FACE: Vec3 = Vec3::new(1.654, 0.724, 0.015);
+const FEET: Vec3 = Vec3::new(0.342, 0.87, 0.81);
+const BACK: Vec3 = Vec3::new(1.255, 1.49, 0.31);
+fn framing(part: Part) -> Vec3 {
+    match part {
+        Part::Bag => BACK,
+        Part::Shoes => FEET,
+        Part::Top | Part::Fabric | Part::Trousers => BODY,
+        _ => FACE,
+    }
+}
+fn turn_delta(current: f32, target: f32) -> f32 {
+    (target - current + PI).rem_euclid(TAU) - PI
+}
+
 pub(in crate::menu) struct Fitting {
+    launch: Launch,
     draft: Look,
     tab: usize,
     focus: usize,
     angle: f32,
-    close: bool,
+    history: History,
+    framing: Vec3,
+    target: Vec3,
+    turn: Option<f32>,
+    comparing: bool,
     walking: bool,
     dragging: Option<f32>,
     failed: bool,
     studio: RefCell<Studio>,
 }
 impl Fitting {
-    pub(in crate::menu) fn new(draft: Look) -> Self {
+    pub(in crate::menu) fn new(draft: Look, launch: Launch) -> Self {
         Self {
+            launch,
             draft,
             tab: 0,
             focus: 0,
             angle: -0.17,
-            close: false,
+            history: History::default(),
+            framing: BODY,
+            target: BODY,
+            turn: None,
+            comparing: false,
             walking: false,
             dragging: None,
             failed: false,
             studio: RefCell::new(Studio::new()),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::menu) fn preview(look: Look, file: &str) -> Self {
+        let mut page = Self::new(look, Launch::Roam(PlayMode::Daily, None));
+        let part = match file {
+            "character-back.png" => Part::Bag,
+            "character-shoes.png" => Part::Shoes,
+            "character-face.png" => Part::Expression,
+            _ => return page,
+        };
+        page.tab = part as usize / ROWS;
+        page.focus = part as usize % ROWS;
+        page.draft.pick(part, 1);
+        page.history.record(look, page.draft);
+        page.highlight(part);
+        page.animate(0., true);
+        page
+    }
+    fn highlight(&mut self, part: Part) {
+        self.target = framing(part);
+        // Leave a deliberately rotated view alone while trying variations.
+        let facing = self.angle.cos();
+        self.turn = match part {
+            Part::Bag if facing > -0.65 => Some(PI - 0.34),
+            Part::Shoes if !(0.3..=0.95).contains(&facing) => Some(-0.67),
+            _ if self.target == FACE && facing < 0.5 => Some(-0.17),
+            _ if self.target == BODY && facing < -0.3 => Some(-0.17),
+            _ => None,
+        };
+    }
+    fn animate(&mut self, dt: f32, calm: bool) {
+        let k = if calm { 1. } else { 1. - (-dt * 12.).exp() };
+        self.framing = self.framing.lerp(self.target, k);
+        if self.framing.distance_squared(self.target) < 0.000001 {
+            self.framing = self.target;
+        }
+        if let Some(target) = self.turn {
+            self.angle += k * turn_delta(self.angle, target);
+            if turn_delta(self.angle, target).abs() < 0.001 {
+                self.angle = target;
+                self.turn = None;
+            }
+        }
+        self.angle = self.angle.rem_euclid(TAU);
+    }
     pub(in crate::menu) fn name_hit(point: Vec2) -> (bool, bool) {
         let p = layout(screen_width(), screen_height()).local(point);
         (NAME.contains(p), CANCEL_NAME.contains(p))
     }
-    pub(in crate::menu) fn update(&mut self, g: &mut Game) -> bool {
+    pub(in crate::menu) fn update(&mut self, g: &mut Game) -> FitAction {
         use KeyCode::*;
         let pressed = is_key_pressed;
         let pos = layout(screen_width(), screen_height()).local(mouse_position().into());
         let down = is_mouse_button_pressed(MouseButton::Left);
         let hit = |r: Rect| down && r.contains(pos);
+        self.comparing = false;
         if pressed(Escape) || pressed(Backspace) || hit(LEAVE) {
-            return true;
+            return FitAction::Back;
         }
         if hit(NAME) || pressed(N) {
             g.lb.edit_name();
-            return false;
+            return FitAction::Editing;
         }
         if pressed(Enter) || hit(APPLY) {
-            if self.draft.save() {
+            if self.draft == g.look || self.draft.save() {
                 g.look = self.draft;
-                return true;
+                return FitAction::Enter(self.launch);
             }
             self.failed = true;
-            return false;
+            return FitAction::Editing;
+        }
+        if !is_mouse_button_down(MouseButton::Left) {
+            self.dragging = None;
+        }
+        self.comparing = is_key_down(B)
+            || (self.dragging.is_none()
+                && is_mouse_button_down(MouseButton::Left)
+                && COMPARE.contains(pos));
+        self.animate(get_frame_time(), g.calm);
+        if self.comparing {
+            return FitAction::Editing;
+        }
+        let before = self.draft;
+        let redo = hit(REDO) || pressed(Y);
+        if redo || hit(UNDO) || pressed(Z) {
+            if self.history.step(&mut self.draft, redo) {
+                let mut changed = PARTS
+                    .into_iter()
+                    .filter(|&part| before.get(part) != self.draft.get(part));
+                if let Some(part) = changed.next() {
+                    if changed.next().is_none() {
+                        self.tab = part as usize / ROWS;
+                        self.focus = part as usize % ROWS;
+                        self.highlight(part);
+                    } else {
+                        self.highlight(Part::Top);
+                    }
+                }
+            }
+            return FitAction::Editing;
         }
         if hit(RESET) || pressed(R) {
             if self.failed {
                 g.look = self.draft;
-                return true;
+                return FitAction::Enter(self.launch);
             }
             self.draft = Look::default();
+            self.highlight(Part::Top);
         }
         if hit(ZOOM) || pressed(Space) {
-            self.close = !self.close;
+            if self.target == BODY {
+                self.highlight(Part::Face);
+            } else {
+                self.target = BODY;
+            }
         }
         if hit(MOTION) || pressed(M) {
             self.walking = !self.walking;
-            self.close = false;
+            self.target = BODY;
+        }
+        if hit(STAGE) || is_key_down(Q) || is_key_down(E) {
+            self.turn = None;
         }
         if hit(TURN_L) {
             self.angle -= PI / 4.;
@@ -146,9 +275,6 @@ impl Fitting {
             self.angle += PI / 4.;
         } else if hit(STAGE) {
             self.dragging = Some(pos.x);
-        }
-        if !is_mouse_button_down(MouseButton::Left) {
-            self.dragging = None;
         }
         if let Some(x) = &mut self.dragging {
             self.angle += (pos.x - *x) * 0.014;
@@ -158,16 +284,19 @@ impl Fitting {
             (i32::from(is_key_down(E)) - i32::from(is_key_down(Q))) as f32 * get_frame_time() * 2.9;
         self.angle = self.angle.rem_euclid(TAU);
 
+        let previous = (self.tab, self.focus);
         if pressed(Tab) || hit(TABS[1 - self.tab]) {
             self.tab = 1 - self.tab;
             self.focus = 0;
-            self.close = self.tab == 0;
         }
         if pressed(Up) || pressed(W) {
             self.focus = (self.focus + ROWS - 1) % ROWS;
         }
         if pressed(Down) || pressed(S) {
             self.focus = (self.focus + 1) % ROWS;
+        }
+        if previous != (self.tab, self.focus) {
+            self.highlight(PARTS[self.tab * ROWS + self.focus]);
         }
         let left = pressed(Left) || pressed(A);
         let right = pressed(Right) || pressed(D);
@@ -178,7 +307,10 @@ impl Fitting {
                 self.focus = i;
                 if let Some(j) = (0..part.palette().len()).find(|&j| swatch(r, j).contains(pos)) {
                     self.draft.pick(part, j);
-                } else {
+                } else if part.palette().is_empty()
+                    || (580.0..624.0).contains(&pos.x)
+                    || pos.x >= 1030.
+                {
                     self.draft.cycle(part, pos.x >= r.center().x);
                 }
             } else if i == self.focus && (left || right) {
@@ -186,9 +318,10 @@ impl Fitting {
             } else {
                 continue;
             }
-            self.close = self.tab == 0 || part == appearance::Part::Eyewear;
+            self.highlight(part);
         }
-        false
+        self.history.record(before, self.draft);
+        FitAction::Editing
     }
 
     pub(in crate::menu) fn draw(&self, font: &Font, cloud: &Font, has_cloud: bool, g: &Game) {
@@ -204,7 +337,8 @@ impl Fitting {
         l.rect(Rect::new(0., 17., 494., 686.), c(0x10364a));
         l.rect(Rect::new(0., 17., 494., 4.), c(MINT));
         l.text(font, "角色打扮", 34., 64., 31., WHITE);
-        l.text(font, "拖动旋转", 366., 62., 19., c(0xadd1d9));
+        let comparing = self.comparing && !editing;
+        let shown = if comparing { g.look } else { self.draft };
         let button = |r: Rect, txt: &str, active: bool| {
             let hover = r.contains(mouse) && (!editing || r == NAME || r == CANCEL_NAME);
             let fill = if active {
@@ -217,15 +351,36 @@ impl Fitting {
             l.tab(r, c(fill));
             center(&l, font, r, txt, 22., if active { c(NAVY) } else { WHITE });
         };
+        for (r, text, enabled) in [
+            (UNDO, "撤回", !self.history.past.is_empty()),
+            (REDO, "重做", !self.history.future.is_empty()),
+        ] {
+            if enabled {
+                button(r, text, false);
+            } else {
+                l.tab(r, c(0x123043));
+                center(&l, font, r, text, 20., c(0x809faf));
+            }
+        }
+        button(
+            COMPARE,
+            if comparing {
+                "原形象"
+            } else {
+                "按住对比"
+            },
+            comparing,
+        );
         let mid = l.point(247., 321.);
         for (r, col) in [(211., 0x154052), (186., 0x1b4a5c), (164., 0x235468)] {
             draw_circle(mid.x, mid.y, r * l.scale, c(col));
         }
         l.ring(pt(247., 321.), 199., 1., overlay::tint(0xb1ece4, 0.28));
-        if !self.close {
-            let p = l.point(247., STAGE.y + STAGE.h * 0.918);
+        if self.framing == BODY || self.framing == FEET {
+            let shoes = self.framing == FEET;
+            let p = l.point(247., STAGE.y + STAGE.h * if shoes { 0.887 } else { 0.918 });
             for i in 0..6 {
-                let r = 119. - i as f32 * 13.;
+                let r = (119. - i as f32 * 13.) * if shoes { 1.45 } else { 1. };
                 draw_ellipse(
                     p.x,
                     p.y,
@@ -236,7 +391,7 @@ impl Fitting {
                 );
             }
         }
-        self.studio.borrow_mut().draw(&l, self, g.calm);
+        self.studio.borrow_mut().draw(&l, self, shown, g.calm);
         for (r, d) in [(TURN_L, -1.), (TURN_R, 1.)] {
             let p = r.center();
             let ink = if r.contains(mouse) { c(SUN) } else { WHITE };
@@ -245,7 +400,7 @@ impl Fitting {
         }
         button(
             ZOOM,
-            if self.close {
+            if self.target != BODY {
                 "查看全身"
             } else {
                 "面部特写"
@@ -325,7 +480,7 @@ impl Fitting {
             let part = PARTS[self.tab * ROWS + i];
             let r = row(i);
             let y = r.center().y;
-            let selected = self.draft.get(part);
+            let selected = shown.get(part);
             let value = part.options()[selected];
             let active = self.focus == i;
             l.rect(
@@ -385,13 +540,15 @@ impl Fitting {
             },
             false,
         );
-        button(LEAVE, "取消", false);
+        button(LEAVE, "返回上一步", false);
         button(
             APPLY,
             if self.failed {
-                "重新保存"
+                "重试并进入"
+            } else if self.draft == g.look {
+                "进入游戏"
             } else {
-                "保存形象"
+                "保存并进入"
             },
             true,
         );
@@ -407,7 +564,7 @@ impl Fitting {
         } else {
             l.text(
                 font,
-                "外观保存在本机，下次进入自动使用",
+                &format!("{}   /   进入后自动保存形象到本机", self.launch.label()),
                 522.,
                 690.,
                 17.,
@@ -416,11 +573,19 @@ impl Fitting {
         }
         #[cfg(target_arch = "wasm32")]
         if controls::nanhu_touch(-3) != 0 {
+            center(
+                &l,
+                font,
+                Rect::new(16., 668., 462., 29.),
+                "拖动旋转    按住对比查看原形象",
+                16.,
+                c(0xaccdd5),
+            );
             return;
         }
         l.text(
             font,
-            "Q E 旋转    空格 特写    M 走动    Tab 换页",
+            "Q E 旋转   空格 特写   Z Y 撤回重做   B 对比   Tab 换页",
             39.,
             690.,
             15.,
@@ -437,7 +602,7 @@ fn swatch(r: Rect, i: usize) -> Rect {
 struct Studio {
     target: RenderTarget,
     scene: Scene,
-    previous: Option<(Look, f32, bool, bool, u32)>,
+    previous: Option<(Look, f32, Vec3, bool, u32)>,
 }
 impl Studio {
     fn new() -> Self {
@@ -455,24 +620,24 @@ impl Studio {
             previous: None,
         }
     }
-    fn draw(&mut self, l: &Layout, page: &Fitting, calm: bool) {
+    fn draw(&mut self, l: &Layout, page: &Fitting, shown: Look, calm: bool) {
         let clock = if calm && !page.walking {
             0
         } else {
             (get_time() * 30.) as u32
         };
-        let key = (page.draft, page.angle, page.close, page.walking, clock);
+        let key = (shown, page.angle, page.framing, page.walking, clock);
         if self.previous != Some(key) {
             self.previous = Some(key);
             self.scene.reset_render(clock as f32 / 30.);
-            models::fitting(&mut self.scene, page.draft, page.angle, page.walking);
-            let target = Vec3::Y * if page.close { 1.654 } else { 0.996 };
+            models::fitting(&mut self.scene, shown, page.angle, page.walking);
+            let target = Vec3::Y * page.framing.x;
             let camera = Camera3D {
-                position: target + vec3(0., if page.close { 0.015 } else { 0.22 }, -3.5),
+                position: target + vec3(0., page.framing.z, -3.5),
                 target,
                 up: Vec3::Y,
                 projection: Projection::Orthographics,
-                fovy: if page.close { 0.724 } else { 2.13 },
+                fovy: page.framing.y,
                 z_near: 0.2,
                 z_far: 8.,
                 render_target: Some(self.target.clone()),
@@ -518,8 +683,46 @@ impl Studio {
 mod tests {
     use super::*;
     #[test]
+    fn reset_undo_redo_and_new_edits_only_affect_the_draft() {
+        let mut history = History::default();
+        let saved = Look::default();
+        let mut draft = saved;
+        draft.pick(Part::Bag, 2);
+        let changed = draft;
+        history.record(saved, changed);
+        history.record(changed, saved);
+        draft = saved;
+        assert!(history.step(&mut draft, false));
+        assert_eq!(draft, changed);
+        history.record(changed, changed);
+        assert!(history.step(&mut draft, true));
+        assert_eq!(draft, saved);
+        assert!(history.step(&mut draft, false));
+        draft.pick(Part::Shoes, 3);
+        history.record(changed, draft);
+        assert!(!history.step(&mut draft, true));
+        assert_eq!(draft.get(Part::Shoes), 3);
+        for _ in 0..30 {
+            let before = draft;
+            draft.cycle(Part::Skin, true);
+            history.record(before, draft);
+        }
+        assert_eq!(history.past.len(), 24);
+    }
+    #[test]
+    fn framing_follows_accessories_without_spinning_a_full_turn() {
+        assert_eq!(framing(Part::Expression), FACE);
+        assert_eq!(framing(Part::Bag), BACK);
+        assert_eq!(framing(Part::Shoes), FEET);
+        assert!((turn_delta(TAU - 0.14, 0.12) - 0.26).abs() < 0.001);
+        assert!((turn_delta(0.12, TAU - 0.14) + 0.26).abs() < 0.001);
+    }
+    #[test]
     fn controls_and_swatch_contacts_stay_separate() {
         let mut targets = vec![
+            UNDO,
+            REDO,
+            COMPARE,
             TURN_L,
             TURN_R,
             ZOOM,
@@ -547,6 +750,6 @@ mod tests {
                 assert_eq!((0..8).find(|&k| swatch(row(1), k).contains(p)), Some(i));
             }
         }
-        assert!((0..Title.count()).all(|i| !Title.row(i).overlaps(&DRESS)));
+        assert_eq!(Title.at(pt(387., 309.)), None);
     }
 }

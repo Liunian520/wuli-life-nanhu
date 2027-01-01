@@ -38,7 +38,7 @@ async function scenario(browser,origin,loss) {
   const wait=t=>p.waitForTimeout(t);
   const key=async k=>{await p.keyboard.press(k,{delay:65});await wait(200);};
   const shot=async suffix=>{if(output){fs.mkdirSync(output,{recursive:true});await p.screenshot({path:path.join(output,name+'-'+suffix+'.png')});}};
-  const enter=async()=>{for(let i=0;i<3;i++) await key('Enter');await mode('playing');};
+  const enter=async()=>{for(let i=0;i<4;i++) await key('Enter');await mode('playing');};
   const badge=()=>p.evaluate(()=>localStorage['nanhu.records.v1']);
   try {
     await p.goto(origin+'/');

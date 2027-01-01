@@ -15,11 +15,22 @@ pub(crate) struct Spill {
 pub(super) struct Tumble {
     side: f32,
     back: bool,
-    standing: bool,
+    bars: ebike::Bars,
+    steering: f32,
+    pedal_phase: f32,
 }
 
 impl Spill {
-    pub fn new(kind: VehicleKind, p: Vec2, yaw: f32, hit: Hit, solids: &[Solid]) -> Self {
+    // Sample the actual grip and crank frames before clearing the mounted state.
+    pub(crate) fn at_contact(g: &Game, kind: VehicleKind, hit: Hit) -> Self {
+        let mut spill = Self::new(kind, g.p, g.face, hit, &g.motion.solids);
+        let bars = ebike::Bars::for_game(g);
+        spill.tumble.bars = bars;
+        spill.tumble.steering = bars.angle(&g.suspension);
+        spill.tumble.pedal_phase = g.suspension.spin * 0.28;
+        spill
+    }
+    pub(crate) fn new(kind: VehicleKind, p: Vec2, yaw: f32, hit: Hit, solids: &[Solid]) -> Self {
         let forward = dir(yaw);
         let right = forward.perp();
         let lateral = right.dot(hit.away);
@@ -32,7 +43,9 @@ impl Spill {
             tumble: Tumble {
                 side: preferred,
                 back,
-                standing: kind == VehicleKind::Scooter,
+                bars: ebike::Bars::Personal,
+                steering: 0.,
+                pedal_phase: 0.,
             },
         };
         if kind == VehicleKind::Car {
@@ -168,12 +181,22 @@ impl Game {
 
 // Rig coordinates: -Z is forward. A rear impact opens the torso onto
 // the back. A sudden stop folds it onto a shoulder with staggered legs.
+impl Pose {
+    pub(crate) fn riding_helmet(self) -> bool {
+        self.tumble.is_some_and(|t| t.bars != ebike::Bars::Board)
+    }
+}
+
 impl Tumble {
     pub(super) fn hip(self, t: f32) -> Vec3 {
         let release = ease(t / 0.2);
         let drop = ease((t - 0.08) / 0.41);
         let rest = ease((t - 0.49) / 0.18);
-        let start = if self.standing { 1. } else { 0.76 };
+        let start = if self.bars == ebike::Bars::Board {
+            1.047
+        } else {
+            0.785
+        };
         let height = if self.back { 0.135 } else { 0.202 };
         vec3(
             0.,
@@ -208,7 +231,15 @@ impl Tumble {
     pub(super) fn leg(self, t: f32, hip: Vec3, side: f32) -> [Vec3; 3] {
         let s = self.side * side;
         let k = ease((t - 0.08 - 0.028 * s) / 0.43);
-        let foot = vec3(side * 0.155, if self.standing { 0.23 } else { 0.36 }, -0.18);
+        // The falling rig uses the walking origin (+48 mm), while the
+        // seated rig uses -45 mm and the standing board uses +217 mm.
+        let foot = match self.bars {
+            ebike::Bars::Pedal => {
+                life::cycles::pedal(self.pedal_phase, side) + vec3(0., 0.028, 0.056)
+            }
+            ebike::Bars::Board => vec3(side * 0.116, 0.291, side * 0.15),
+            _ => vec3(side * 0.116, 0.348, -0.156 + side * 0.026),
+        };
         let end = if self.back {
             vec3(side * 0.245, 0.082, -0.63 - s * 0.08)
         } else {
@@ -231,7 +262,8 @@ impl Tumble {
     pub(super) fn arm(self, t: f32, shoulder: Vec3, side: f32) -> [Vec3; 3] {
         let s = self.side * side;
         let k = ease((t - 0.035 - s * 0.024) / 0.465);
-        let grip = vec3(side * 0.275, 1.03, -0.46);
+        let grip = self.bars.center() - Vec3::Y * 0.033
+            + Quat::from_rotation_y(-self.steering) * self.bars.grip(side);
         let rest = if self.back {
             vec3(side * 0.59, 0.048, 0.24 + 0.16 * s)
         } else {
@@ -281,6 +313,9 @@ mod tests {
                 health: 5.,
                 ..Default::default()
             };
+            g.suspension.spin = 4.1;
+            g.suspension.steer = 0.23;
+            let bars = ebike::Bars::for_game(&g);
             let seat = g.p;
             g.receive_impact(Hit::seated(10., Vec2::X, false));
             assert_eq!(g.health, 0.);
@@ -288,6 +323,16 @@ mod tests {
             assert!(g.step_fall(1.));
             let spill = g.motion.spill.unwrap();
             assert_eq!(spill.kind, VehicleKind::Bike);
+            assert_eq!(spill.tumble.bars, bars);
+            assert!(spill.pose(0.).riding_helmet() && spill.pose(0.7).riding_helmet());
+            assert_eq!(spill.tumble.steering, 0.23);
+            if bars == ebike::Bars::Pedal {
+                for side in [-1., 1.] {
+                    let shoe = spill.pose(0.).leg(side, 0., 0.)[2];
+                    let at = life::cycles::pedal(4.1 * 0.28, side) + vec3(0., 0.028, 0.056);
+                    assert!(shoe.distance(at) < 0.002);
+                }
+            }
             assert!((0.75..1.2).contains(&spill.offset.length()));
             assert_eq!((g.borrowed, g.p, g.face), (loan, seat, 0.71));
             assert!(
