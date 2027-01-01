@@ -150,7 +150,7 @@ impl Tracker {
     }
 }
 
-pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
+fn build_template(cue: Cue) -> Vec<[f32; 2]> {
     // Each cue is an independent, deterministic filtered noise gesture.
     // Parameters describe envelopes, not notes or pre-existing recordings.
     let (ms, mut seed, body, click, second, width) = match cue {
@@ -166,7 +166,6 @@ pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
         Cue::WaterOut => (180, 0x412e_7c6f, 0.62, 0.38, 0.52, 0.32),
     };
     let count = RATE as usize * ms / 1000;
-    let gain = gain.clamp(0., 0.54) * 0.42;
     let (mut low, mut fast) = (0., 0.);
     (0..count)
         .map(|i| {
@@ -184,7 +183,27 @@ pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
             };
             let texture = low * body * (slide + 0.45 * pulse(second, width))
                 + (fast - low) * click * (0.65 * pulse(0.15, 0.19) + pulse(second, width));
-            if i == 0 || i + 1 == count {
+            [texture, envelope]
+        })
+        .collect()
+}
+
+// A bounded independent template per original ordinary cue. Preserve the
+// dynamic multiplication order and literal zero endpoints of the old cue.
+fn template(cue: Cue) -> &'static [[f32; 2]] {
+    static CACHE: [std::sync::OnceLock<Vec<[f32; 2]>>; 10] =
+        [const { std::sync::OnceLock::new() }; 10];
+    CACHE[cue as usize].get_or_init(|| build_template(cue))
+}
+
+pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
+    let gain = gain.clamp(0., 0.54) * 0.42;
+    let values = template(cue);
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, &[texture, envelope])| {
+            if i == 0 || i + 1 == values.len() {
                 0.
             } else {
                 (texture * gain * envelope).clamp(-0.22, 0.22)
@@ -196,6 +215,82 @@ pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn old_samples(cue: Cue, gain: f32) -> Vec<f32> {
+        // Each cue is an independent, deterministic filtered noise gesture.
+        // Parameters describe envelopes, not notes or pre-existing recordings.
+        let (ms, mut seed, body, click, second, width) = match cue {
+            Cue::DoorOpen => (300, 0xafd1_82c3_u32, 0.75, 0.25, 0.85, 0.18),
+            Cue::DoorClose => (300, 0x1ba5_6bd7, 0.62, 0.38, 0.90, 0.12),
+            Cue::BookBorrow => (120, 0x1932_b4c5, 0.50, 0.50, 0.65, 0.22),
+            Cue::BookReturn => (150, 0xa98d_9f32, 0.72, 0.28, 0.25, 0.20),
+            Cue::StandUp => (100, 0xc28a_ab14, 0.26, 0.74, 0.28, 0.15),
+            Cue::StandDown => (125, 0x7d31_a9c8, 0.37, 0.63, 0.67, 0.14),
+            Cue::ScooterOn => (135, 0x3c6e_f35f, 0.75, 0.25, 0.66, 0.24),
+            Cue::ScooterOff => (155, 0x59cb_831e, 0.67, 0.33, 0.30, 0.22),
+            Cue::WaterIn => (250, 0x98b5_be91, 0.42, 0.58, 0.28, 0.38),
+            Cue::WaterOut => (180, 0x412e_7c6f, 0.62, 0.38, 0.52, 0.32),
+        };
+        let count = RATE as usize * ms / 1000;
+        let gain = gain.clamp(0., 0.54) * 0.42;
+        let (mut low, mut fast) = (0., 0.);
+        (0..count)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let white = seed as i32 as f32 / i32::MAX as f32;
+                low += (white - low) * 0.13;
+                fast += (white - fast) * 0.68;
+                let t = i as f32 / (count - 1) as f32;
+                let pulse = |center: f32, w: f32| (1. - (t - center).abs() / w).max(0.).powi(2);
+                let envelope = (t * 28.).min(1.) * ((1. - t) * 14.).min(1.);
+                let slide = if matches!(cue, Cue::DoorOpen | Cue::DoorClose) {
+                    0.70 * (1. - (t - 0.43).abs()).max(0.)
+                } else {
+                    0.45 * pulse(0.36, 0.52)
+                };
+                let texture = low * body * (slide + 0.45 * pulse(second, width))
+                    + (fast - low) * click * (0.65 * pulse(0.15, 0.19) + pulse(second, width));
+                if i == 0 || i + 1 == count {
+                    0.
+                } else {
+                    (texture * gain * envelope).clamp(-0.22, 0.22)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ten_roaming_templates_reuse_exact_pcm_without_storing_gain() {
+        let mut count = 0;
+        for cue in [
+            Cue::DoorOpen,
+            Cue::DoorClose,
+            Cue::BookBorrow,
+            Cue::BookReturn,
+            Cue::StandUp,
+            Cue::StandDown,
+            Cue::ScooterOn,
+            Cue::ScooterOff,
+            Cue::WaterIn,
+            Cue::WaterOut,
+        ] {
+            let a = template(cue);
+            assert!(std::ptr::eq(a, template(cue)));
+            count += a.len();
+            for gain in [-1., -0., 0., 0.001, 0.12, 0.36, 0.54, 2., f32::INFINITY] {
+                let expected = old_samples(cue, gain);
+                let actual = samples(cue, gain);
+                assert_eq!(expected.len(), actual.len());
+                assert!(
+                    actual
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+            }
+        }
+        assert_eq!(count * std::mem::size_of::<[f32; 2]>(), 348_480);
+    }
 
     fn snap() -> Snapshot {
         Snapshot {

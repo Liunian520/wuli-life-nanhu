@@ -6,6 +6,7 @@ mod foley;
 mod footsteps;
 mod life_foley;
 mod map_foley;
+mod rain_contact;
 mod roaming_foley;
 use foley::recording;
 mod sniper;
@@ -71,6 +72,7 @@ struct Output {
     motor: Option<rodio::Sink>,
     paper: Vec<rodio::Sink>,
     roaming: Vec<rodio::Sink>,
+    rain_contact: Option<rodio::Sink>,
     ambient: Option<rodio::Sink>,
     handle: rodio::OutputStreamHandle,
     _stream: rodio::OutputStream,
@@ -98,6 +100,7 @@ impl Output {
             motor: rodio::Sink::try_new(&handle).ok(),
             paper: Vec::new(),
             roaming: Vec::new(),
+            rain_contact: None,
             ambient: None,
             handle,
             sink,
@@ -179,10 +182,19 @@ impl Output {
             self.roaming.push(sink);
         }
     }
+    fn play_rain_contact(&mut self, samples: Vec<f32>) {
+        if rain_contact::available(&mut self.rain_contact)
+            && let Ok(sink) = rodio::Sink::try_new(&self.handle)
+        {
+            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, samples));
+            self.rain_contact = Some(sink);
+        }
+    }
     fn stop_roaming(&mut self) {
         for sink in self.roaming.drain(..) {
             sink.stop();
         }
+        rain_contact::stop(&mut self.rain_contact);
     }
     fn play_ambient(&mut self, samples: Vec<f32>, gain: f32) {
         self.stop_ambient();
@@ -274,6 +286,10 @@ impl Output {
     }
     fn play_roaming(&mut self, samples: Vec<f32>) {
         // Web copies the samples synchronously and owns the stoppable source.
+        unsafe { nanhu_roaming_foley(samples.as_ptr(), samples.len(), RATE) }
+    }
+    fn play_rain_contact(&mut self, samples: Vec<f32>) {
+        // Distinct fixed lengths use the browser's dedicated single-source bank.
         unsafe { nanhu_roaming_foley(samples.as_ptr(), samples.len(), RATE) }
     }
     fn stop_roaming(&mut self) {
@@ -719,6 +735,10 @@ impl Music {
         if !roaming_audible {
             self.stop_roaming();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if roaming_audible && let Some(output) = &mut self.output {
+            rain_contact::prune(&mut output.rain_contact);
+        }
         // Nature ambience has its own single-source bus. Focus, mute, pause,
         // and leaving ordinary roaming immediately release it; library entry fades.
         let environment = self.ambient.step(
@@ -808,7 +828,27 @@ impl Music {
                 self.roaming_playing = true;
             }
             if let Some(contact) = footsteps::step(g, &mut self.footsteps, fx) {
+                // Observe only an already-generated real contact; the original
+                // shared thump and every other mode are left unchanged.
+                let count = contact.len();
                 output.thump(contact);
+                if roaming_audible
+                    && g.weather == Weather::Rain
+                    && let Some(cue) = rain_contact::select(
+                        g.mode,
+                        roaming_audible,
+                        true,
+                        ambient::indoors(g),
+                        g.motion.water,
+                        count,
+                    )
+                {
+                    output.play_rain_contact(rain_contact::samples(
+                        cue,
+                        self.mix.volume as f32 * 0.012,
+                    ));
+                    self.roaming_playing = true;
+                }
             }
             if self.mix.gain > 0. && !g.map {
                 let gain = (self.mix.gain * 3.).min(0.54);

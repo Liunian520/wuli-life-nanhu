@@ -100,7 +100,7 @@ fn pulse(u: f32, center: f32, half: f32) -> f32 {
     (1. - (u - center).abs() / half).max(0.).powi(2)
 }
 
-pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
+fn build_template(cue: Cue) -> Vec<f32> {
     let count = cue.count();
     let mut seed: u32 = match cue {
         Cue::Photo => 0x14f2_13a7,
@@ -108,11 +108,6 @@ pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
         Cue::Meal => 0x993b_1d81,
         Cue::Parcel => 0x2468_b0df,
         Cue::Stamp => 0x7529_e80b,
-    };
-    let gain = if gain.is_finite() {
-        gain.clamp(0., 0.36)
-    } else {
-        0.
     };
     let mut low = 0_f32;
     let mut slower = 0_f32;
@@ -155,14 +150,124 @@ pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
             }
         };
         let edge = (u * 16.).min((1. - u) * 16.).clamp(0., 1.);
-        out.push(signal.clamp(-0.11, 0.11) * edge * gain);
+        out.push(signal.clamp(-0.11, 0.11) * edge);
     }
     out
+}
+
+// Five original fixed waveforms, initialized only when actually used.
+// Retain the pre-gain prefix (never the user's volume or activity state).
+fn template(cue: Cue) -> &'static [f32] {
+    static CACHE: [std::sync::OnceLock<Vec<f32>>; 5] = [const { std::sync::OnceLock::new() }; 5];
+    CACHE[cue as usize].get_or_init(|| build_template(cue))
+}
+
+pub(super) fn samples(cue: Cue, gain: f32) -> Vec<f32> {
+    let gain = if gain.is_finite() {
+        gain.clamp(0., 0.36)
+    } else {
+        0.
+    };
+    template(cue).iter().map(|&value| value * gain).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn old_samples(cue: Cue, gain: f32) -> Vec<f32> {
+        let count = cue.count();
+        let mut seed: u32 = match cue {
+            Cue::Photo => 0x14f2_13a7,
+            Cue::Leaf => 0x32b9_44c1,
+            Cue::Meal => 0x993b_1d81,
+            Cue::Parcel => 0x2468_b0df,
+            Cue::Stamp => 0x7529_e80b,
+        };
+        let gain = if gain.is_finite() {
+            gain.clamp(0., 0.36)
+        } else {
+            0.
+        };
+        let mut low = 0_f32;
+        let mut slower = 0_f32;
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 8) as f32 / 8_388_608. - 1.;
+            low += (noise - low) * 0.15;
+            slower += (low - slower) * 0.035;
+            let t = i as f32 / RATE as f32;
+            let u = i as f32 / (count - 1) as f32;
+            let hi = noise - low;
+            let signal = match cue {
+                // Mechanical shutter leaf and return latch.
+                Cue::Photo => {
+                    hi * (0.11 * pulse(u, 0.16, 0.10) + 0.078 * pulse(u, 0.56, 0.13))
+                        + low * 0.035 * pulse(u, 0.20, 0.19)
+                }
+                // Brief field-note rustle, distinct from the ambient wind bed.
+                Cue::Leaf => {
+                    hi * (0.055 * pulse(u, 0.27, 0.24) + 0.039 * pulse(u, 0.68, 0.21))
+                        + (low - slower) * 0.047 * pulse(u, 0.46, 0.42)
+                }
+                // A ceramic utensil touch, one inharmonic decaying impact (not a tune).
+                Cue::Meal => {
+                    let ring = (std::f32::consts::TAU * 1763. * t).sin()
+                        + 0.42 * (std::f32::consts::TAU * 2819. * t).sin();
+                    ring * 0.04 * (-t * 34.).exp() + hi * 0.045 * pulse(u, 0.09, 0.09)
+                }
+                // Cardboard friction and soft placement contact.
+                Cue::Parcel => {
+                    (low - slower) * 0.066 * pulse(u, 0.34, 0.32)
+                        + hi * 0.026 * pulse(u, 0.35, 0.30)
+                        + slower * 0.18 * pulse(u, 0.71, 0.14)
+                }
+                // Rubber stamp press followed by a short paper release.
+                Cue::Stamp => {
+                    low * 0.105 * pulse(u, 0.22, 0.16)
+                        + hi * (0.04 * pulse(u, 0.18, 0.10) + 0.028 * pulse(u, 0.68, 0.17))
+                }
+            };
+            let edge = (u * 16.).min((1. - u) * 16.).clamp(0., 1.);
+            out.push(signal.clamp(-0.11, 0.11) * edge * gain);
+        }
+        out
+    }
+
+    #[test]
+    fn five_life_templates_reuse_exact_pcm_without_storing_gain() {
+        let mut count = 0;
+        for cue in [Cue::Photo, Cue::Leaf, Cue::Meal, Cue::Parcel, Cue::Stamp] {
+            let a = template(cue);
+            assert!(std::ptr::eq(a, template(cue)));
+            count += a.len();
+            for gain in [
+                -1.,
+                -0.,
+                0.,
+                0.001,
+                0.12,
+                0.36,
+                0.54,
+                2.,
+                f32::INFINITY,
+                f32::NAN,
+            ] {
+                let expected = old_samples(cue, gain);
+                let actual = samples(cue, gain);
+                assert_eq!(expected.len(), actual.len());
+                assert!(
+                    actual
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+            }
+        }
+        assert_eq!(count * std::mem::size_of::<f32>(), 71_520);
+    }
+
     fn initial() -> Snapshot {
         Snapshot {
             mode: PlayMode::Sightseeing,

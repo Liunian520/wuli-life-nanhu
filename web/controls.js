@@ -43,6 +43,7 @@
   // Natural completion and forced retirement both release their own node.
   const paperSources = new Set();
   const roamingSources = new Set();
+  const rainContactSources = new Set();
   function releaseOrdinary(bank, source, stop) {
     if (!bank.delete(source)) return;
     source.onended = null;
@@ -55,7 +56,7 @@
     for (const source of bank) releaseOrdinary(bank, source, true);
   }
   function stopPaperFoley() { stopOrdinary(paperSources); }
-  function stopRoamingFoley() { stopOrdinary(roamingSources); }
+  function stopRoamingFoley() { stopOrdinary(roamingSources); stopOrdinary(rainContactSources); }
   function stopMotor() {
     motor?.source.stop();
     motor = undefined;
@@ -753,18 +754,24 @@
       // Ordinary roaming one-shots must stop when paused, hidden or muted;
       // this adapter does not broaden either gameplay thump or map paper modes.
       const roamingLengths = new Set([2400,2880,3000,3240,3600,3720,4320,6000,7200]);
+      const rainContactLengths = new Set([1920,2640]);
       env.nanhu_roaming_foley = (ptr,count,rate) => {
+        const rainContact = rainContactLengths.has(count);
         if (mode !== 1 || !active() || effects?.state !== 'running' ||
-            rate !== 24000 || !roamingLengths.has(count) || !Number.isInteger(ptr) ||
+            rate !== 24000 || (!roamingLengths.has(count) && !rainContact) || !Number.isInteger(ptr) ||
             ptr < 0 || ptr % 4 !== 0 || ptr + count * 4 > wasm_memory.buffer.byteLength) return;
-        if (roamingSources.size >= 4) {
-          releaseOrdinary(roamingSources, roamingSources.values().next().value, true);
+        // Rain overlays have an independent single-source bank. A busy
+        // overlay is dropped; it cannot evict a normal ordinary cue.
+        const bank = rainContact ? rainContactSources : roamingSources;
+        if (rainContact && bank.size >= 1) return;
+        if (!rainContact && bank.size >= 4) {
+          releaseOrdinary(bank, bank.values().next().value, true);
         }
         const source = sound(ptr,count,rate);
         source.connect(effects.destination);
-        source.onended = () => releaseOrdinary(roamingSources, source, false);
-        roamingSources.add(source);
-        try { source.start(); } catch { releaseOrdinary(roamingSources, source, false); }
+        source.onended = () => releaseOrdinary(bank, source, false);
+        bank.add(source);
+        try { source.start(); } catch { releaseOrdinary(bank, source, false); }
       };
       env.nanhu_roaming_silence = () => stopRoamingFoley();
       // Separate single-source natural ambience. Do not admit extra modes or

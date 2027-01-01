@@ -49,7 +49,7 @@ impl Tracker {
     }
 }
 
-pub(super) fn samples(fold: Fold, gain: f32) -> Vec<f32> {
+fn build_template(fold: Fold) -> Vec<[f32; 3]> {
     // Two broadband noise bursts mimic a page opening and snapping back.
     // No tonal component or pre-existing recording is present. A smooth
     // outer envelope takes the endpoints exactly to zero on both targets.
@@ -58,7 +58,6 @@ pub(super) fn samples(fold: Fold, gain: f32) -> Vec<f32> {
         Fold::Close => (100, 0x974c_ab31_u32, 0.30, 0.86),
     };
     let count = RATE as usize * ms / 1000;
-    let gain = gain.clamp(0., 0.54) * 0.40;
     let mut slow = 0.;
     let mut fast = 0.;
     (0..count)
@@ -71,14 +70,85 @@ pub(super) fn samples(fold: Fold, gain: f32) -> Vec<f32> {
             let triangular = |center: f32, width: f32| (1. - (t - center).abs() / width).max(0.);
             let rustle = triangular(0.12, 0.18).powi(2) + ratio * triangular(phase, 0.25).powi(2);
             let ramp = (t * 30.).min(1.) * ((1. - t) * 12.).min(1.);
-            ((fast - slow) * 0.78 + (white - fast) * 0.22) * gain * rustle * ramp
+            [(fast - slow) * 0.78 + (white - fast) * 0.22, rustle, ramp]
         })
+        .collect()
+}
+
+// Two immutable lazily generated templates; dynamic gain stays in the
+// original position in the multiplication chain to preserve exact PCM.
+fn template(fold: Fold) -> &'static [[f32; 3]] {
+    static CACHE: [std::sync::OnceLock<Vec<[f32; 3]>>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    let i = match fold {
+        Fold::Open => 0,
+        Fold::Close => 1,
+    };
+    CACHE[i].get_or_init(|| build_template(fold))
+}
+
+pub(super) fn samples(fold: Fold, gain: f32) -> Vec<f32> {
+    let gain = gain.clamp(0., 0.54) * 0.40;
+    template(fold)
+        .iter()
+        .map(|&[texture, rustle, ramp]| texture * gain * rustle * ramp)
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn old_samples(fold: Fold, gain: f32) -> Vec<f32> {
+        // Two broadband noise bursts mimic a page opening and snapping back.
+        // No tonal component or pre-existing recording is present. A smooth
+        // outer envelope takes the endpoints exactly to zero on both targets.
+        let (ms, mut seed, phase, ratio) = match fold {
+            Fold::Open => (140, 0x6da2_f537_u32, 0.58, 0.68),
+            Fold::Close => (100, 0x974c_ab31_u32, 0.30, 0.86),
+        };
+        let count = RATE as usize * ms / 1000;
+        let gain = gain.clamp(0., 0.54) * 0.40;
+        let mut slow = 0.;
+        let mut fast = 0.;
+        (0..count)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let white = seed as i32 as f32 / i32::MAX as f32;
+                slow += (white - slow) * 0.12;
+                fast += (white - fast) * 0.63;
+                let t = i as f32 / (count - 1) as f32;
+                let triangular =
+                    |center: f32, width: f32| (1. - (t - center).abs() / width).max(0.);
+                let rustle =
+                    triangular(0.12, 0.18).powi(2) + ratio * triangular(phase, 0.25).powi(2);
+                let ramp = (t * 30.).min(1.) * ((1. - t) * 12.).min(1.);
+                ((fast - slow) * 0.78 + (white - fast) * 0.22) * gain * rustle * ramp
+            })
+            .collect()
+    }
+
+    #[test]
+    fn paper_templates_are_bounded_reused_and_bit_exact() {
+        let mut count = 0;
+        for fold in [Fold::Open, Fold::Close] {
+            let a = template(fold);
+            assert!(std::ptr::eq(a, template(fold)));
+            count += a.len();
+            for gain in [-1., -0., 0., 0.001, 0.12, 0.36, 0.54, 2., f32::INFINITY] {
+                let expected = old_samples(fold, gain);
+                let actual = samples(fold, gain);
+                assert!(
+                    actual
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+                assert_eq!(actual.len(), expected.len());
+            }
+        }
+        assert_eq!(count * std::mem::size_of::<[f32; 3]>(), 69_120);
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

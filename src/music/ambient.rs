@@ -147,6 +147,18 @@ impl Tracker {
 
 // All waveforms originate here. Filtered random noise and a single irregular
 // bird-like call are not a melody, recording, or external sound asset.
+// All existing durations are multiples of 12 samples. The original
+// envelope is exactly one through these interior indices; only compute
+// the edge arithmetic where it can change a sample.
+fn edge_envelope(i: usize, count: usize, u: f32) -> f32 {
+    let edge = count / 12;
+    if i >= edge && i < count - edge {
+        1.
+    } else {
+        (u * 12.).min((1. - u) * 12.).clamp(0., 1.)
+    }
+}
+
 pub(super) fn samples(kind: Kind, mut seed: u32) -> Vec<f32> {
     let count = kind.count();
     let mut out = Vec::with_capacity(count);
@@ -159,8 +171,14 @@ pub(super) fn samples(kind: Kind, mut seed: u32) -> Vec<f32> {
         let t = i as f32 / RATE as f32;
         let u = i as f32 / (count - 1) as f32;
         let noise = next(&mut seed) * 2. - 1.;
-        low += (noise - low) * 0.12;
-        slower += (low - slower) * 0.025;
+        // These filters have no downstream consumer for the omitted context.
+        // The random stream is unchanged.
+        if kind != Kind::Bird {
+            low += (noise - low) * 0.12;
+        }
+        if matches!(kind, Kind::Leaves | Kind::Water) {
+            slower += (low - slower) * 0.025;
+        }
         let signal = match kind {
             Kind::Rain => {
                 // Soft irregular droplets over diffuse fine rainfall.
@@ -190,7 +208,7 @@ pub(super) fn samples(kind: Kind, mut seed: u32) -> Vec<f32> {
                 (phase.sin() * 0.035 + (phase * 2.07).sin() * 0.009 + noise * 0.005) * shape
             }
         };
-        let envelope = (u * 12.).min((1. - u) * 12.).clamp(0., 1.);
+        let envelope = edge_envelope(i, count, u);
         out.push((signal * envelope).clamp(-0.09, 0.09));
     }
     out
@@ -199,6 +217,84 @@ pub(super) fn samples(kind: Kind, mut seed: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn old_samples(kind: Kind, mut seed: u32) -> Vec<f32> {
+        let count = kind.count();
+        let mut out = Vec::with_capacity(count);
+        let mut low = 0.;
+        let mut slower = 0.;
+        let mut pulse = 0_f32;
+        let mut phase = 0.;
+        let speed = 0.85 + next(&mut seed) * 0.3;
+        for i in 0..count {
+            let t = i as f32 / RATE as f32;
+            let u = i as f32 / (count - 1) as f32;
+            let noise = next(&mut seed) * 2. - 1.;
+            low += (noise - low) * 0.12;
+            slower += (low - slower) * 0.025;
+            let signal = match kind {
+                Kind::Rain => {
+                    // Soft irregular droplets over diffuse fine rainfall.
+                    pulse *= 0.981;
+                    if next(&mut seed) < 0.0018 {
+                        pulse += 0.07;
+                    }
+                    (noise - low) * (0.019 + pulse.min(0.07)) + low * 0.012
+                }
+                Kind::Leaves => {
+                    let gust = (0.45 + 0.55 * (t * 8.9 * speed).sin().abs()).powi(2);
+                    (noise - low) * (0.018 * gust) + (low - slower) * 0.07 * gust
+                }
+                Kind::Water => {
+                    let swell = (0.5 + 0.5 * (t * 8.2 * speed).sin()).powi(3);
+                    (low - slower) * (0.12 * swell) + (noise - low) * (0.014 * swell)
+                }
+                Kind::Bird => {
+                    // One irregular call and a shorter answer, no rhythmic tune.
+                    let call = |start: f32, end: f32| {
+                        let x = ((u - start) / (end - start)).clamp(0., 1.);
+                        (std::f32::consts::PI * x).sin().max(0.).powi(2)
+                    };
+                    let shape = call(0.08, 0.39).max(call(0.56, 0.73) * 0.67);
+                    let hz = (1800. + 540. * (u * 13.7).sin() + 120. * noise) * speed;
+                    phase += std::f32::consts::TAU * hz / RATE as f32;
+                    (phase.sin() * 0.035 + (phase * 2.07).sin() * 0.009 + noise * 0.005) * shape
+                }
+            };
+            let envelope = (u * 12.).min((1. - u) * 12.).clamp(0., 1.);
+            out.push((signal * envelope).clamp(-0.09, 0.09));
+        }
+        out
+    }
+
+    #[test]
+    fn ambient_fast_interior_and_context_filters_preserve_every_sample() {
+        for kind in [Kind::Rain, Kind::Leaves, Kind::Water, Kind::Bird] {
+            let count = kind.count();
+            assert_eq!(count % 12, 0);
+            let mut plateau = 0;
+            for i in 0..count {
+                let u = i as f32 / (count - 1) as f32;
+                let prev = (u * 12.).min((1. - u) * 12.).clamp(0., 1.);
+                assert_eq!(edge_envelope(i, count, u).to_bits(), prev.to_bits());
+                if i >= count / 12 && i < count - count / 12 {
+                    plateau += 1;
+                }
+            }
+            assert_eq!(plateau, count * 5 / 6);
+            for seed in [0, 317, 318, u32::MAX] {
+                let expected = old_samples(kind, seed);
+                let actual = samples(kind, seed);
+                assert_eq!(expected.len(), actual.len());
+                assert!(
+                    actual
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+            }
+        }
+    }
 
     fn valid_waveform(kind: Kind) {
         let a = samples(kind, 317);
