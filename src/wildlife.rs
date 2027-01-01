@@ -685,7 +685,9 @@ impl Body<'_> {
     }
 }
 
-fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
+mod cat_details;
+
+fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2, mode: PlayMode) {
     let Cat {
         p,
         facing,
@@ -694,6 +696,7 @@ fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
         sit,
     } = pose;
     let detailed = body.detail >= 10;
+    let refined = cat_details::enabled(mode, detailed);
     let (coat, stripe, cream) = match i % 4 {
         0 => (0xe3a05c, 0x9b542b, 0xffeed6),
         1 => (0x38373b, 0x242628, 0xf5f2e9),
@@ -763,6 +766,9 @@ fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
                         cream,
                     );
                 }
+                if refined {
+                    cat_details::toes(body.s, foot, cream);
+                }
             }
         }
     }
@@ -802,15 +808,24 @@ fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
         body.s.face([tip, l, r, tip], c(coat));
         body.s.face([back, l, tip, back], shade(stripe, 1.23));
         body.s.face([back, r, tip, back], c(coat));
-        body.s.face(
-            [
+        if refined {
+            cat_details::ear(
+                body.s,
                 tip.lerp(l, 0.18),
                 pt(0.032, 0.051, -0.042),
                 pt(0.064, 0.033, -0.028),
-                tip.lerp(l, 0.18),
-            ],
-            c(0xcd8d7c),
-        );
+            );
+        } else {
+            body.s.face(
+                [
+                    tip.lerp(l, 0.18),
+                    pt(0.032, 0.051, -0.042),
+                    pt(0.064, 0.033, -0.028),
+                    tip.lerp(l, 0.18),
+                ],
+                c(0xcd8d7c),
+            );
+        }
         body.spot(pt(0.016, -0.018, -0.066), vec3(0.023, 0.021, 0.024), cream);
         let open = 1. - 0.935 * ease((t * 0.96).cos() * 70. - 68.);
         let iris = vec3(0.013, 0.0098 * open, 0.005);
@@ -838,14 +853,13 @@ fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
             );
             for j in 0..3 {
                 let u = j as f32;
-                body.s.rod(
-                    pt(0.033, -0.018 - u * 0.004, -0.086),
-                    pt(0.115, -0.007 - u * 0.016, -0.102 + u * 0.008),
-                    0.00078,
-                    0.00024,
-                    0xf5e7cd,
-                    3,
-                );
+                let a = pt(0.033, -0.018 - u * 0.004, -0.086);
+                let q = pt(0.115, -0.007 - u * 0.016, -0.102 + u * 0.008);
+                if refined {
+                    cat_details::whisker(body.s, a, q);
+                } else {
+                    body.s.rod(a, q, 0.00078, 0.00024, 0xf5e7cd, 3);
+                }
             }
         }
     }
@@ -854,11 +868,15 @@ fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
         vec3(0.029, 0.018, 0.022),
         cream,
     );
-    body.spot(
-        head + vec3(0., -0.011, -0.089),
-        vec3(0.009, 0.005, 0.005),
-        0x98534d,
-    );
+    if refined {
+        cat_details::nose(body.s, head);
+    } else {
+        body.spot(
+            head + vec3(0., -0.011, -0.089),
+            vec3(0.009, 0.005, 0.005),
+            0x98534d,
+        );
+    }
     body.s.rod(
         head + vec3(0., -0.016, -0.09),
         head + vec3(0., -0.029, -0.088),
@@ -867,6 +885,9 @@ fn draw_cat(body: &mut Body, pose: Cat, i: usize, t: f32, observer: Vec2) {
         0x58342d,
         4,
     );
+    if refined {
+        cat_details::mouth(body.s, head);
+    }
     let delta = observer - p;
     let turn = ((yaw(delta) - facing + PI).rem_euclid(TAU) - PI).clamp(-0.94, 0.94);
     let attention = (1. - ease((delta.length() - 1.) / 3.)) * (1. - walk * 0.65);
@@ -1247,6 +1268,7 @@ pub fn draw(s: &mut Scene, g: &Game, cam: &Camera3D) {
                 i,
                 t + i as f32,
                 if g.wildlife.watching { origin } else { g.p },
+                g.mode,
             );
             if let Some(health) = g.wildlife.animal_health(i) {
                 animal_health_bar(s, cat.p, base, health);
