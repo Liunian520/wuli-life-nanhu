@@ -1,0 +1,31 @@
+name: 分支与标签边界
+on:
+  push:
+    branches-ignore: [main]
+    tags: ["**"]
+permissions:
+  contents: read
+jobs:
+  scan:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 用主线规则检查推送对象与历史
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/check_history.py"
+          if git cat-file -e origin/main:tools/check_public_history.py 2>/dev/null; then
+            git show origin/main:tools/check_public_history.py > "$file"
+          else
+            test "$(git rev-parse 'origin/main^{tree}')" = c53b72099b1c0b9bb1a887481945ca570dacf57a
+            cp tools/check_public_history.py "$file"
+          fi
+          tip="$GITHUB_SHA"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then tip="$GITHUB_REF"; fi
+          python3 -I "$file" "$tip"

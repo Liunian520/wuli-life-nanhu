@@ -25,12 +25,32 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
+      - name: 检查完整历史和合并结果
+        shell: python -I {0}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          base = os.environ.get("BASE")
+          script = "tools/check_public_history.py"
+          if base:
+              # Use the trusted version even if a PR edits or deletes the scanner.
+              tree = subprocess.check_output(["git", "rev-parse", base + "^{tree}"]).strip()
+              # Bootstrap only from the reviewed standard tree before this tool existed.
+              if tree != b"c53b72099b1c0b9bb1a887481945ca570dacf57a":
+                  data = subprocess.check_output(["git", "show", base + ":" + script])
+                  script = Path(os.environ["RUNNER_TEMP"]) / "trusted_history_check.py"
+                  script.write_bytes(data)
+          subprocess.run([sys.executable, "-I", script, "HEAD"], check=True)
+      - name: 验证历史扫描器
+        run: python -I tools/test_public_history.py
       - name: 检查公开版素材边界
         shell: pwsh
         run: |
           $blocked = git ls-files -- 'assets/whut-*.png' '*.mp3' '*.exe' '*.wasm' '*.zip' '.env*' '*.pem' '*.pfx' 'pro/**' 'nanhu-pro.exe'
-          if ($blocked) { throw "请移除本地素材或构建产物 $blocked" }
+          if ($blocked) { throw "请移除本地素材或构建产物" }
       - name: 安装编译目标
         run: rustup target add wasm32-unknown-unknown
       - name: 检查格式
