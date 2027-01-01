@@ -100,6 +100,7 @@ fn booth(s: &mut Scene, x: f32, z: f32, accent: u32) {
         }
     }
     s.cube(x, 0.78, z, 1.3, 0.077, 2.26, 0xe6ba88);
+    atrium::furnishings::tabletop(s, x, z);
     s.cube(x, 0.4, z, 0.36, 0.78, 1.03, FRAME);
     for (i, n) in [BLUE, IVORY, 0xac6038].into_iter().enumerate() {
         s.cube(
@@ -120,6 +121,7 @@ fn lighting(s: &mut Scene, x: f32, z: f32) {
     }
     s.cube(x, 4.02, z, 4.72, 0.17, 0.38, 0x607274);
     s.floor(x, z, 4.54, 0.274, 3.927, LIGHT);
+    atrium::furnishings::diffuser(s, x, z);
 }
 
 pub(super) fn build(s: &mut Scene) {

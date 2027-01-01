@@ -3,6 +3,7 @@
 use super::*;
 mod detail;
 mod foyer;
+pub(super) mod furnishings;
 pub(super) use detail::shade_floor;
 const STONE: u32 = 0xe7dfcf;
 const TRIM: u32 = 0xb6aea0;
@@ -254,6 +255,7 @@ pub(super) fn planter(s: &mut Scene, x: f32, z: f32) {
         0x614e3b,
         10,
     );
+    furnishings::planter_surface(s, x, z);
     for j in 0..17 {
         let a = j as f32 * 2.4;
         let radius = 0.22 + (j % 5) as f32 * 0.048;
@@ -264,7 +266,7 @@ pub(super) fn planter(s: &mut Scene, x: f32, z: f32) {
         let tip = q + vec3(a.cos() * 0.16, 0.072, a.sin() * 0.16);
         let n = [0x417655, 0x61925a, 0x7fa361, 0x487949][j % 4];
         let m = p.lerp(q, 0.71);
-        s.face([p, m - v, tip, m + v], c(n));
+        furnishings::leaf(s, p, m, v, tip, n, j % 3 == 0);
     }
 }
 
@@ -279,6 +281,7 @@ fn lounge(s: &mut Scene, k: f32) {
         for j in [-1., 1.] {
             s.cube(x + j * 1.42, 0.48, z, 0.125, 0.8, 1.13, 0x933c52);
         }
+        furnishings::upholstery(s, x, z, end);
         planter(s, k * 8.14, end * 15.55);
         let x = k * 6.45;
         s.cube(x, 1.33, z + end * 0.64, 0.106, 2.65, 0.106, RAIL);

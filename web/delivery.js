@@ -169,8 +169,111 @@
       progress.textContent = (name === 'field.bin' ? '图书馆装备  ' : '奶蛙资源  ') + percent + '%';
     }
   }
+  // Only the ordinary startup WASM uses these bounded stream paths. The
+  // background assets retain their existing network and cache behavior.
+  async function boundedStartupBody(response, limit, onChunk = () => {}, signal) {
+    if (!Number.isSafeInteger(limit) || limit < 0) throw Error('invalid startup size');
+    if (signal?.aborted) throw Error('startup canceled');
+    if (!response.body?.getReader) {
+      // Legacy fallback cannot cancel individual chunks, but still checks size.
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (signal?.aborted || bytes.byteLength > limit) throw Error('startup body exceeds size or canceled');
+      onChunk(bytes.byteLength);
+      return new Blob([bytes]);
+    }
+    const reader = response.body.getReader(), chunks = [];
+    let size = 0;
+    const cancel = () => { reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', cancel, {once:true});
+    try {
+      for (;;) {
+        if (signal?.aborted) throw Error('startup canceled');
+        const {value,done} = await reader.read();
+        if (signal?.aborted) throw Error('startup canceled');
+        if (done) break;
+        if (value.byteLength > limit - size) throw Error('startup body exceeds size');
+        // Check the shared compressed-stream budget before holding this chunk.
+        onChunk(value.byteLength);
+        chunks.push(value);
+        size += value.byteLength;
+      }
+      return new Blob(chunks);
+    } catch (e) {
+      cancel();
+      throw e;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      reader.releaseLock();
+    }
+  }
+
+  async function startupNetwork(name, file, retry, signal) {
+    let received = 0, last = 0, fallback = retry;
+    function transfer(count, total) {
+      received += count;
+      const now = performance.now();
+      if (now - last < 60 && received < total) return;
+      last = now;
+      const mb = n => (n / 1048576).toFixed(1);
+      if (total) show(fallback ? '正在下载完整资源' : '正在下载游戏资源',
+        4 + 52 * Math.min(1,received/total), mb(received) + ' / ' + mb(total) + ' MB');
+    }
+    async function part(path, maxBytes, onChunk, activeSignal) {
+      const r = await fetch('./' + path, {signal:activeSignal, priority:'high', credentials:'omit',
+        cache:retry ? 'reload' : 'force-cache'});
+      if (!r.ok) throw Error('missing resource');
+      return boundedStartupBody(r, maxBytes, onChunk, activeSignal);
+    }
+    if (typeof DecompressionStream === 'function' && !retry &&
+        Number.isSafeInteger(file.compressed) && file.compressed > 0) {
+      // A failed compressed attempt cancels its siblings, not the raw fallback.
+      const split = new AbortController();
+      const cancelSplit = () => split.abort();
+      signal.addEventListener('abort', cancelSplit, {once:true});
+      if (signal.aborted) cancelSplit();
+      let compressed = 0;
+      try {
+        const parts = await Promise.all(file.parts.map(path => part(path, file.compressed, count => {
+          if (count > file.compressed - compressed) throw Error('startup compressed size exceeded');
+          compressed += count;
+          transfer(count, file.compressed);
+        }, split.signal)));
+        if (compressed !== file.compressed) throw Error('startup compressed size mismatch');
+        show('正在解压游戏资源', 57, '资源下载完成');
+        const stream = new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip'));
+        const blob = await boundedStartupBody(new Response(stream), file.size, undefined, split.signal);
+        if (blob.size !== file.size) throw Error('startup decoded size mismatch');
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        show('正在校验游戏资源', 60, '解压完成');
+        if (signal.aborted) throw Error('startup canceled');
+        const valid = bytes.length === file.size && await verify(bytes, file.hash);
+        if (signal.aborted) throw Error('startup canceled');
+        if (valid) return bytes;
+      } catch (e) {
+        if (signal.aborted) throw e;
+      } finally {
+        cancelSplit();
+        signal.removeEventListener('abort', cancelSplit);
+      }
+    }
+    if (signal.aborted) throw Error('startup canceled');
+    fallback = true;
+    received = last = 0;
+    show('正在下载完整资源', 4, '使用原始文件');
+    const raw = await part(name, file.size, count => transfer(count,file.size), signal);
+    if (raw.size !== file.size) throw Error('startup raw size mismatch');
+    const bytes = new Uint8Array(await raw.arrayBuffer());
+    show('正在校验游戏资源', 60, '资源下载完成');
+    if (signal.aborted) throw Error('startup canceled');
+    const valid = bytes.length === file.size && await verify(bytes, file.hash);
+    if (signal.aborted) throw Error('startup canceled');
+    if (!valid) throw Error('corrupt resource');
+    return bytes;
+  }
+
   async function network(name, file, retry, signal) {
     const startup = name === 'nanhu.wasm';
+    if (startup) return startupNetwork(name, file, retry, signal);
     const priority = startup ? 'high' : 'low';
     let received = 0, last = 0, fallback = retry;
     function transfer(count, total) {
@@ -235,18 +338,25 @@
   async function retrieve(name, retry, ready) {
     const file = files[name];
     const key = location.origin + '/nanhu/cache/' + name + '/' + file.hash;
-    let store;
+    let store, hit;
     try {
       store = await caches.open(cacheName);
-      const hit = !retry && await store.match(key);
+      hit = !retry && await store.match(key);
       if (hit) {
         if (name === 'nanhu.wasm') show('正在读取本地资源', 32, '使用浏览器缓存');
-        const bytes = new Uint8Array(await hit.arrayBuffer());
+        const cacheBody = name === 'nanhu.wasm' ? await boundedStartupBody(hit, file.size) : hit;
+        const bytes = new Uint8Array(await cacheBody.arrayBuffer());
         if (name === 'nanhu.wasm') show('正在校验本地资源', 60, '使用浏览器缓存');
         if (bytes.length === file.size && await verify(bytes, file.hash)) return bytes;
         await store.delete(key);
       }
-    } catch { /* Private browsing and low storage must still allow play. */ }
+    } catch {
+      // Read failure/oversize on a startup hit: remove only its exact key.
+      if (name === 'nanhu.wasm' && hit && store) {
+        try { await store.delete(key); } catch { /* Cache cleanup is optional. */ }
+      }
+      // Private browsing and low storage must still allow play.
+    }
     report(name, 0);
     const ctrl = new AbortController();
     const timeout = setTimeout(() => ctrl.abort(), 90000);
