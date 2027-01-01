@@ -3,6 +3,7 @@
 #extension GL_OES_standard_derivatives : enable
 #endif
 precision highp float;
+#include "light/look.glsl"
 varying vec3 P;
 varying vec4 C;
 varying vec3 ST;
@@ -25,6 +26,7 @@ uniform vec4 View;
 uniform vec4 Player;
 uniform vec4 FootL;
 uniform vec4 FootR;
+uniform vec4 CarContact; // xy chassis centre, zw unit forward
 uniform float Mood;
 uniform float Weather; // 0 clear, 1 overcast, 2 rain
 uniform vec4 Sun; // xyz points to the sun, y=1. w enables close surface detail.
@@ -159,34 +161,60 @@ vec3 squareStone(vec2 p,vec2 span,vec3 stone){
  walk*=1.-.16*grid*(1.-north);
  return mix(walk,field,court);
 }
-float visibility(vec2 texel,float offset){
- vec2 h=texture2D(Shadow,(texel+.5)/2048.).rg;
- return smoothstep(-.21,.07,P.y+offset-dot(h,vec2(100.,100./255.))+.087);
+// Filter visibility, never packed RG heights. Read baked root and
+// foundation contact from blue in the same fetch, including in the rain.
+vec2 visibility(vec2 texel,float offset,float bias){
+ vec3 h=texture2D(Shadow,(texel+.5)/2048.).rgb;
+ float gap=dot(h.rg,vec2(100.,100./255.))-(P.y+offset);
+ float occluded=smoothstep(bias,bias+.114,gap);
+ return vec2(1.-occluded,max(h.b,.52*occluded*(1.-smoothstep(.21,.73,gap))));
 }
 // When raining, Shadow holds vertical world heights, not sun projections.
-float uncovered(vec2 texel){
- float h=dot(texture2D(Shadow,(texel+.5)/2048.).rg,vec2(100.,100./255.));
- return 1.-step(.12,h)*smoothstep(.15,.55,h-P.y);
+vec2 uncovered(vec2 texel){
+ vec3 map=texture2D(Shadow,(texel+.5)/2048.).rgb;
+ float h=dot(map.rg,vec2(100.,100./255.));
+ return vec2(1.-step(.12,h)*smoothstep(.15,.55,h-P.y),map.b);
 }
-float rainAccess(){
+vec2 rainAccess(){
  vec2 st=(P.xz/1600.+.5)*2048.-.5;
  vec2 p=floor(st),f=smoothstep(vec2(0.),vec2(1.),fract(st));
  return mix(mix(uncovered(p),uncovered(p+vec2(1.,0.)),f.x),
             mix(uncovered(p+vec2(0.,1.)),uncovered(p+vec2(1.)),f.x),f.y);
 }
-float shadowLight(){
+vec2 shadowLight(float dist){
+ // Rain uses the *vertical* roof mask. Do not soften its watershed or
+ // misinterpret a covered floor as a directional contact shadow.
  if(Weather>1.5)return rainAccess();
- // Bilinear PCF avoids inventing tall occluders between roof and pavement.
  vec2 st=lightUv*2048.-.5;
- vec2 p=floor(st), f=fract(st);
- // Compare each tap at the receiver plane rather than at the centre
- // height. Shorter noon projections otherwise stripe vertical walls.
+ vec2 p=floor(st+.5);
+ vec2 delta=st-p;
+ vec2 stepDir=mix(vec2(-1.),vec2(1.),step(vec2(0.),delta));
+ vec2 f=abs(delta);
+ // Bias the receiver in geometric-normal space. Bump maps never move
+ // shadows. Clamp the receiver slope on nearly sun-parallel walls.
  float den=dot(N,Sun.xyz);
- vec2 gradient=clamp(-N.xz*(1600./2048.)*sign(den)/max(abs(den),.16),vec2(-1.8),vec2(1.8));
- float y=-dot(gradient,f);
- float a=mix(visibility(p,y),visibility(p+vec2(1.,0.),y+gradient.x),f.x);
- float b=mix(visibility(p+vec2(0.,1.),y+gradient.y),visibility(p+vec2(1.,1.),y+gradient.x+gradient.y),f.x);
- return mix(a,b,f.y);
+ vec2 grad=clamp(-N.xz*(1600./2048.)*sign(den)/max(abs(den),.16),vec2(-1.8),vec2(1.8));
+ float bias=Look.bias+Look.normalBias*(1.-clamp(abs(den)*inversesqrt(dot(Sun.xyz,Sun.xyz)),0.,1.));
+ float y=-dot(grad,delta);
+ vec2 dx=vec2(stepDir.x,0.),dy=vec2(0.,stepDir.y);
+ vec2 g=grad*stepDir;
+ vec2 a=visibility(p,y,bias);
+ vec2 b=visibility(p+dx,y+g.x,bias);
+ vec2 c=visibility(p+dy,y+g.y,bias);
+ vec2 d=visibility(p+dx+dy,y+g.x+g.y,bias);
+ vec2 filtered=mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+ // Quadratic B-spline PCF. Reuse all four inside taps. The outer weight
+ // vanishes as the closest texel changes, so there is no grid pop.
+ if(Sun.w>.5 && dist<Look.softRange){
+    vec2 lo=.5*(.5-f)*(.5-f), hi=lo+f, mid=.75-f*f;
+    vec2 row0=lo.x*visibility(p-dx,y-g.x,bias)+mid.x*a+hi.x*b;
+    vec2 row1=lo.x*visibility(p-dx+dy,y-g.x+g.y,bias)+mid.x*c+hi.x*d;
+    vec2 row2=lo.x*visibility(p-dx-dy,y-g.x-g.y,bias)
+             +mid.x*visibility(p-dy,y-g.y,bias)+hi.x*visibility(p+dx-dy,y+g.x-g.y,bias);
+    float weight=1.-smoothstep(.55*Look.softRange,Look.softRange,dist);
+    filtered=mix(filtered,lo.y*row2+mid.y*row0+hi.y*row1,weight);
+ }
+ return filtered;
 }
 vec3 sky(vec3 ray){
  vec3 sun=normalize(Sun.xyz);
@@ -207,7 +235,7 @@ vec3 sky(vec3 ray){
         +texture2D(Grain,u/57.).g*.10;
  float cloud=smoothstep(.46,.69,f)*smoothstep(.02,.16,ray.y);
  vec3 vapour=mix(cloud_col,zenith,.23*smoothstep(.52,.78,f)*(1.-a));
- float halo=.32*pow(a,9.)+.63*pow(a,110.)+pow(a,1600.);
+ // The reflected sun follows the same cloud-attenuated disc as the dome.
  if(Weather>.5){
     float rain=Weather-1.;
     vec3 edge=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),rain);
@@ -215,7 +243,7 @@ vec3 sky(vec3 ray){
     vec3 clouded=mix(edge,top+.26*(f-.37),smoothstep(-.04,.55,ray.y));
     return clouded+sun_col*(.04+.16*pow(a,4.))*(1.-.45*rain);
  }
- return mix(hue,vapour,.84*cloud)+sun_col*halo*(1.-.64*cloud);
+ return mix(hue,vapour,.84*cloud)+sun_col*solarHalo(a,1.-.64*cloud,sun_col);
 }
 // Repeating right angles at the woven end of each green shade.
 float keyFret(vec2 p) {
@@ -347,7 +375,7 @@ void main(){
     } else {
        clothColor*=1.-.156*length(ST.xy-.5);
     }
-    gl_FragColor=vec4(clothColor,1.);
+    gl_FragColor=vec4(displayColor(clothColor),1.);
     return;
  }
  vec3 eye=P-View.xyz;
@@ -356,13 +384,13 @@ void main(){
  // E-bike moulded trim, instrument LEDs and convex mirrors.
  if(t>32.5){
     vec3 rear=Player.w < -1.5 ? mix(vec3(.42,.59,.62),vec3(.76,.87,.91),ST.y) : texture2D(Rear,ST.xy).rgb;
-    vec3 col=rear*vec3(.91,.97,1.)+vec3(.038,.055,.07);
+    vec3 col=displayColor(rear*vec3(.91,.97,1.)+vec3(.038,.055,.07));
     if(Thermal>0.001) col=apply_thermal(col,eye,dist,N,0.,0.0,0.);
     gl_FragColor=vec4(col,1.);
     return;
  }
  if(t>31.5){
-    vec3 col=base;
+    vec3 col=displayColor(base);
     if(Thermal>0.001) col=apply_thermal(col,eye,dist,N,0.,0.78,0.);
     gl_FragColor=vec4(col,1.);
     return;
@@ -373,19 +401,20 @@ void main(){
     vec3 bounce=reflect(ray,normal);
     float sun=max(0.,dot(bounce,normalize(Sun.xyz)));
     vec3 shell=base*(.66+.18*normal.y+.26*max(0.,dot(normal,normalize(Sun.xyz))));
-    shell+=vec3(.85,.92,.97)*(.04+.16*rim+.29*pow(sun,38.)*shadowLight());
+    shell+=vec3(.85,.92,.97)*(.04+.16*rim+.29*pow(sun,38.)*shadowLight(dist).x);
+    shell=displayColor(shell);
     if(Thermal>0.001) shell=apply_thermal(shell,eye,dist,normal,0.,0.42,0.);
     gl_FragColor=vec4(shell,1.);
     return;
  }
  if(t>14.5 && t<15.5){
-    vec3 col=vec3(1.,.967,.84);
+    vec3 col=displayColor(vec3(1.,.967,.84)*max(.96,lampPower(Mood)));
     if(Thermal>0.001) col=apply_thermal(col,eye,dist,N,0.,0.92,0.);
     gl_FragColor=vec4(col,1.);
     return;
  }
  if(t>8.5 && t<9.5){
-    vec3 col=sky(ray);
+    vec3 col=displaySky(sky(ray),Mood,Weather);
     if(Thermal>0.001) col=apply_thermal(col,eye,dist,vec3(0.),0.,0.,1.);
     gl_FragColor=vec4(col,1.);
     return;
@@ -409,7 +438,8 @@ void main(){
  float recess=0.;
  float film=0.;
  float paneMask=0.;
- float shade=shadowLight();
+ vec2 shadow=shadowLight(dist);
+ float shade=shadow.x;
  if(P.y>.15 && abs(t-6.)>.01 && abs(t-10.)>.01 && abs(N.y)<.55){
     // Back off self-shadowing on vertical faces at oblique angles.
     vec3 wall=N*inversesqrt(max(dot(N,N),.0001));
@@ -418,7 +448,7 @@ void main(){
     float facing=dot(wall,normalize(Sun.xyz));
     shade=mix(shade,1.,.23*smoothstep(.08,.65,facing));
     float foot=1.-smoothstep(.15,1.65,P.y);
-    base*=1.-.13*foot*fade;
+    base*=1.-.74*Look.contact*foot*fade;
  }
  if(t>29.5){
     film=1.;
@@ -535,7 +565,10 @@ void main(){
     base=mix(bed,reflected,(.25+.64*fresnel)*(.48+.52*smoothstep(-.03,.77,depth)));
     float sun=max(0.,dot(reflect(ray,n),normalize(Sun.xyz)));
     vec3 glint=Mood<.5?vec3(1.,.71,.41):(Mood<1.5?vec3(1.,.96,.84):vec3(1.,.82,.74));
-    base+=glint*(.24*pow(sun,98.)+1.8*pow(sun,870.))*shade*(Weather>.5?.055:1.);
+    // The wind ripple normal already moves the sun path. Blur the
+    // smallest crests at distance, preserving the broader reflection.
+    float sheen=.24*pow(sun,98.)+mix(.63,1.8,fade)*pow(sun,mix(320.,870.,fade));
+    base+=glint*sheen*shade*(Weather>.5?.055:1.);
     base+=vec3(.60,.78,.86)*ripples.z*.25;
     base+=vec3(.74,.89,.94)*(.045*a+.064*b+.106*crest+.013*c)*fade;
     base=mix(base,vec3(.83,.948,.94),clamp(foam*(.6+grain),0.,.89));
@@ -729,8 +762,10 @@ void main(){
  bool enamel=(t>21.5 && t<22.5)||(t>29.125 && t<29.5);
  bool silver=t>29.5;
  bool hard=road||stone||tileWall||rock||enamel||silver;
- float rough=road?.84:(rock?.79:(tileWall?.64:(silver?.34:(enamel?.49:.68))));
- float metal=film*.94;
+ // The palette identifies exposed metal. Paint and masonry stay dielectric.
+ float rough=road?Look.mineralRoughness.x:(rock?Look.mineralRoughness.y:
+             (tileWall?.61:(silver?Look.finishRoughness.x:(enamel?Look.finishRoughness.y:Look.mineralRoughness.z))));
+ float metal=film*Look.metalCoverage;
  float grazing=smoothstep(.045,.36,abs(dot(norm,ray)));
  float micro=fade*grazing*Sun.w;
  if(hard && micro>.002){
@@ -758,11 +793,19 @@ void main(){
     rough=mix(rough,.36-.21*pool,wet);
     norm=normalize(mix(norm,vec3(0.,1.,0.),wet*pool*.82)+vec3(drops.x,0.,drops.y)*.096);
  }
+ // Widen subpixel highlights at glancing angles instead of letting
+ // narrow specular lobes flicker as the camera crosses the pavement.
+ if(hard)rough=max(rough,mix(.16,.46,smoothstep(.035,.42,max(footprint.x,footprint.y))));
  float facing=dot(norm,sunlight);
  float skyWeight=clamp(.5+.5*norm.y,0.,1.);
  float edge=1.-clamp(abs(dot(norm,ray)),0.,1.);
  float fres=edge*edge*edge;
  bool paving=(t>.5 && t<3.5) || (t>23.5 && t<25.5);
+ // Apply *after* procedural materials replace the incoming vertex
+ // colour. Otherwise grass and paving silently lose all baked contact.
+ if((paving || (abs(t)<.5 && P.y<.16)) && norm.y>.72){
+    base*=1.-Look.contact*shadow.y*(1.-smoothstep(45.,145.,dist));
+ }
  bool cloth=t>9.5 && t<10.5;
  bool leaf=t>5.5 && t<6.5;
  bool glass=(t>4.5 && t<5.5)||(t>10.5 && t<12.5)||(t>22.5 && t<23.5)||(t>25.5 && t<26.5);
@@ -792,10 +835,19 @@ void main(){
         vec2 dl=p-FootL.xy, dr=p-FootR.xy;
         float prox=min(dot(dl,dl),dot(dr,dr));
         if(prox<1.){
-          float contact=FootL.w*exp(-dot(dl,dl)*52.)+FootR.w*exp(-dot(dr,dr)*52.);
-          base*=1.-.33*contact-.15*exp(-prox*5.);
+          // A lifted foot loses its soft lobe as well as the tight one.
+          vec2 r2=vec2(dot(dl,dl),dot(dr,dr));
+          vec2 weights=vec2(FootL.w,FootR.w);
+          float contact=dot(weights,1.64*exp(-r2*66.)+.59*exp(-r2*8.));
+          base*=1.-min(.62,Look.contact*contact)*(1.-smoothstep(.065,.15,abs(P.y-FootL.z)));
         }
-      }else if(Player.w>1.)base*=1.-.34*exp(-dot(v,v)*1.6/(Player.w+.17));
+      }else if(Player.w>1. && norm.y>.6){
+         vec2 car=p-CarContact.xy;
+         if(dot(car,car)<9.){
+           vec2 q=vec2(dot(car,CarContact.zw),dot(car,vec2(-CarContact.w,CarContact.z)));
+           base*=1.-1.72*Look.contact*exp(-dot(q*q,vec2(.39,1.84)));
+         }
+      }
     }
  }
  // Cool diffuse sky, a restrained warm ground return and one sun shared
@@ -817,7 +869,9 @@ void main(){
     warm=mix(warm,skyFill,.71);
     shade=mix(.42,1.,shade);
  }
- vec3 bounce=mix(vec3(.459,.401,.361),cool,.33+.67*skyWeight);
+ // Separate cool sky irradiance from the warmer ground return.
+ vec3 bounce=mix(Look.groundFill*vec3(.488,.428,.381),Look.skyFill*cool,.24+.76*skyWeight);
+ key*=Look.key;
  float direct=max(0.,facing);
  if(leaf){
     direct=.32+.53*abs(facing);
@@ -827,7 +881,10 @@ void main(){
  if(glass || (t>3.5 && t<4.5))light=mix(light,vec3(1.),.56);
  vec3 result=base*light;
  if(cloth){
-    result+=base*vec3(.125,.155,.205)*fres*(.35+.65*skyWeight);
+    // Grazing cloth fibres catch skylight even on dark clothing. The
+    // warm component faces the sun and disappears in cast shadow.
+    vec3 rim=mix(cool,warm,shade*direct*(Weather>.5?.2:.76));
+    result+=Look.rim*rim*fres*(.25+.75*skyWeight)*(.78+.62*base);
  }else if(glass || paneMask>.001){
     vec3 bounceRay=reflect(ray,norm);
     float spec=max(dot(bounceRay,sunlight),0.);
@@ -864,23 +921,10 @@ void main(){
     if(P.y>9.96 && abs(N.y)>.94 && abs(P.y-10.2)<.06)result*=1.19;
     if(t>14.5 && t<15.5)result=vec3(.996,1.,.968);
  }
- float range=dist*mix(1.,.27,smoothstep(18.,200.,View.y));
- float fog=1.-exp(-.00086*range-.0000026*range*range);
- if(Weather>.5)fog=1.-exp(-mix(.0016,.0041,Weather-1.)*range-.000004*range*range);
- float sat=Mood<0.5?1.0:(Mood<1.5?1.015:1.0);
- result=mix(vec3(dot(result,vec3(.299,.587,.114))),result,sat);
- // Roll bright stone and paint towards white without clipping a channel.
- result=(result-.38)*1.035+.38;
- vec3 excess=max(result-.76,vec3(0.));
- result=min(result,vec3(.76))+excess/(1.+2.8*excess);
- vec3 fog_col=Mood<0.5?vec3(.91,.78,.75):(Mood<1.5?vec3(.78,.87,.95):vec3(.93,.83,.88));
- if(Mood>2.5)fog_col=vec3(.77,.885,.968);
- if(Weather>.5){
-    fog_col=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),Weather-1.);
-    if(Mood<.5 || (Mood>1.5 && Mood<2.5))fog_col+=vec3(.07,.018,-.024);
- }
- fog_col=mix(fog_col,warm,(Weather>.5?.11:.27)*pow(max(dot(ray,sunlight),0.),5.));
- result=mix(result,fog_col,fog);
+ // Atmosphere is part of scene light. Map it exactly once, before
+ // the thermal palette and outside the HUD / interface pass.
+ float fog=airFog(dist,View.y,P.y,Weather);
+ result=displayColor(mix(result,airColor(Mood,Weather,dot(ray,sunlight)),fog));
  if(Thermal>0.001){
   float ruin_crack=Ruin*(.65+.35*smoothstep(.12,.45,abs(pattern.g)));
   result=apply_thermal(result,eye,dist,N,ruin_crack,0.,0.);

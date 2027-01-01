@@ -56,6 +56,7 @@ void main() {
 
 const ADDITIVE_FRAG: &str = r#"#version 100
 precision highp float;
+#include "light/look.glsl"
 uniform sampler2D Texture;
 uniform float WrapX;
 uniform float Boost;
@@ -73,7 +74,12 @@ void main() {
     float a = clamp(luma * v_col.a, 0.0, 1.0) * mix(0.12, 0.56, nearFade);
     if (a < 0.06) discard;
     vec3 rgb = t.rgb * v_col.rgb * Boost;
-    rgb /= 1.0 + 0.25 * rgb;
+    // Redistribute energy from a hot core to its existing soft footprint.
+    // The shoulder also limits the sum of overlapping additive flashes.
+    // Preserve nearFade and coverage so impact cues remain visible.
+    float glow=bloomWeight(v_col.rgb*Boost);
+    rgb=rgb/(1.0+0.38*rgb);
+    rgb=rgb*(1.-.57*glow*luma)+.52*glow*v_col.rgb*luma*(1.-luma);
     gl_FragColor = vec4(rgb, a);
 }
 "#;
@@ -188,6 +194,7 @@ vec3 shade_thermal(vec3 n, vec3 v, float role, float enrage, float hit_flash, fl
 }
 
 "#,
+    include_str!("../light/look.glsl"),
     include_str!("frog_light.glsl"),
     include_str!("naiwa_detail.glsl"),
     r#"
@@ -209,7 +216,8 @@ void main() {
         float rim = 1.0 - clamp(dot(n,v),0.0,1.0);
         lit += vec3(0.066,0.094,0.124) * rim * rim * smoothstep(-0.65,0.9,n.y);
     }
-    lit=mix(lit,vec3(1.,0.991,0.911),clamp(sparkle,0.0,1.0));
+    // Keep hit sparkle and the subsequent thermal palette display-referred.
+    lit=mix(displayColor(lit),vec3(1.,0.991,0.911),clamp(sparkle,0.0,1.0));
     if (Thermal > 0.01) {
         vec3 th = shade_thermal(n, v, ThermalRole, Enrage, HitFlash, Time, v_pos);
         lit = mix(lit, th, clamp(Thermal, 0.0, 1.0));
@@ -221,6 +229,7 @@ void main() {
 
 const LIT_TEX_FRAG: &str = r#"#version 100
 precision highp float;
+#include "light/look.glsl"
 varying vec2 v_uv;
 varying vec4 v_col;
 varying vec3 v_pos;
@@ -261,6 +270,8 @@ void main() {
         lit += base * (0.29 + 0.42 * rim) + 0.12 * environment * up;
         lit += (0.034 + 0.13 * glint) * environment * smoothstep(0.12,0.66,length(base));
     }
+    // Weapons, pickups and crates share the scene transfer, never the HUD.
+    lit=displayColor(lit);
     if (Thermal > 0.01) {
         float ndv = clamp(dot(n, v), 0.0, 1.0);
         float tr = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.3);
@@ -2286,7 +2297,7 @@ impl VfxAssets {
         let additive_mat = load_material(
             ShaderSource::Glsl {
                 vertex: ADDITIVE_VERT,
-                fragment: ADDITIVE_FRAG,
+                fragment: &crate::light::fragment(ADDITIVE_FRAG),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -2364,7 +2375,7 @@ impl VfxAssets {
         let lit_tex_mat = load_material(
             ShaderSource::Glsl {
                 vertex: FROG_VERT,
-                fragment: LIT_TEX_FRAG,
+                fragment: &crate::light::fragment(LIT_TEX_FRAG),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {

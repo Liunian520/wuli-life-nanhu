@@ -1,5 +1,6 @@
 #version 100
 precision highp float;
+#include "light/look.glsl"
 varying vec3 P;
 varying vec3 N;
 varying vec4 C;
@@ -35,5 +36,7 @@ void main(){
     fill=mix(vec3(.76,.80,.855),vec3(.565,.66,.74),Weather-1.);
     key*=Weather>1.5?.24:.42;
  }
- gl_FragColor=vec4(base*(fill+key*direct),1.);
+ // Keep the mirror in scene colour. The receiving surface performs
+ // the display conversion once, after Fresnel and water distortion.
+ gl_FragColor=vec4(base*(Look.skyFill*fill+Look.key*key*direct),1.);
 }

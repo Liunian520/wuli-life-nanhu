@@ -32,6 +32,7 @@ struct DamageNumber {
 pub struct CombatFx {
     bursts: Vec<BloodBurst>,
     numbers: Vec<DamageNumber>,
+    fallen_guards: Vec<crash::FallenGuard>,
     sequence: u32,
 }
 impl CombatFx {
@@ -42,6 +43,7 @@ impl CombatFx {
         for number in &mut self.numbers {
             number.age += dt;
         }
+        self.fallen_guards.retain_mut(|g| g.step(dt));
         self.bursts.retain(|b| b.age < 0.82);
         self.numbers.retain(|n| n.age < 1.05);
     }
@@ -54,6 +56,9 @@ impl CombatFx {
             seed: self.sequence,
             amount,
         });
+        self.number(p, height, amount);
+    }
+    pub(crate) fn number(&mut self, p: Vec2, height: f32, amount: f32) {
         self.numbers.push(DamageNumber {
             p: xyz(p, height + 0.42),
             amount,
@@ -63,6 +68,9 @@ impl CombatFx {
     pub fn draw_world(&self, s: &mut Scene) {
         s.origin = Vec3::ZERO;
         s.yaw = 0.;
+        for guard in &self.fallen_guards {
+            guard.draw(s);
+        }
         for burst in &self.bursts {
             let t = burst.age;
             let fade = (1. - t / 0.82).clamp(0., 1.);
@@ -291,6 +299,7 @@ pub struct Pursuit {
     shot: bool,
     return_fire: bool,
     stun: f32,
+    crash: crash::Reaction,
     guard_attack: f32,
     guard_attack_hit: bool,
     attack_cooldown: f32,
@@ -343,6 +352,7 @@ impl Pursuit {
             shot: false,
             return_fire: false,
             stun: 0.,
+            crash: crash::Reaction::default(),
             guard_attack: 0.,
             guard_attack_hit: false,
             attack_cooldown: 0.,
@@ -461,6 +471,7 @@ impl Pursuit {
             None => 1.24,
         };
         self.flash = (self.flash - dt).max(0.);
+        self.crash.step(dt);
         let flash = self.hit_flash;
         self.hit_flash = (flash - dt).max(0.);
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.);
@@ -702,6 +713,8 @@ impl Pursuit {
             ))
         } else if self.caught > 0. {
             Ride::Action(traversal::Pose::catch((self.caught / 0.35).min(1.)))
+        } else if let Some(pose) = self.crash.pose(self.heading) {
+            Ride::Action(pose)
         } else if self.stun > 0. && self.hit_flash < 0.18 {
             let weight =
                 traversal::ease((0.18 - self.hit_flash) / 0.09) * traversal::ease(self.stun / 0.32);
@@ -861,6 +874,7 @@ impl Throw {
     }
 }
 
+pub(crate) mod crash;
 mod crowd;
 pub use crowd::Crowd;
 
@@ -1014,33 +1028,22 @@ fn student(i: usize, time: f32) -> Student {
         away: Vec2::ZERO,
     }
 }
-// Swept relative motion of a pedestrian and a rounded vehicle footprint.
+#[cfg(test)]
 fn touches(start: Vec2, end: Vec2, face: f32, car: bool) -> bool {
-    let along = dir(face);
-    let side = along.perp();
-    let (body, r) = if car { (1.17, 1.15) } else { (0.47, 0.49) };
-    let a = pt(start.dot(side), start.dot(along));
-    let b = pt(end.dot(side), end.dot(along));
-    let d = b - a;
-    let nearest = |c: Vec2| {
-        let t = ((c - a).dot(d) / d.length_squared().max(0.000001)).clamp(0., 1.);
-        (a + t * d).distance_squared(c)
-    };
-    let distance = |p: Vec2| p.distance_squared(pt(0., p.y.clamp(-body, body)));
-    let cross = if d.x.abs() > 0.00001 {
-        let t = (-a.x / d.x).clamp(0., 1.);
-        distance(a + t * d)
+    let kind = if car {
+        VehicleKind::Car
     } else {
-        f32::INFINITY
+        VehicleKind::Bike
     };
-    distance(a)
-        .min(distance(b))
-        .min(nearest(pt(0., body)))
-        .min(nearest(pt(0., -body)))
-        .min(cross)
-        <= r * r
+    crash::contact_normal(
+        start,
+        end,
+        dir(face).perp(),
+        life::traffic::vehicle_half(kind),
+    )
+    .is_some()
 }
-// Impact motion belongs to the pedestrian, never to the player camera.
+// Minimum normal approach speed in metres per second.
 const IMPACT_SPEED: f32 = 2.4;
 #[derive(Clone, Copy)]
 struct Flight {
@@ -1049,6 +1052,7 @@ struct Flight {
     vy: f32,
     age: f32,
     rest: f32,
+    road: bool,
 }
 impl Flight {
     fn new(v: Vec2) -> Self {
@@ -1059,10 +1063,25 @@ impl Flight {
             vy: (1.9 + speed * 0.22).min(5.35),
             age: 0.,
             rest: 0.,
+            road: false,
         }
     }
+    fn road(hit: crash::Hit) -> Self {
+        let mut flight = Self::new(hit.away * hit.speed);
+        // Road impacts run in real time. Keep the landing near the impact
+        // point and let the knees and palms absorb the vertical impulse.
+        flight.road = true;
+        flight.v *= 0.69;
+        flight.vy = flight.vy.min(4.45);
+        flight
+    }
     fn step(&mut self, p: &mut Vec2, dt: f32, w: &[Block]) {
-        let t = dt * if self.age < 0.9 { 0.65 } else { 1. };
+        let t = dt
+            * if !self.road && self.age < 0.9 {
+                0.65
+            } else {
+                1.
+            };
         self.age += t;
         if self.rest > 0. {
             self.rest += dt;
@@ -1077,7 +1096,7 @@ impl Flight {
         if self.h <= 0. && self.vy < 0. {
             self.h = 0.;
             self.v *= 0.53;
-            if self.vy < -3.1 {
+            if !self.road && self.vy < -3.1 {
                 self.vy = -self.vy * 0.19;
             } else {
                 self.vy = 0.;
@@ -1086,42 +1105,19 @@ impl Flight {
         }
     }
     fn draw_landing(s: &mut Scene, student: Student, age: f32, height: f32, rest: f32) {
-        let p = student.p;
-        let recover = ((rest - 0.65) / 1.03).clamp(0., 1.);
-        let stand = recover * recover * (3. - 2. * recover);
-        let rot = (age * 3.4).min(1.41) * (1. - stand);
-        let brace = (age * 8.).min(1.) * (1. - stand);
-        let bend = (stand * PI).sin() * 0.82;
-        let first = mark(s);
+        // Articulate the limbs in the same rig as the player. Rotating the
+        // entire upright model around its waist left the feet suspended
+        // after the first hand touched the pavement.
+        let recover = traversal::ease((rest - 0.55) / 1.13);
+        let phase = (age * 0.82).min(0.72) * (1. - recover);
         student.look.draw(
             s,
-            xyz(p, 0.),
+            xyz(student.p, floor(student.p) + height),
             student.face,
             (age * 6., 0.),
-            Ride::Action(traversal::Pose::recoil(brace, bend)),
+            Ride::Action(traversal::Pose::collapse(phase)),
             true,
         );
-        let center = xyz(p, 0.9);
-        let axis = xyz(dir(student.face).perp(), 0.);
-        let rotation = Quat::from_axis_angle(axis, -rot)
-            * Quat::from_rotation_y(0.29 * brace * (age.min(1.) * 4.).sin());
-        // Use the lowest joint or piece of clothing as the support point during
-        // landing and recovery. A fixed pivot lets the hands penetrate the ground.
-        let low = s.parts[first.0..]
-            .iter()
-            .enumerate()
-            .flat_map(|(i, m)| m.vertices.iter().skip(if i == 0 { first.1 } else { 0 }))
-            .map(|v| (rotation * (v.position - center)).y + center.y)
-            .fold(f32::INFINITY, f32::min);
-        let floor = street::ground(p)
-            + campus::grade(p)
-            + boxue::grade(p)
-            + residence::courtyard_height(p)
-            + 0.036;
-        let flying = 0.64 * (1. - rot.cos());
-        let airborne = (height / 0.42).min(1.);
-        let lift = height - (low - floor) * (1. - airborne) - flying.min(low - floor) * airborne;
-        pose(s, first, center, rotation, Vec3::Y * lift);
     }
 }
 impl Game {
@@ -1154,16 +1150,22 @@ impl Game {
         if self.sightseeing() {
             return;
         }
-        let loss = self.health.min(amount);
-        self.health -= loss;
+        let loss = self.lose_health(amount);
         if loss > 0. {
-            self.damage_flash = 0.42;
             self.combat_fx.damage(
                 self.p,
                 self.h + street::ground(self.p) + 1.06 - self.motion.immersion(),
                 loss,
                 self.p - from,
             );
+        }
+    }
+    // Environmental damage has no attacker and must not spawn combat particles.
+    pub(super) fn lose_health(&mut self, amount: f32) -> f32 {
+        let loss = self.health.min(amount);
+        self.health -= loss;
+        if loss > 0. {
+            self.damage_flash = 0.42;
         }
         if self.health <= 0. && !self.event_active() {
             self.downed = 0.001;
@@ -1174,6 +1176,7 @@ impl Game {
             self.vehicle_action = None;
             self.vehicle_pending = None;
         }
+        loss
     }
     pub fn start_attack(&mut self) {
         if self.sightseeing()
@@ -1651,7 +1654,7 @@ impl Game {
     }
     pub fn contacts(&mut self, old: Vec2, dt: f32, w: &[Block]) {
         if self.sightseeing()
-            || self.mode == PlayMode::Invasion
+            || !self.campus_npcs()
             || self.event_active()
             || (!self.driving && !self.bike)
             || dt <= 0.
@@ -1665,7 +1668,8 @@ impl Game {
         if speed < 0.12 {
             return;
         }
-        if self.props.strike(old, self.p, v, self.driving) {
+        let invasion = self.mode == PlayMode::Invasion;
+        if !invasion && self.props.strike(old, self.p, v, self.driving) {
             self.motion.fx.hit(
                 xyz(self.p + v.normalize() * 0.85, 0.6),
                 -v.normalize(),
@@ -1680,18 +1684,20 @@ impl Game {
             feet: self.h,
         };
         let mut impact = false;
+        let bumper = crash::Bumper::player(self, old, dt);
         for i in 0..COUNT {
-            if !self.crowd.available(i) {
+            if !self.crowd.available(i) || (invasion && self.raid.student_displaced(i)) {
                 continue;
             }
             let who = self.crowd.walker(i, self.time);
             if self.p.distance_squared(who.p) > 20. {
                 continue;
             }
-            let a = self.crowd.walker(i, self.time - dt).p - old;
-            if !touches(a, who.p - self.p, self.face, self.driving)
-                || !space.reachable(self.p, who.p)
-            {
+            let prev = self.crowd.walker(i, self.time - dt).p;
+            let Some(hit) = bumper.contact(prev, who.p) else {
+                continue;
+            };
+            if !space.reachable(self.p, who.p) {
                 continue;
             }
             if speed < IMPACT_SPEED {
@@ -1702,13 +1708,19 @@ impl Game {
                 }
                 continue;
             }
-            self.motion
-                .fx
-                .hit(xyz(who.p, floor(who.p) + 0.75), -v.normalize(), speed);
-            self.crowd.launch(i, self.time, who.p, v, space);
-            impact = true;
+            let loss = self.crowd.vehicle_hit(i, self.time, who.p, hit, space);
+            if loss > 0. {
+                self.motion
+                    .fx
+                    .hit(xyz(who.p, floor(who.p) + 0.75), -hit.away, hit.speed);
+                self.combat_fx.number(who.p, floor(who.p) + 1., loss);
+                impact = true;
+            }
         }
-        if impact {
+        if !invasion && speed >= IMPACT_SPEED {
+            self.guard_contacts(bumper, w);
+        }
+        if impact && !invasion {
             // One live pursuit, even for multiple contacts in the same sweep.
             // A new incident breaks escape progress but preserves the pursuer.
             if let Some(chase) = &mut self.pursuit {
@@ -1741,7 +1753,7 @@ impl Game {
                 }
                 if self.crowd.dead(i) {
                     let at = self.crowd.people[i].and_then(|a| a.hit_at).unwrap_or(0.);
-                    Flight::draw_landing(s, who, (self.time - at).clamp(0., 0.6), 0., 0.);
+                    Flight::draw_landing(s, who, (self.time - at).clamp(0., 1.), 0., 0.);
                     continue;
                 }
                 let pos = xyz(who.p, floor(who.p));

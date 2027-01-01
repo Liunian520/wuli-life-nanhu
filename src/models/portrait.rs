@@ -613,7 +613,7 @@ fn ear(s: &mut Scene, side: f32, skin: u32) {
     }
 }
 
-fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)]) {
+fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)], closure: f32) {
     let front = |x: f32, y: f32, lift: f32| {
         let i = profile.partition_point(|ring| ring.0 < y);
         let (lo, z, w, d) = profile[i - 1];
@@ -627,7 +627,7 @@ fn student_face(s: &mut Scene, skin: u32, profile: &[(f32, f32, f32, f32)]) {
         )
     };
     let blink = (1. - ((s.actor_time % 3.83) - 2.65).abs() / 0.088).max(0.);
-    let open = 1. - blink * blink;
+    let open = 1. - (blink * blink).max(closure);
     for side in [-1., 1.] {
         ear(s, side, skin);
         // The lids clip the iris during the blink. Keep the low point of
@@ -809,6 +809,7 @@ pub(super) fn head(
     near: bool,
     hero: bool,
     hat: bool,
+    eye_closure: f32,
 ) -> bool {
     let player = hero && !hat && walker.is_none();
     let detail = if player {
@@ -877,7 +878,7 @@ pub(super) fn head(
     ];
     s.loft(0., &profile, skin, detail);
     if player {
-        student_face(s, skin, &profile);
+        student_face(s, skin, &profile, eye_closure);
         short_hair(s);
         return false;
     }

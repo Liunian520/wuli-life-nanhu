@@ -1,5 +1,7 @@
 //! Step-through campus e-bike. Model coordinates are metres, forward is -Z.
 use super::*;
+mod bars;
+pub(crate) use bars::Bars;
 
 pub const RADIUS: f32 = 0.224;
 pub const REACH: f32 = 0.528;
@@ -8,17 +10,21 @@ pub const GRIP_HEIGHT: f32 = 1.104;
 #[derive(Clone, Copy, Default)]
 pub struct Rider {
     pub bars: f32,
+    pub controls: Bars,
     pub pedals: Option<f32>,
     lift: f32,
     tilt: f32,
+    roll: f32,
 }
 
 impl Rider {
     pub fn new(s: &street::Suspension) -> Self {
         Self {
             bars: s.bars(),
+            controls: Bars::Personal,
             pedals: None,
             lift: (s.rider_lift - s.lift + s.seat_lift).clamp(-0.026, 0.045),
+            roll: 0.,
             tilt: s.rider_pitch - s.pitch - 0.08 * s.brake + s.head_pitch
                 - s.road_pitch.unwrap_or_default(),
         }
@@ -26,21 +32,33 @@ impl Rider {
 
     pub fn for_game(g: &Game) -> Self {
         Self {
+            controls: Bars::for_game(g),
             pedals: g
                 .borrowed
                 .is_some_and(life::parking::Bike::pedal)
                 .then_some(g.suspension.spin * 0.28),
             ..Self::new(&g.suspension)
         }
+        .bracing(g.motion.crash.lean(g.face))
+    }
+    // Shoulder and chest share the same rotation. The hands stay on the
+    // grips while the arms absorb the change in reach.
+    pub fn bracing(mut self, lean: Vec2) -> Self {
+        self.tilt -= lean.x * 0.24;
+        self.roll -= lean.y * 0.31;
+        self
     }
     pub fn body_point(self, point: Vec3) -> Vec3 {
         let pivot = Vec3::Y * 0.878;
-        pivot + Quat::from_rotation_x(self.tilt) * (point - pivot) + Vec3::Y * self.lift
+        pivot
+            + Quat::from_rotation_z(self.roll) * Quat::from_rotation_x(self.tilt) * (point - pivot)
+            + Vec3::Y * self.lift
     }
 
     pub fn torso(self, s: &mut Scene, mark: street::Mark, yaw: f32) {
         let pivot = s.origin + Vec3::Y * 0.878;
-        let rotation = Quat::from_axis_angle(xyz(dir(yaw).perp(), 0.), self.tilt);
+        let rotation = Quat::from_axis_angle(xyz(-dir(yaw), 0.), self.roll)
+            * Quat::from_axis_angle(xyz(dir(yaw).perp(), 0.), self.tilt);
         street::pose(s, mark, pivot, rotation, Vec3::Y * self.lift);
     }
 }
@@ -57,13 +75,13 @@ const MIRROR: f32 = 33.;
 // Stacked rounded rectangles. The same construction makes the apron,
 // saddle, headlight surround and the recessed, tilted instrument glass.
 #[derive(Clone, Copy)]
-struct Panel {
+pub(crate) struct Panel {
     center: Vec3,
     right: Vec3,
     up: Vec3,
 }
 impl Panel {
-    fn new(center: Vec3, up: Vec3) -> Self {
+    pub(crate) fn new(center: Vec3, up: Vec3) -> Self {
         Self {
             center,
             right: Vec3::X,
@@ -79,8 +97,44 @@ impl Panel {
         let sign = [pt(1., 1.), pt(-1., 1.), pt(-1., -1.), pt(1., -1.)][corner];
         (size * 0.5 - Vec2::splat(r)) * sign + Vec2::from_angle(a) * r
     }
+    // Interpolate normals across the curved shoulder of a large painted
+    // fairing. Leave gaskets, display surrounds and inset plates sharp.
+    pub(crate) fn fairing(self, s: &mut Scene, rings: &[(f32, f32, f32, f32, u32)]) {
+        let up = self.right.cross(self.up);
+        let mut prev = [(Vec3::ZERO, Vec3::Y); 24];
+        let at = |j: usize, i| {
+            let (z, w, h, r, _) = rings[j];
+            self.point(Self::outline(pt(w, h), r, i), z)
+        };
+        for (j, &(z, _, _, _, tint)) in rings.iter().enumerate() {
+            let ring = std::array::from_fn::<_, 24, _>(|i| {
+                let angle = ((i / 6) as f32 + (i % 6) as f32 / 5.) * PI * 0.5;
+                let radial = self.right * angle.cos() + self.up * angle.sin();
+                let t = at((j + 1).min(rings.len() - 1), i) - at(j.saturating_sub(1), i);
+                let n = if j + 1 == rings.len() {
+                    up
+                } else {
+                    (radial * t.dot(up) - up * t.dot(radial)).normalize_or_zero()
+                };
+                (at(j, i), n)
+            });
+            for i in 0..24 {
+                let next = (i + 1) % 24;
+                if j > 0 {
+                    let q = [prev[i], prev[next], ring[next], ring[i]];
+                    s.emit_quad(q.map(|v| v.0), c(tint), SHELL, q.map(|v| v.1));
+                }
+                if j + 1 == rings.len() {
+                    let mid = self.point(Vec2::ZERO, z);
+                    s.emit_quad([mid, ring[i].0, ring[next].0, mid], c(tint), SHELL, [up; 4]);
+                }
+            }
+            prev = ring;
+        }
+    }
+
     // Depth, width, height, corner radius and colour of each moulding.
-    fn shell(self, s: &mut Scene, rings: &[(f32, f32, f32, f32, u32)]) {
+    pub(crate) fn shell(self, s: &mut Scene, rings: &[(f32, f32, f32, f32, u32)]) {
         for (j, &(z, w, h, r, tint)) in rings.iter().enumerate() {
             let at = |i| self.point(Self::outline(pt(w, h), r, i), z);
             for i in 0..24 {
@@ -96,7 +150,7 @@ impl Panel {
             }
         }
     }
-    fn led(self, s: &mut Scene, a: Vec2, b: Vec2, width: f32, color: u32) {
+    pub(crate) fn led(self, s: &mut Scene, a: Vec2, b: Vec2, width: f32, color: u32) {
         let d = (b - a).normalize().perp() * (width * 0.5);
         s.quad(
             [a - d, b - d, b + d, a + d].map(|p| self.point(p, 0.)),
@@ -547,9 +601,7 @@ fn controls(s: &mut Scene, k: f32, brake: f32) {
         s.cube(0.20 * k, 0.017 * j, 0.042, 0.036, 0.018, 0.012, tint);
         s.cube(0.20 * k, 0.017 * j, 0.049, 0.012, 0.003, 0.002, IVORY);
     }
-    let base = vec3(k * 0.205, 0., -0.058);
-    let mid = vec3(k * 0.256, 0.005, -0.089 + brake * 0.025);
-    let tip = vec3(k * 0.365, 0., -0.063 + brake * 0.036);
+    let [base, mid, tip] = Bars::Personal.lever(k, brake);
     s.rod(x * 0.196, base, 0.021, 0.014, BLACK, 10);
     s.rod(base, mid, 0.012, 0.008, METAL, 9);
     s.rod(mid, tip, 0.009, 0.006, METAL, 9);
@@ -563,7 +615,7 @@ pub fn draw(s: &mut Scene, g: &Game, close: bool) {
         0.
     };
     if let Some(bike) = g.borrowed {
-        life::cycles::borrowed(s, g, bike, y);
+        life::cycles::borrowed(s, g, bike, y, close);
         return;
     }
     s.origin = xyz(g.p, y);
@@ -575,7 +627,7 @@ pub fn draw(s: &mut Scene, g: &Game, close: bool) {
     s.yaw += steer;
     s.origin = xyz(pivot - dir(s.yaw) * REACH, y);
     wheel(s, true, &g.suspension);
-    s.origin = xyz(pivot, y + GRIP_HEIGHT);
+    Bars::Personal.attach(s, g, y);
     for k in [-1., 1.] {
         controls(s, k, g.suspension.lever);
         mirror(s, k, close);

@@ -557,7 +557,11 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
     u.identity(
         g.mode.label(),
         detail,
-        if g.sightseeing() { &[] } else { &hp },
+        if g.sightseeing() && g.health >= 100. {
+            &[]
+        } else {
+            &hp
+        },
     );
     let x = w - 248.;
     if (g.journal.workshop.target().is_some()

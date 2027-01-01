@@ -4,7 +4,7 @@ use super::*;
 use std::collections::HashMap;
 use traversal::{Solid, ease};
 
-const RADIUS: f32 = 0.34;
+pub(super) const RADIUS: f32 = 0.34;
 const NOTICE: f32 = 13.;
 const TILE: f32 = 16.;
 
@@ -31,6 +31,7 @@ pub(super) struct Alert {
     side: f32,
     urgency: f32,
     pub(super) hit_at: Option<f32>,
+    crash_until: f32,
     pub(super) flight: Option<Flight>,
     force: f32,
     carry: f32,
@@ -307,13 +308,36 @@ impl Crowd {
     pub(super) fn available(&self, i: usize) -> bool {
         self.people[i].is_none_or(|a| !a.dead && a.flight.is_none())
     }
-    pub(super) fn launch(&mut self, i: usize, time: f32, site: Vec2, v: Vec2, space: ContactSpace) {
-        self.alarm(Some(i), time, site - v.normalize(), site, 0., space);
+    // Traffic accidents frighten bystanders but never create a melee target.
+    pub(super) fn vehicle_hit(
+        &mut self,
+        i: usize,
+        time: f32,
+        site: Vec2,
+        hit: crash::Hit,
+        space: ContactSpace,
+    ) -> f32 {
+        if hit.damage <= 0.
+            || !self.available(i)
+            || self.people[i].is_some_and(|a| time < a.crash_until)
+        {
+            return 0.;
+        }
+        self.alarm(Some(i), time, site - hit.away, site, hit.flinch(), space);
+        let loss = hit.damage.min(self.health(i).unwrap_or(100.));
+        self.damage(i, loss);
         let a = self.people[i].as_mut().unwrap();
-        a.who.face = v.x.atan2(-v.y);
-        a.flight = Some(Flight::new(v));
         a.hostile = false;
+        a.crash_until = time + crash::COOLDOWN;
+        if hit.heavy() || a.dead {
+            a.who.face = hit.away.x.atan2(-hit.away.y);
+            if hit.heavy() {
+                a.flight = Some(Flight::road(hit));
+            }
+        }
+        loss
     }
+
     fn startle(
         slot: &mut Option<Alert>,
         (i, who): (usize, Student),
@@ -352,6 +376,7 @@ impl Crowd {
             side,
             urgency: 0.,
             hit_at: None,
+            crash_until: 0.,
             flight: None,
             force: 0.,
             carry: 0.,
@@ -500,6 +525,7 @@ impl Crowd {
                 side: 1.,
                 urgency: 1.,
                 hit_at: None,
+                crash_until: 0.,
                 flight: None,
                 force: 0.,
                 carry: 0.,
@@ -569,7 +595,8 @@ impl Game {
                 let Some(a) = slot else {
                     continue;
                 };
-                if a.dead {
+                // Finish an already-started fall even when the hit was lethal.
+                if a.dead && a.flight.is_none() {
                     continue;
                 }
                 let p = a.who.p;
@@ -578,7 +605,9 @@ impl Game {
                 if let Some(flight) = &mut a.flight {
                     flight.step(&mut a.who.p, dt, &scene.walls);
                     positions[i] = a.who.p;
-                    if flight.rest >= 1.68 {
+                    if a.dead && flight.rest > 0.36 {
+                        a.flight = None;
+                    } else if flight.rest >= 1.68 {
                         // Return to walking from the landing point, not the timetable.
                         a.flight = None;
                         a.mode = Mode::Fleeing;

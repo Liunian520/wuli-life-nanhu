@@ -456,6 +456,42 @@ impl Raid {
             }
         }
     }
+    // Environmental damage uses the player's actual life pool. It must not
+    // trigger counters, award dodge energy or depend on enemy difficulty.
+    pub(crate) fn fall_impact(&mut self, damage: f32) -> bool {
+        self.environment_impact(damage, false)
+    }
+    pub(crate) fn environment_impact(&mut self, damage: f32, collision: bool) -> bool {
+        if self.finished() || self.dropping() || self.planning() {
+            return false;
+        }
+        let loss = self.life.min(damage);
+        self.life -= loss;
+        self.hurt = 0.42;
+        self.push_dmg_popup(
+            loss,
+            DamageType::Physical,
+            true,
+            false,
+            if collision { "碰撞" } else { "落地冲击" },
+        );
+        if self.life > 0. {
+            if let Some(run) = &mut self.sortie {
+                run.hold = 0.;
+            }
+            return false;
+        }
+        self.fatal_fall = !collision;
+        self.fatal_crash = collision;
+        if self.defending() {
+            self.finish_defense(false);
+        } else if self.extracting() {
+            self.check_exit(0.);
+        } else {
+            self.outcome = Result::Lost;
+        }
+        true
+    }
     fn check_exit(&mut self, dt: f32) {
         if self.finished() {
             return;

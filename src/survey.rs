@@ -6,6 +6,31 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--grips") {
+        let count = if std::env::args().any(|a| a == "--film") {
+            240
+        } else {
+            16
+        };
+        return (0..count)
+            .map(|i| (format!("{folder}/grip-{i:03}.png"), g.camera(&scene.walls)))
+            .collect();
+    }
+    if std::env::args().any(|a| a == "--impact") {
+        return (0..180)
+            .map(|i| {
+                (
+                    format!("{folder}/impact-{i:03}.png"),
+                    g.camera(&scene.walls),
+                )
+            })
+            .collect();
+    }
+    if std::env::args().any(|a| a == "--fall") {
+        return (0..81)
+            .map(|i| (format!("{folder}/fall-{i:02}.png"), g.camera(&scene.walls)))
+            .collect();
+    }
     if std::env::args().any(|a| a == "--extraction") {
         g.start_extraction();
         for (arg, stem, count) in [
@@ -115,7 +140,158 @@ pub fn fps_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
     .collect()
 }
 
+// --survey <dir> --fps --impact. The car follows its regular route. Only
+// starting positions and movement inputs are scripted, never the hit events.
+fn impact_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
+    const DT: f32 = 1. / 60.;
+    let cyclist = idx >= 90;
+    if idx == 0 || idx == 90 {
+        *g = Game {
+            mode: PlayMode::Daily,
+            bike: cyclist,
+            p: if cyclist {
+                pt(-395.7, 47.16)
+            } else {
+                pt(-439., 87.)
+            },
+            time: if cyclist { 2.89 } else { 0. },
+            face: if cyclist { 0. } else { -PI / 2. },
+            velocity: if cyclist { pt(0., -10.) } else { pt(-2.8, 0.) },
+            ..Default::default()
+        };
+        g.motion.grounded = true;
+        g.nearby_solids(scene);
+    }
+    let before = life::traffic::Frame::capture(g);
+    let old = g.p;
+    g.time += DT;
+    g.combat_fx.step(DT);
+    g.motion.fx.tick(DT);
+    g.motion.crash.step(DT);
+    g.step_people(DT, scene);
+    if cyclist {
+        if g.pursuit.is_some() {
+            g.velocity *= (-7. * DT).exp();
+        }
+        g.vehicle_step(DT);
+        g.road_step(old, DT, &scene.walls);
+    } else {
+        if g.health < 100. {
+            g.velocity *= (-6.2 * DT).exp();
+        }
+        g.foot_step_with_input(DT, false, false, Vec2::ZERO);
+    }
+    g.step_traffic(scene, before, DT);
+    let (target, offset) = if cyclist {
+        (vec3(-395.7, 0.90, 42.), vec3(5.8, 1.25, -2.3))
+    } else {
+        (vec3(-440.9, 0.88, 87.), vec3(2.5, 1.04, 4.5))
+    };
+    Camera3D {
+        position: target + offset,
+        target,
+        up: Vec3::Y,
+        z_near: 0.05,
+        z_far: 1080.,
+        fovy: 0.75,
+        ..Default::default()
+    }
+}
+
+// --survey <dir> --fps --grips [--film]. Inspect both borrowed frames
+// well away from world zero, including a free look and the two personal rides.
+fn grip_shot(idx: usize, g: &mut Game) -> Camera3D {
+    let film = std::env::args().any(|a| a == "--film");
+    let group = if film { idx / 120 } else { idx / 7 };
+    let frame = if film { idx % 120 } else { idx % 7 };
+    if !film || frame == 0 {
+        *g = Game {
+            mode: PlayMode::Daily,
+            first_person: true,
+            bike: true,
+            scooter: !film && idx == 15,
+            face: PI * 0.5,
+            yaw: PI * 0.5,
+            p: pt(-381., 87.),
+            borrowed: (group < 2).then_some(life::parking::Bike {
+                row: 2,
+                slot: if group == 0 { 4 } else { 0 },
+            }),
+            ..Default::default()
+        };
+        (g.atmosphere, g.weather, g.time) = weather_case(9);
+        g.h = traversal::vehicle_ground(g.p);
+    }
+    if film {
+        let dt = 1. / 60.;
+        let turn = match frame {
+            25..=38 | 70..=82 => -0.62,
+            42..=67 => 0.62,
+            _ => 0.,
+        };
+        let last = g.face;
+        let brake = (86..109).contains(&frame);
+        g.steer_bike(pt(turn, 1.), street::Drive::Normal, brake, true, dt);
+        g.suspension.bank(g.face - last, g.velocity.length(), dt);
+        g.yaw = g.face;
+        let old = g.p;
+        g.vehicle_step(dt);
+        g.suspension.step(old, g.p, g.face, dt, false, false);
+        g.time += dt;
+        g.head_pitch = 0.16 * traversal::ease((frame as f32 - 70.) / 18.);
+    } else if group < 2 {
+        match frame {
+            1 | 2 => {
+                let side = if frame == 1 { -1. } else { 1. };
+                g.suspension.steer = side * 0.36;
+                g.suspension.lean = side * 0.15;
+                g.suspension.throttle = 0.9;
+            }
+            3 => {
+                g.suspension.lever = 1.;
+                g.suspension.brake = 1.;
+                g.head_pitch = 0.21;
+            }
+            4 => g.head_pitch = 0.55,
+            5 => g.yaw -= 0.73,
+            6 => g.first_person = false,
+            _ => {}
+        }
+    }
+    g.camera(&[])
+}
+
 pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
+    if std::env::args().any(|a| a == "--grips") {
+        return grip_shot(idx, g);
+    }
+    if std::env::args().any(|a| a == "--impact") {
+        return impact_shot(idx, g, scene);
+    }
+    // --survey <dir> --fps --fall renders two simulation ticks per 30 fps
+    // capture. Use the same landing, joints and cameras as gameplay.
+    if std::env::args().any(|a| a == "--fall") {
+        if idx == 0 {
+            g.first_person = false;
+            g.p = START;
+            g.h = 12.;
+            g.vy = 0.;
+            g.face = 0.;
+            g.yaw = 1.2 - PI;
+            g.pitch = 0.26;
+            g.zoom = 3.18;
+            g.nearby_solids(scene);
+        }
+        if g.fell() {
+            g.step_fall(1. / 60.);
+        } else {
+            g.foot_step(1. / 60., false, false);
+        }
+        if idx == 80 {
+            assert!(g.fell() && !g.fall_animating());
+        }
+        return g.camera(&scene.walls);
+    }
     if g.raid.extracting() {
         return g.sortie_photo(idx, scene);
     }
