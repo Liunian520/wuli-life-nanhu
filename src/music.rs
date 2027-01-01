@@ -4,6 +4,7 @@ mod arsenal;
 mod foley;
 mod footsteps;
 mod map_foley;
+mod roaming_foley;
 use foley::recording;
 mod sniper;
 mod steel;
@@ -66,6 +67,7 @@ struct Output {
     sink: rodio::Sink,
     active_track: u8,
     motor: Option<rodio::Sink>,
+    roaming: Vec<rodio::Sink>,
     handle: rodio::OutputStreamHandle,
     _stream: rodio::OutputStream,
 }
@@ -90,6 +92,7 @@ impl Output {
         }
         Some(Self {
             motor: rodio::Sink::try_new(&handle).ok(),
+            roaming: Vec::new(),
             handle,
             sink,
             active_track: track % TRACK_COUNT,
@@ -148,6 +151,23 @@ impl Output {
     fn map_fold(&self, samples: Vec<f32>) {
         self.play_pcm(samples, RATE);
     }
+    // Dedicated one-shots allow immediate mute/pause without disturbing the
+    // motor, existing footsteps or background track. Bound polyphony.
+    fn play_roaming(&mut self, samples: Vec<f32>) {
+        self.roaming.retain(|sink| !sink.empty());
+        if self.roaming.len() >= 4 {
+            self.roaming.remove(0).stop();
+        }
+        if let Ok(sink) = rodio::Sink::try_new(&self.handle) {
+            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, samples));
+            self.roaming.push(sink);
+        }
+    }
+    fn stop_roaming(&mut self) {
+        for sink in self.roaming.drain(..) {
+            sink.stop();
+        }
+    }
     fn play_pcm(&self, samples: Vec<f32>, rate: u32) {
         let _ = self
             .handle
@@ -172,6 +192,8 @@ unsafe extern "C" {
     fn nanhu_music(gain: f32, enabled: i32, track: i32) -> i32;
     fn nanhu_thump(data: *const f32, count: usize, rate: u32);
     fn nanhu_map_fold(data: *const f32, count: usize, rate: u32);
+    fn nanhu_roaming_foley(data: *const f32, count: usize, rate: u32);
+    fn nanhu_roaming_silence();
     fn nanhu_motor(data: *const f32, count: usize, rate: u32, gain: f32, speed: f32);
 }
 #[cfg(target_arch = "wasm32")]
@@ -202,6 +224,13 @@ impl Output {
         // Navigation is allowed in map/directory UI; the normal thump
         // adapter deliberately continues to reject those screen modes.
         unsafe { nanhu_map_fold(samples.as_ptr(), samples.len(), RATE) }
+    }
+    fn play_roaming(&mut self, samples: Vec<f32>) {
+        // Web copies the samples synchronously and owns the stoppable source.
+        unsafe { nanhu_roaming_foley(samples.as_ptr(), samples.len(), RATE) }
+    }
+    fn stop_roaming(&mut self) {
+        unsafe { nanhu_roaming_silence() }
     }
     fn play_pcm(&self, samples: Vec<f32>, rate: u32) {
         // The Web Audio adapter copies the samples before returning.
@@ -490,6 +519,8 @@ pub struct Music {
     rotor_active: bool,
     footsteps: footsteps::Tracker,
     map_foley: map_foley::Tracker,
+    roaming_foley: roaming_foley::Tracker,
+    roaming_playing: bool,
 }
 impl Music {
     pub fn new(scripted: bool) -> Self {
@@ -504,6 +535,8 @@ impl Music {
             rotor_active: false,
             footsteps: footsteps::Tracker::default(),
             map_foley: map_foley::Tracker::default(),
+            roaming_foley: roaming_foley::Tracker::default(),
+            roaming_playing: false,
             tried_output: scripted || has_track,
             mix: Mix::default(),
             track: 0,
@@ -516,6 +549,17 @@ impl Music {
     pub(crate) fn set_level(&mut self, volume: u8, muted: bool) {
         self.mix.volume = volume.clamp(1, LIMIT);
         self.mix.muted = muted;
+        if muted {
+            self.stop_roaming();
+        }
+    }
+    fn stop_roaming(&mut self) {
+        if self.roaming_playing {
+            if let Some(output) = &mut self.output {
+                output.stop_roaming();
+            }
+            self.roaming_playing = false;
+        }
     }
     pub(crate) fn track(&self) -> u8 {
         self.track
@@ -585,9 +629,14 @@ impl Music {
             matches!(g.mode, PlayMode::Sightseeing | PlayMode::Daily),
             !paused && !self.mix.muted,
         );
-        // Only a real, audible map edge may initialize an otherwise silent
+        let roaming_audible = roaming_foley::roaming(g) && !paused && !self.mix.muted && !g.map;
+        let roaming_cues = self.roaming_foley.observe(g, roaming_audible);
+        if !roaming_audible {
+            self.stop_roaming();
+        }
+        // Only a real, audible edge may initialize an otherwise silent
         // public build. Scripted captures have already opted out of audio.
-        if !self.tried_output && map_fold.is_some() {
+        if !self.tried_output && (map_fold.is_some() || roaming_cues.iter().any(Option::is_some)) {
             self.tried_output = true;
             self.output = Output::open(self.track);
         }
@@ -641,6 +690,10 @@ impl Music {
                 // Paper foley follows the master volume, not the background
                 // track's map ducking; observe() already excludes muted/paused.
                 output.map_fold(map_foley::samples(fold, self.mix.volume as f32 * 0.012));
+            }
+            for cue in roaming_cues.into_iter().flatten() {
+                output.play_roaming(roaming_foley::samples(cue, self.mix.volume as f32 * 0.012));
+                self.roaming_playing = true;
             }
             if let Some(contact) = footsteps::step(g, &mut self.footsteps, fx) {
                 output.thump(contact);

@@ -30,6 +30,13 @@
   let mode = -1, eventActive = false, drag = false, last = null, pending = false, serial = 0;
   let dx = 0, dy = 0, dragHeld = false, preferDrag = false, resumeLock = false;
   let effects, motor;
+  const roamingSources = new Set();
+  function stopRoamingFoley() {
+    for (const source of roamingSources) {
+      try { source.stop(); } catch { /* The source may have ended already. */ }
+    }
+    roamingSources.clear();
+  }
   function stopMotor() {
     motor?.source.stop();
     motor = undefined;
@@ -119,6 +126,7 @@
   }
   function leave() {
     stopMotor();
+    stopRoamingFoley();
     ++serial;
     pending = drag = false;
     reset();
@@ -143,7 +151,7 @@
     reload.focus({preventScroll:true});
   }, {once:true});
   window.addEventListener('blur', () => { pauseSong(); leave(); });
-  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); });
+  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopRoamingFoley(); });
   // Keep the gesture, but re-anchor in the new viewport on the next move.
   window.addEventListener('resize', resetMotion);
   document.addEventListener('visibilitychange', () => { if(document.hidden) { pauseSong(); leave(); } });
@@ -661,6 +669,25 @@
         paper.connect(effects.destination);
         paper.start();
       };
+      // Ordinary roaming one-shots must stop when paused, hidden or muted;
+      // this adapter does not broaden either gameplay thump or map paper modes.
+      const roamingLengths = new Set([2400,2880,3000,3240,3600,3720,4320,6000,7200]);
+      env.nanhu_roaming_foley = (ptr,count,rate) => {
+        if (mode !== 1 || !active() || effects?.state !== 'running' ||
+            rate !== 24000 || !roamingLengths.has(count) || !Number.isInteger(ptr) ||
+            ptr < 0 || ptr % 4 !== 0 || ptr + count * 4 > wasm_memory.buffer.byteLength) return;
+        if (roamingSources.size >= 4) {
+          const oldest = roamingSources.values().next().value;
+          roamingSources.delete(oldest);
+          try { oldest.stop(); } catch { /* Already ended. */ }
+        }
+        const source = sound(ptr,count,rate);
+        source.connect(effects.destination);
+        source.onended = () => roamingSources.delete(source);
+        roamingSources.add(source);
+        source.start();
+      };
+      env.nanhu_roaming_silence = () => stopRoamingFoley();
       let musicTrack = -1;
       env.nanhu_music = (gain, enabled = 1, track = 0) => {
         if (!enabled) return 0;
