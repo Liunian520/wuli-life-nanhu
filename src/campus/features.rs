@@ -9,25 +9,48 @@ const SCHOOL: Vec2 = Vec2::new(-187., 68.);
 const ARCH: Vec2 = Vec2::new(-157., 68.);
 const RISE: Vec2 = Vec2::new(159., 257.);
 
+// Consecutive static scenery quads share a cross-section. Sampling once
+// per station keeps the emitted vertices, colors and face order unchanged.
+fn adjacent_sections<T: Copy>(
+    segments: usize,
+    mut sample: impl FnMut(usize) -> T,
+) -> impl Iterator<Item = (T, T)> {
+    let first = (segments > 0).then(|| sample(0));
+    (1..=segments).scan(first, move |previous, i| {
+        let next = sample(i);
+        Some((previous.replace(next)?, next))
+    })
+}
+
+fn stone_section(rim: &[(f32, f32)], mid: Vec2, depth: f32, i: usize) -> [Vec3; 4] {
+    let p = Vec2::from(rim[i % rim.len()]);
+    let d = p - mid;
+    let chi = (p.x * 8.3 + p.y * 19.6).sin();
+    let q = |scale: f32, z: f32| (mid + d * scale).extend(z * depth);
+    [
+        q(0.87 + chi * 0.025, 1.),
+        q(1., 0.52 + chi * 0.25),
+        q(0.98 - chi * 0.05, -0.35),
+        q(0.72 + chi * 0.13, -1.),
+    ]
+}
+
 // An asymmetric sawn face, a chipped shoulder, and a tapering rough back.
 // Keep the centre planar so strokes do not float over the bevels.
 fn stone(s: &mut Scene, rim: &[(f32, f32)], mid: Vec2, depth: f32, colors: [u32; 4]) {
-    let section = |i: usize| {
-        let p = Vec2::from(rim[i % rim.len()]);
-        let d = p - mid;
-        let chi = (p.x * 8.3 + p.y * 19.6).sin();
-        let q = |scale: f32, z: f32| (mid + d * scale).extend(z * depth);
-        [
-            q(0.87 + chi * 0.025, 1.),
-            q(1., 0.52 + chi * 0.25),
-            q(0.98 - chi * 0.05, -0.35),
-            q(0.72 + chi * 0.13, -1.),
-        ]
-    };
+    let sections = adjacent_sections(rim.len(), |i| stone_section(rim, mid, depth, i));
+    stone_faces(s, sections, mid, depth, colors);
+}
+
+fn stone_faces(
+    s: &mut Scene,
+    sections: impl Iterator<Item = ([Vec3; 4], [Vec3; 4])>,
+    mid: Vec2,
+    depth: f32,
+    colors: [u32; 4],
+) {
     let mut rng = Seed(613);
-    for i in 0..rim.len() {
-        let a = section(i);
-        let b = section(i + 1);
+    for (a, b) in sections {
         let hub = mid.extend(depth);
         s.face(
             [hub, a[0], b[0], hub],
@@ -51,20 +74,24 @@ fn stone(s: &mut Scene, rim: &[(f32, f32)], mid: Vec2, depth: f32, colors: [u32;
     }
 }
 
+fn vein_section(points: &[(f32, f32)], z: f32, width: f32, i: usize) -> [Vec3; 2] {
+    let n = points.len() - 1;
+    let a = Vec2::from(points[i]);
+    let v = (Vec2::from(points[(i + 1).min(n)]) - Vec2::from(points[i.saturating_sub(1)]))
+        .normalize()
+        .perp();
+    let d = v * width * (PI * i as f32 / n as f32).sin();
+    [(a - d).extend(z), (a + d).extend(z)]
+}
+
 // Variable-width streaks cut across the grain, never over the writing.
 fn vein(s: &mut Scene, points: &[(f32, f32)], z: f32, width: f32, color: u32) {
-    let n = points.len() - 1;
-    let p = |i: usize| {
-        let a = Vec2::from(points[i]);
-        let v = (Vec2::from(points[(i + 1).min(n)]) - Vec2::from(points[i.saturating_sub(1)]))
-            .normalize()
-            .perp();
-        let d = v * width * (PI * i as f32 / n as f32).sin();
-        [(a - d).extend(z), (a + d).extend(z)]
-    };
-    for i in 0..n {
-        let [a, b] = p(i);
-        let [u, v] = p(i + 1);
+    if points.len() < 2 {
+        return;
+    }
+    for ([a, b], [u, v]) in
+        adjacent_sections(points.len() - 1, |i| vein_section(points, z, width, i))
+    {
         s.face([a, u, v, b], c(color));
     }
 }
@@ -452,6 +479,36 @@ pub(super) fn island(s: &mut Scene, p: Vec2, inner: f32, bed: Island) {
 
 // The dedication photos show a circular brushed-metal base, 21 flat
 // glass uprights and a single rising ribbon. No unveiling ribbons or pots.
+fn ascent_column(t: f32) -> Vec3 {
+    let a = 4.63 - t * 5.1;
+    let r = 2.05 - 1.16 * t;
+    vec3(r * a.sin(), 1.05 + 3.68 * t.powf(1.27), r * a.cos())
+}
+
+fn ascent_band(j: usize) -> [Vec3; 4] {
+    let t = j as f32 / 100.;
+    let p = ascent_column(t);
+    let d = xyz(p.xz().normalize(), 0.);
+    [
+        p + d * 0.18 - Vec3::Y * 0.21,
+        p + d * 0.18 - Vec3::Y * 0.73,
+        p + d * 0.095 - Vec3::Y * 0.73,
+        p + d * 0.095 - Vec3::Y * 0.21,
+    ]
+}
+
+fn ascent_band_faces(s: &mut Scene, sections: impl Iterator<Item = ([Vec3; 4], [Vec3; 4])>) {
+    for (a, b) in sections {
+        for (k, col) in [0xbda681, 0x70533b, 0xab9275, 0xf1ddaf]
+            .into_iter()
+            .enumerate()
+        {
+            let l = (k + 1) % 4;
+            s.quad([a[k], b[k], b[l], a[l]], c(col), 30.);
+        }
+    }
+}
+
 pub(super) fn ascent(s: &mut Scene) {
     s.origin = xyz(RISE, 0.);
     s.yaw = FRAC_PI_2;
@@ -460,13 +517,8 @@ pub(super) fn ascent(s: &mut Scene) {
     s.rod(Vec3::ZERO, Vec3::Y * 0.09, 3.25, 3.25, 0x555c66, 48);
     s.rod(Vec3::Y * 0.09, Vec3::Y * 0.42, 3.25, 2.91, silver, 48);
     s.oval(0., 0.42, 0., 2.91, 2.91, 0x9ca6a7);
-    let column = |t: f32| {
-        let a = 4.63 - t * 5.1;
-        let r = 2.05 - 1.16 * t;
-        vec3(r * a.sin(), 1.05 + 3.68 * t.powf(1.27), r * a.cos())
-    };
     for i in 0..21 {
-        let v = column(i as f32 / 20.);
+        let v = ascent_column(i as f32 / 20.);
         let pane = |x: f32, y: f32| vec3(v.x + x, y, v.z + 0.048);
         s.cube(
             v.x,
@@ -488,28 +540,7 @@ pub(super) fn ascent(s: &mut Scene) {
         );
         s.cube(v.x, 0.45, v.z, 0.26, 0.059, 0.15, 0x606c71);
     }
-    let band = |j: usize| {
-        let t = j as f32 / 100.;
-        let p = column(t);
-        let d = xyz(p.xz().normalize(), 0.);
-        [
-            p + d * 0.18 - Vec3::Y * 0.21,
-            p + d * 0.18 - Vec3::Y * 0.73,
-            p + d * 0.095 - Vec3::Y * 0.73,
-            p + d * 0.095 - Vec3::Y * 0.21,
-        ]
-    };
-    for j in 0..100 {
-        let a = band(j);
-        let b = band(j + 1);
-        for (k, col) in [0xbda681, 0x70533b, 0xab9275, 0xf1ddaf]
-            .into_iter()
-            .enumerate()
-        {
-            let l = (k + 1) % 4;
-            s.quad([a[k], b[k], b[l], a[l]], c(col), 30.);
-        }
-    }
+    ascent_band_faces(s, adjacent_sections(100, ascent_band));
     s.cube(0., 0.24, 3.26, 1.6, 0.43, 0.19, GRANITE);
     s.lettering("攀升", vec3(0., 0.26, 3.375), 0.61, 0.38, 0xe4c165);
     s.wall(RISE.x, RISE.y, 6.5, 6.5);
@@ -800,5 +831,123 @@ mod tests {
                 assert!(solids.iter().all(|b| b.gap(q) > 1.1));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn assert_same_mesh(a: &Scene, b: &Scene) {
+        assert_eq!(a.parts.len(), b.parts.len());
+        for (a, b) in a.parts.iter().zip(&b.parts) {
+            assert_eq!(a.indices, b.indices);
+            assert_eq!(a.vertices.len(), b.vertices.len());
+            for (v, w) in a.vertices.iter().zip(&b.vertices) {
+                assert_eq!(v.position, w.position);
+                assert_eq!(v.uv, w.uv);
+                assert_eq!(v.color, w.color);
+                assert_eq!(v.normal, w.normal);
+            }
+        }
+    }
+
+    #[test]
+    fn stone_mesh_and_seeded_colors_identical_to_repeated_sections() {
+        let rim = [
+            (-1.5, 0.25),
+            (-1.1, -0.8),
+            (0., -0.9),
+            (1.1, -0.2),
+            (0.8, 1.),
+        ];
+        let mid = vec2(0.11, 0.03);
+        let depth = 0.47;
+        let colors = [0xc6b298, 0xbca58d, 0x807367, 0x84776c];
+        let mut old = Scene::default();
+        let sections = (0..rim.len()).map(|i| {
+            (
+                stone_section(&rim, mid, depth, i),
+                stone_section(&rim, mid, depth, i + 1),
+            )
+        });
+        stone_faces(&mut old, sections, mid, depth, colors);
+        let mut new = Scene::default();
+        stone(&mut new, &rim, mid, depth, colors);
+        assert_same_mesh(&old, &new);
+        let calls = Cell::new(0);
+        assert_eq!(
+            adjacent_sections(rim.len(), |i| {
+                calls.set(calls.get() + 1);
+                stone_section(&rim, mid, depth, i)
+            })
+            .count(),
+            rim.len()
+        );
+        assert_eq!(calls.get(), rim.len() + 1);
+    }
+
+    #[test]
+    fn vein_mesh_matches_previous_two_samples_per_segment() {
+        let points = [
+            (-0.8, 0.1),
+            (-0.3, 0.2),
+            (0.15, -0.1),
+            (0.8, -0.25),
+            (1., -0.2),
+        ];
+        let (z, width, color) = (0.524, 0.024, 0xb09284);
+        let mut old = Scene::default();
+        for i in 0..points.len() - 1 {
+            let [a, b] = vein_section(&points, z, width, i);
+            let [u, v] = vein_section(&points, z, width, i + 1);
+            old.face([a, u, v, b], c(color));
+        }
+        let mut new = Scene::default();
+        vein(&mut new, &points, z, width, color);
+        assert_same_mesh(&old, &new);
+        let mut empty = Scene::default();
+        vein(&mut empty, &[], z, width, color);
+        vein(&mut empty, &[(0., 0.)], z, width, color);
+        assert!(empty.parts.is_empty());
+        let calls = Cell::new(0);
+        assert_eq!(
+            adjacent_sections(points.len() - 1, |i| {
+                calls.set(calls.get() + 1);
+                vein_section(&points, z, width, i)
+            })
+            .count(),
+            points.len() - 1
+        );
+        assert_eq!(calls.get(), points.len());
+    }
+
+    #[test]
+    fn ascent_band_exact_mesh_and_sample_count() {
+        let mut old = Scene::default();
+        ascent_band_faces(
+            &mut old,
+            (0..100).map(|i| (ascent_band(i), ascent_band(i + 1))),
+        );
+        let mut new = Scene::default();
+        let calls = Cell::new(0);
+        ascent_band_faces(
+            &mut new,
+            adjacent_sections(100, |i| {
+                calls.set(calls.get() + 1);
+                ascent_band(i)
+            }),
+        );
+        assert_same_mesh(&old, &new);
+        assert_eq!(calls.get(), 101);
+        assert_eq!(
+            new.parts.iter().map(|p| p.indices.len()).sum::<usize>(),
+            100 * 4 * 6
+        );
+        assert_eq!(
+            adjacent_sections(0, |_| -> usize { panic!("no section for an empty strip") }).count(),
+            0
+        );
     }
 }

@@ -678,7 +678,18 @@ pub(super) fn height(p: Vec2) -> f32 {
         .find_map(|&i| VERGES[i].height(p))
         .unwrap_or(0.)
 }
-pub(super) fn map(mid: Vec2, k: f32) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MapLine {
+    from: Vec2,
+    to: Vec2,
+    width: f32,
+    color: u32,
+}
+
+// Only rendering consumes this cache. The terrain and collision functions
+// continue to use the original Verge geometry, not approximate map lines.
+fn build_map_lines() -> Vec<MapLine> {
+    let mut lines = Vec::new();
     for v in VERGES {
         for &(a, b) in v.spans {
             let n = if v.arc {
@@ -687,20 +698,82 @@ pub(super) fn map(mid: Vec2, k: f32) {
                 1
             };
             for i in 0..n {
-                let q = |j, d| mid + v.at(a + (b - a) * j as f32 / n as f32, d) * k;
+                let q = |j, d| v.at(a + (b - a) * j as f32 / n as f32, d);
                 for (d, width, color) in [
                     (0.5 * v.width, v.width, 0xe0d7c4),
                     (v.width + v.turf * 0.5, v.turf, 0x789e58),
                 ] {
-                    if width <= 0. {
-                        continue;
+                    if width > 0. {
+                        lines.push(MapLine {
+                            from: q(i, d),
+                            to: q(i + 1, d),
+                            width,
+                            color,
+                        });
                     }
-                    let (p, r) = (q(i, d), q(i + 1, d));
-                    draw_line(p.x, p.y, r.x, r.y, width * k, c(color));
                 }
             }
         }
     }
+    lines
+}
+
+fn map_lines() -> &'static [MapLine] {
+    static LINES: std::sync::OnceLock<Vec<MapLine>> = std::sync::OnceLock::new();
+    LINES.get_or_init(build_map_lines)
+}
+
+pub(super) fn map(mid: Vec2, k: f32) {
+    for line in map_lines() {
+        let p = mid + line.from * k;
+        let r = mid + line.to * k;
+        draw_line(p.x, p.y, r.x, r.y, line.width * k, c(line.color));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cached_map_lines_match_legacy_draw_order_and_transform() {
+    let transform = |p: Vec2, mid: Vec2, k: f32| mid + p * k;
+    let initial = map_lines();
+    for (mid, k) in [(vec2(7.1, 51.), 0.34), (vec2(129., -200.), 1.2)] {
+        let mut old = Vec::new();
+        for v in VERGES {
+            for &(a, b) in v.spans {
+                let n = if v.arc {
+                    ((b - a) / 6.).ceil() as usize
+                } else {
+                    1
+                };
+                for i in 0..n {
+                    let q = |j, d| mid + v.at(a + (b - a) * j as f32 / n as f32, d) * k;
+                    for (d, width, color) in [
+                        (0.5 * v.width, v.width, 0xe0d7c4),
+                        (v.width + v.turf * 0.5, v.turf, 0x789e58),
+                    ] {
+                        if width <= 0. {
+                            continue;
+                        }
+                        old.push((q(i, d), q(i + 1, d), width * k, color));
+                    }
+                }
+            }
+        }
+        let cached = map_lines()
+            .iter()
+            .map(|line| {
+                (
+                    transform(line.from, mid, k),
+                    transform(line.to, mid, k),
+                    line.width * k,
+                    line.color,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(!cached.is_empty());
+        assert_eq!(cached, old);
+    }
+    assert_eq!(initial.as_ptr(), map_lines().as_ptr());
 }
 
 pub(super) fn build(s: &mut Scene) {

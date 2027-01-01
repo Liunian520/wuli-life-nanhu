@@ -254,6 +254,84 @@ fn zhi_aisles(s: &mut Scene) {
     }
 }
 
+// Standard equipment proportions used only for the model: the existing
+// center and almost identical outer radius are retained. No contact or
+// collision rule depends on the decorative rim/net.
+const RIM_RADIUS: f32 = 0.235;
+const RIM_TUBE: f32 = 0.009;
+const NET_LENGTH: f32 = 0.42;
+const NET_LOOPS: usize = 12;
+
+fn ring_point(center: Vec3, i: usize, j: usize) -> (Vec3, Vec3) {
+    let a = i as f32 * TAU / 18.;
+    let b = j as f32 * TAU / 4.;
+    let radial = vec3(a.sin(), 0., a.cos());
+    let normal = radial * b.cos() + Vec3::Y * b.sin();
+    (center + radial * RIM_RADIUS + normal * RIM_TUBE, normal)
+}
+
+fn hoop_rim(s: &mut Scene, center: Vec3) {
+    // A continuous ring with shared coordinates and smooth outward normals,
+    // not separate straight rods whose joints pinch at the twelve corners.
+    for i in 0..18 {
+        for j in 0..4 {
+            let corners = [
+                ring_point(center, i, j),
+                ring_point(center, i + 1, j),
+                ring_point(center, i + 1, j + 1),
+                ring_point(center, i, j + 1),
+            ];
+            s.emit_quad(
+                corners.map(|v| v.0),
+                c(0xeb5626),
+                geometry::surface(0xeb5626),
+                corners.map(|v| v.1),
+            );
+        }
+    }
+}
+
+fn net_point(center: Vec3, row: usize, i: usize) -> Vec3 {
+    let (radius, down, offset) = match row {
+        0 => (RIM_RADIUS, RIM_TUBE, 0.),
+        1 => (0.185, 0.21, 0.5),
+        _ => (0.139, NET_LENGTH, 0.),
+    };
+    let a = (i as f32 + offset) * TAU / NET_LOOPS as f32;
+    center + vec3(radius * a.sin(), -down, radius * a.cos())
+}
+
+fn net_segments(center: Vec3) -> impl Iterator<Item = (Vec3, Vec3)> {
+    (0..NET_LOOPS).flat_map(move |i| {
+        let j = (i + 1) % NET_LOOPS;
+        let k = (i + NET_LOOPS - 1) % NET_LOOPS;
+        let top = net_point(center, 0, i);
+        let mid = net_point(center, 1, i);
+        [
+            (top, mid),
+            (top, net_point(center, 1, k)),
+            (mid, net_point(center, 2, i)),
+            (mid, net_point(center, 2, j)),
+        ]
+    })
+}
+
+fn hoop_net(s: &mut Scene, center: Vec3) {
+    // Radially oriented narrow ribbons preserve the previous 48-quads
+    // net budget, but depict interlaced diamonds rather than loose spokes.
+    for (a, b) in net_segments(center) {
+        let radial = xyz(((a + b) * 0.5 - center).xz().normalize_or_zero(), 0.);
+        let across = radial
+            .cross((b - a).normalize_or_zero())
+            .normalize_or_zero()
+            * 0.0035;
+        s.face(
+            [a - across, b - across, b + across, a + across],
+            c(0xf4f0e3),
+        );
+    }
+}
+
 pub(crate) fn hoop(s: &mut Scene, x: f32, z: f32, side: f32) {
     let board = z + side * 12.8;
     // Paint the two arcs on the playing side of the baseline.
@@ -331,16 +409,8 @@ pub(crate) fn hoop(s: &mut Scene, x: f32, z: f32, side: f32) {
     }
     let centre = vec3(x, 3.05, board - side * 0.4);
     s.cube(x, 3.05, board - side * 0.156, 0.15, 0.056, 0.2, 0xda532e);
-    let rim = |i| {
-        let t = i as f32 * TAU / 12.;
-        vec3(t.sin(), 0., t.cos())
-    };
-    for i in 0..12 {
-        let a = centre + rim(i) * 0.226;
-        s.rod(a, centre + rim(i + 1) * 0.226, 0.017, 0.017, 0xeb5626, 5);
-        let b = centre + rim(i + 1) * 0.139 - Vec3::Y * 0.365;
-        s.rod(a, b, 0.007, 0.005, 0xf4f0e3, 4);
-    }
+    hoop_rim(s, centre);
+    hoop_net(s, centre);
 }
 pub(super) fn stadium_rail(s: &mut Scene) {
     oval(field::END, field::RAIL, 3.5, |a, b| {
@@ -548,5 +618,73 @@ mod tests {
                 "blocked entrance {p:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+
+    #[test]
+    fn continuous_hoop_rim_has_thinner_tube_and_same_outer_envelope() {
+        let center = vec3(0., 3.05, 0.);
+        let mut s = Scene {
+            solids: Some(Vec::new()),
+            ..Default::default()
+        };
+        hoop_rim(&mut s, center);
+        assert_eq!(
+            s.parts.iter().map(|m| m.vertices.len() / 4).sum::<usize>(),
+            18 * 4
+        );
+        assert!(s.solids.unwrap().is_empty());
+        // Former centerline 0.226 and tube 0.017: outer radius 0.243.
+        assert!((RIM_RADIUS + RIM_TUBE - 0.243).abs() < 0.002);
+        let inner = ring_point(center, 0, 2).0;
+        let outer = ring_point(center, 0, 0).0;
+        assert!((inner.distance(center) * 2. - 0.452).abs() < 1e-6);
+        assert!(outer.distance(center) > inner.distance(center));
+        for i in 0..18 {
+            for j in 0..4 {
+                let (p, n) = ring_point(center, i, j);
+                assert!(p.is_finite() && n.is_finite());
+                assert!((n.length() - 1.).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn basketball_net_weaves_twelve_attachment_points_without_collision() {
+        let center = vec3(1., 3.05, 2.);
+        let edges = net_segments(center).collect::<Vec<_>>();
+        assert_eq!(edges.len(), 48);
+        assert!((0.4..=0.45).contains(&NET_LENGTH));
+        for i in 0..NET_LOOPS {
+            let top = net_point(center, 0, i);
+            let mid = net_point(center, 1, i);
+            let bottom = net_point(center, 2, i);
+            assert_eq!(edges.iter().filter(|(a, _)| *a == top).count(), 2);
+            assert_eq!(edges.iter().filter(|(_, b)| *b == mid).count(), 2);
+            assert_eq!(edges.iter().filter(|(_, b)| *b == bottom).count(), 2);
+        }
+        assert!(
+            edges
+                .iter()
+                .all(|(a, b)| a.y > b.y && a.is_finite() && b.is_finite())
+        );
+        let mut scene = Scene {
+            solids: Some(Vec::new()),
+            ..Default::default()
+        };
+        hoop_net(&mut scene, center);
+        assert_eq!(
+            scene
+                .parts
+                .iter()
+                .map(|m| m.vertices.len() / 4)
+                .sum::<usize>(),
+            48
+        );
+        assert!(scene.solids.unwrap().is_empty());
     }
 }

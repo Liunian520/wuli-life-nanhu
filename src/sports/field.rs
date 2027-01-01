@@ -97,6 +97,18 @@ fn raceway(s: &mut Scene) {
     }
 }
 
+// Thin hems follow the existing rear goal-net edge, joining the two
+// support sides without adding a post or changing the playable opening.
+fn goal_tension_edges(back: Vec3, top: Vec3, half: Vec3) -> [(Vec3, Vec3); 2] {
+    [(back - half, back + half), (top - half, top + half)]
+}
+
+fn goal_net_tension(s: &mut Scene, back: Vec3, top: Vec3, half: Vec3) {
+    for (a, b) in goal_tension_edges(back, top, half) {
+        s.rod(a, b, 0.012, 0.012, PAINT, 4);
+    }
+}
+
 fn goals(s: &mut Scene, k: f32) {
     let z = k * 52.5;
     let back = z + k * 1.92;
@@ -132,6 +144,7 @@ fn goals(s: &mut Scene, k: f32) {
     let a = vec3(3.66, 0., 0.);
     let b = vec3(0., 0.1, back);
     let t = vec3(0., 2.4, z + k * 0.78);
+    goal_net_tension(s, b, t, a);
     s.quad([b - a, b + a, t + a, t - a], c(PAINT), 27.);
     let top = vec3(0., 2.4, z);
     s.quad([top - a, top + a, t + a, t - a], c(PAINT), 27.);
@@ -288,4 +301,39 @@ pub(super) fn map(mid: Vec2, k: f32) {
     let p = screen(-34., 0.);
     let q = screen(34., 0.);
     draw_line(p.x, p.y, q.x, q.y, (k * 0.3).max(0.45), c(PAINT));
+}
+
+#[cfg(test)]
+mod goal_net_details_tests {
+    use super::*;
+
+    #[test]
+    fn goal_net_tension_follows_existing_rear_border_only() {
+        for k in [-1., 1.] {
+            let z = 52.5 * k;
+            let back = vec3(0., 0.1, z + k * 1.92);
+            let top = vec3(0., 2.4, z + k * 0.78);
+            let half = Vec3::X * 3.66;
+            let edges = goal_tension_edges(back, top, half);
+            assert_eq!(
+                edges,
+                [(back - half, back + half), (top - half, top + half)]
+            );
+            assert!(
+                edges
+                    .iter()
+                    .all(|(a, b)| a.y == b.y && a.z == b.z && (a.distance(*b) - 7.32).abs() < 1e-5)
+            );
+            let mut s = Scene {
+                solids: Some(Vec::new()),
+                ..Default::default()
+            };
+            goal_net_tension(&mut s, back, top, half);
+            assert_eq!(
+                s.parts.iter().map(|p| p.vertices.len() / 4).sum::<usize>(),
+                8
+            );
+            assert!(s.solids.unwrap().is_empty());
+        }
+    }
 }

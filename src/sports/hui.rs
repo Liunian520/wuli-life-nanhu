@@ -147,6 +147,36 @@ fn net(s: &mut Scene, x: f32, z: f32, span: f32, top: f32, drop: f32) {
     }
     s.cube(x, top, z, span, 0.055, 0.045, PAINT);
 }
+// Only tennis has a white center restraint. Keep the conservative existing
+// net top and all collision geometry; this is an exterior cloth detail.
+fn tennis_strap(s: &mut Scene, x: f32, z: f32, top: f32) {
+    for side in [-1., 1.] {
+        let p = z + side * 0.024;
+        let mut face = [
+            vec3(x - 0.025, 0.025, p),
+            vec3(x + 0.025, 0.025, p),
+            vec3(x + 0.025, top, p),
+            vec3(x - 0.025, top, p),
+        ];
+        if side < 0. {
+            face.reverse();
+        }
+        s.face(face, c(PAINT));
+    }
+}
+
+fn tennis_marks(x: f32, z: f32) -> [Vec2; 2] {
+    // Existing baseline is a 0.078-wide painted strip centered at ±23.77/2.
+    // Add a 0.1 m mark supplying the baseline midpoint, entirely inside.
+    [-1., 1.].map(|side| pt(x, z + side * (23.77 * 0.5 - 0.039 - 0.05)))
+}
+
+fn tennis_centre_marks(s: &mut Scene, x: f32, z: f32) {
+    for p in tennis_marks(x, z) {
+        s.floor(p.x, p.y, 0.05, 0.10, 0.031, PAINT);
+    }
+}
+
 fn lamp(s: &mut Scene, x: f32, z: f32) {
     s.rod(vec3(x, 0., z), vec3(x, 7.8, z), 0.105, 0.064, 0x577375, 7);
     s.cube(x, 7.72, z, 1.04, 0.062, 0.09, BEAM);
@@ -353,6 +383,8 @@ fn tennis(s: &mut Scene) {
                 s.floor(x + k * 4.115, mid, 0.078, 23.77, 0.031, PAINT);
             }
             net(s, x, mid, 12.7, 1.02, 0.95);
+            tennis_strap(s, x, mid, 1.02);
+            tennis_centre_marks(s, x, mid);
             if j > 0 {
                 for k in [-1., 1.] {
                     lamp(s, x - PITCH * 0.5, mid + k * 9.);
@@ -648,5 +680,57 @@ mod tests {
         });
         assert_eq!(count, 9);
         assert_eq!(BASKET.len() * COURT_ROWS.len(), 12);
+    }
+}
+
+#[cfg(test)]
+mod tennis_details_tests {
+    use super::*;
+
+    #[test]
+    fn tennis_strap_is_50mm_wide_and_preserves_collision() {
+        let mut s = Scene {
+            solids: Some(Vec::new()),
+            ..Default::default()
+        };
+        tennis_strap(&mut s, 2., 3., 1.02);
+        let vertices = s
+            .parts
+            .iter()
+            .flat_map(|part| &part.vertices)
+            .collect::<Vec<_>>();
+        assert_eq!(vertices.len(), 8);
+        assert!(vertices.iter().all(|v| (v.position.x - 2.).abs() <= 0.02501
+            && v.position.y <= 1.02
+            && v.position.y >= 0.025));
+        assert!(s.solids.unwrap().is_empty());
+        assert!(s.walls.is_empty());
+    }
+    #[test]
+    fn tennis_baseline_marks_are_centered_and_inside_the_paint() {
+        let x = 12.5;
+        let z = -3.7;
+        let [a, b] = tennis_marks(x, z);
+        assert_eq!(a.x, b.x);
+        assert_eq!(a.x, x);
+        assert!(((a.y + b.y) * 0.5 - z).abs() < 1e-5);
+        for p in [a, b] {
+            let distance = (p.y - z).abs();
+            assert!((distance + 0.05 - (23.77 * 0.5 - 0.039)).abs() < 1e-5);
+        }
+        let mut scene = Scene {
+            solids: Some(Vec::new()),
+            ..Default::default()
+        };
+        tennis_centre_marks(&mut scene, x, z);
+        assert_eq!(
+            scene
+                .parts
+                .iter()
+                .map(|p| p.vertices.len() / 4)
+                .sum::<usize>(),
+            2
+        );
+        assert!(scene.solids.unwrap().is_empty());
     }
 }

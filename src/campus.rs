@@ -11,6 +11,7 @@ pub(crate) mod dividers;
 pub(crate) mod features;
 pub(crate) mod labs;
 mod landscape;
+mod map_tree;
 mod pocket;
 mod roads;
 pub(crate) mod science;
@@ -688,6 +689,6 @@ pub fn planting_map(s: &Scene, mid: Vec2, k: f32, full: bool) {
     verges::map(mid, k);
     for &(p, spread) in &s.trees {
         let q = mid + p * k;
-        draw_poly(q.x, q.y, 6, (spread * k).max(0.75), 0., c(0x5e874e));
+        map_tree::draw(q, (spread * k).max(0.75));
     }
 }
