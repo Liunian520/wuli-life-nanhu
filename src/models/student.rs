@@ -163,13 +163,32 @@ pub(super) fn trainer(s: &mut Scene, side: f32, ankle: Vec3) {
             6,
         );
     }
-    for i in 0..4 {
+    // Cross laces between successive eyelets with the same mesh budget.
+    let eyelet = |i: usize, k: f32| {
         let t = i as f32;
-        let p = point(0., -0.044 + 0.010 * t, -0.180 + 0.0205 * t);
+        point(k * 0.032, -0.044 + 0.010 * t, -0.164 + 0.0205 * t)
+    };
+    for i in 0..3 {
         for k in [-1., 1.] {
-            let eyelet = p + vec3(k * 0.032, 0., 0.016);
-            s.rod(p, eyelet, 0.004, 0.004, NAVY, 5);
+            s.rod(
+                eyelet(i, k),
+                eyelet(i + 1, -k) + Vec3::Y * 0.002,
+                0.004,
+                0.004,
+                NAVY,
+                5,
+            );
         }
+    }
+    for k in [-1., 1.] {
+        s.rod(
+            eyelet(3, k),
+            point(0., -0.006, -0.098),
+            0.004,
+            0.004,
+            NAVY,
+            5,
+        );
     }
     s.rod(
         point(0., -0.085, 0.089),

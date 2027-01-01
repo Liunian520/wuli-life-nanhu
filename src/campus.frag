@@ -504,7 +504,10 @@ void main(){
     // Mown strips follow broad patches of growth instead of uniform stripes.
     float grass=texture2D(Grain,p*vec2(.006,.009)).g-.5;
     base*=vec3(.97,1.04,.98)+vec3(.14,.055,-.06)*grass;
-    base+=.023*abs(sin(p.x*.38+grass*.9+p.y*.09))*(1.-smoothstep(60.,240.,dist));
+    // The lawn mesh includes rough open grass as well as cut areas. Break
+    // the uniform mowing pattern without inventing new surveyed boundaries.
+    float maintained=t>24.5 ? smoothstep(-.18,.22,grass) : 1.;
+    base+=.023*maintained*abs(sin(p.x*.38+grass*.9+p.y*.09))*(1.-smoothstep(60.,240.,dist));
     base*=1.+(texture2D(Grain,p*(198./512.)).r-.5)*.34*groundDetail*max(0.,1.-dist*.145);
  }else if(t>2.5 && t<3.5){
     // Dyed cycle strips share the aggregate, normals and wet response.

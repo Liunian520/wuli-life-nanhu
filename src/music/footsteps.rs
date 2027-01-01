@@ -31,6 +31,7 @@ pub(super) fn should_open(g: &Game, paused: bool) -> bool {
         || !g.motion.grounded
         || g.motion.water > 0.3
         || g.motion.climbing()
+        || g.motion.stance == Stance::Crawl
         || (g.motion.step_speed < 0.3 && g.motion.landing_intensity() <= 0.12)
     {
         return false;
@@ -65,7 +66,8 @@ pub(super) fn step(g: &Game, tracker: &mut Tracker, gain: f32) -> Option<Vec<f32
     if landed {
         tracker.contact = None;
         let level = gain.min(0.54) * landing.min(1.) * 0.62;
-        return Some(landing_sound(level));
+        let indoors = library::inside(g.p - library::CENTER);
+        return Some(landing_sound(level, indoors));
     }
     if !m.grounded {
         tracker.contact = None;
@@ -97,15 +99,19 @@ pub(super) fn step(g: &Game, tracker: &mut Tracker, gain: f32) -> Option<Vec<f32
     Some(super::recording(bytes, rate, level))
 }
 
-fn landing_sound(gain: f32) -> Vec<f32> {
+fn landing_sound(gain: f32, indoors: bool) -> Vec<f32> {
     const RATE: usize = 24_000;
     let len = RATE * 115 / 1000;
     let mut out = Vec::with_capacity(len);
     for i in 0..len {
         let t = i as f32 / RATE as f32;
         let env = (1. - t / 0.115).max(0.).powf(2.2);
-        let body = (2. * PI * 72. * t).sin() * 0.65;
-        let knock = (2. * PI * 148. * t).sin() * (1. - t / 0.035).max(0.).powf(2.);
+        // A brighter tile transient and softer outdoor contact, both
+        // original synthesis under the same bounded body envelope.
+        let body_hz = if indoors { 91. } else { 72. };
+        let knock_hz = if indoors { 205. } else { 148. };
+        let body = (2. * PI * body_hz * t).sin() * 0.65;
+        let knock = (2. * PI * knock_hz * t).sin() * (1. - t / 0.035).max(0.).powf(2.);
         out.push(if i + 1 == len {
             0.
         } else {
@@ -219,17 +225,38 @@ mod tests {
     }
 
     #[test]
+    fn crawling_never_opens_the_footstep_device() {
+        let mut g = Game::default();
+        g.motion.grounded = true;
+        g.motion.step_speed = 1.;
+        g.velocity = Vec2::X;
+        g.motion.stance = Stance::Crawl;
+        assert!(!should_open(&g, false));
+        let mut tracker = Tracker::default();
+        assert!(step(&g, &mut tracker, 0.3).is_none());
+        g.motion.stance = Stance::Stand;
+        assert!(should_open(&g, false));
+    }
+    #[test]
     fn landing_cue_is_short_bounded_and_click_free() {
-        let cue = landing_sound(0.3);
-        assert_eq!(cue.len(), 2_760);
-        assert_eq!(cue.first(), Some(&0.));
-        assert_eq!(cue.last(), Some(&0.));
-        assert!(cue.iter().all(|sample| sample.is_finite()));
-        assert!(cue.iter().any(|sample| sample.abs() > 0.03));
-        assert!(
-            cue.iter()
-                .fold(0., |peak: f32, sample| peak.max(sample.abs()))
-                < 0.4
-        );
+        assert_ne!(landing_sound(0.3, false), landing_sound(0.3, true));
+        for indoors in [false, true] {
+            let cue = landing_sound(0.3, indoors);
+            assert_eq!(cue.len(), 2_760);
+            assert_eq!(cue.first(), Some(&0.));
+            assert_eq!(cue.last(), Some(&0.));
+            assert!(cue.iter().all(|sample| sample.is_finite()));
+            assert!(cue.iter().any(|sample| sample.abs() > 0.03));
+            assert!(
+                cue.iter()
+                    .fold(0., |peak: f32, sample| peak.max(sample.abs()))
+                    < 0.4
+            );
+            assert!(
+                landing_sound(0., indoors)
+                    .iter()
+                    .all(|&sample| sample == 0.)
+            );
+        }
     }
 }

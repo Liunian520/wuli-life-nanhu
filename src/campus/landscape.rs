@@ -104,16 +104,21 @@ impl Meadow {
             let p = self.min + pt(i as f32, j as f32) * step;
             xyz(p, self.level(p) - 0.006)
         };
-        for j in 0..n.y {
-            let mut left = [vertex(0, j), vertex(0, j + 1)];
-            for i in 1..=n.x {
-                let right = [vertex(i, j), vertex(i, j + 1)];
-                let face = [left[0], left[1], right[1], right[0]];
+        // Reuse the previous row of ground samples. Adjacent faces keep
+        // identical vertices and winding, with each interior height sampled once.
+        let mut lower: Vec<_> = (0..=n.x).map(|i| vertex(i, 0)).collect();
+        let mut upper = vec![Vec3::ZERO; lower.len()];
+        for j in 1..=n.y {
+            for (i, point) in upper.iter_mut().enumerate() {
+                *point = vertex(i as i32, j);
+            }
+            for i in 1..lower.len() {
+                let face = [lower[i - 1], upper[i - 1], upper[i], lower[i]];
                 if face.iter().any(|q| q.y > -0.006) {
                     s.quad(face, c(GRASS), 25.);
                 }
-                left = right;
             }
+            std::mem::swap(&mut lower, &mut upper);
         }
     }
 }
@@ -519,6 +524,48 @@ mod tests {
             conflicts.is_empty(),
             "trees inside road or trail {conflicts:?}"
         );
+    }
+    #[test]
+    fn meadow_mesh_keeps_original_surface_and_face_winding() {
+        let m = Meadow {
+            outline: Outline::Rect,
+            min: pt(-8., -6.),
+            max: pt(8., 6.),
+            crowns: &[(0., 0., 5., 4., 0.43)],
+        };
+        let mut expected = Scene::stage();
+        let n = ((m.max - m.min) / 2.).ceil().as_ivec2();
+        let step = (m.max - m.min) / n.as_vec2();
+        let vertex = |i, j| {
+            let p = m.min + pt(i as f32, j as f32) * step;
+            xyz(p, m.level(p) - 0.006)
+        };
+        for j in 0..n.y {
+            for i in 0..n.x {
+                let face = [
+                    vertex(i, j),
+                    vertex(i, j + 1),
+                    vertex(i + 1, j + 1),
+                    vertex(i + 1, j),
+                ];
+                if face.iter().any(|q| q.y > -0.006) {
+                    expected.quad(face, c(GRASS), 25.);
+                }
+            }
+        }
+        let mut actual = Scene::stage();
+        m.draw(&mut actual);
+        assert_eq!(actual.parts.len(), expected.parts.len());
+        for (a, b) in actual.parts.iter().zip(&expected.parts) {
+            assert_eq!(a.indices, b.indices);
+            assert_eq!(a.vertices.len(), b.vertices.len());
+            for (x, y) in a.vertices.iter().zip(&b.vertices) {
+                assert_eq!(x.position, y.position);
+                assert_eq!(x.normal, y.normal);
+                assert_eq!(x.uv, y.uv);
+                assert_eq!(x.color, y.color);
+            }
+        }
     }
     #[test]
     fn paths_and_lawns_match_foot_and_wheel_contact() {
