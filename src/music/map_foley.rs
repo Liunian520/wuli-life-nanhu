@@ -1,6 +1,30 @@
 //! Original, non-musical paper fold foley, synthesized without samples or I/O.
 use super::RATE;
 
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_PAPER: usize = 4;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn prune_paper(sinks: &mut Vec<rodio::Sink>) {
+    sinks.retain(|sink| !sink.empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn push_paper(sinks: &mut Vec<rodio::Sink>, sink: rodio::Sink) {
+    prune_paper(sinks);
+    if sinks.len() >= MAX_PAPER {
+        sinks.remove(0).stop();
+    }
+    sinks.push(sink);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn stop_paper(sinks: &mut Vec<rodio::Sink>) {
+    for sink in sinks.drain(..) {
+        sink.stop();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fold {
     Open,
@@ -55,6 +79,43 @@ pub(super) fn samples(fold: Fold, gain: f32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn paper_sinks_are_bounded_and_do_not_stop_an_unrelated_sink() {
+        let mut paper = Vec::new();
+        let mut queues = Vec::new();
+        for _ in 0..9 {
+            let (sink, queue) = rodio::Sink::new_idle();
+            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, vec![0.; 2400]));
+            push_paper(&mut paper, sink);
+            queues.push(queue);
+            assert!(paper.len() <= MAX_PAPER);
+        }
+        assert_eq!(paper.len(), MAX_PAPER);
+        let (other, _queue) = rodio::Sink::new_idle();
+        other.append(rodio::buffer::SamplesBuffer::new(1, RATE, vec![0.; 2400]));
+        stop_paper(&mut paper);
+        assert!(paper.is_empty() && !other.empty());
+        drop(queues);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn paper_natural_end_is_pruned_without_opening_audio_device() {
+        let (sink, mut queue) = rodio::Sink::new_idle();
+        sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, vec![0.; 2]));
+        let mut paper = Vec::new();
+        push_paper(&mut paper, sink);
+        for _ in 0..100 {
+            let _ = queue.next();
+            prune_paper(&mut paper);
+            if paper.is_empty() {
+                break;
+            }
+        }
+        assert!(paper.is_empty());
+    }
 
     #[test]
     fn map_edges_only_sound_once_during_normal_roaming() {

@@ -39,13 +39,23 @@
     source.disconnect?.();
     level.disconnect?.();
   }
+  // These banks own only the ordinary paper and roaming PCM sources.
+  // Natural completion and forced retirement both release their own node.
+  const paperSources = new Set();
   const roamingSources = new Set();
-  function stopRoamingFoley() {
-    for (const source of roamingSources) {
+  function releaseOrdinary(bank, source, stop) {
+    if (!bank.delete(source)) return;
+    source.onended = null;
+    if (stop) {
       try { source.stop(); } catch { /* The source may have ended already. */ }
     }
-    roamingSources.clear();
+    try { source.disconnect?.(); } catch { /* Already disconnected. */ }
   }
+  function stopOrdinary(bank) {
+    for (const source of bank) releaseOrdinary(bank, source, true);
+  }
+  function stopPaperFoley() { stopOrdinary(paperSources); }
+  function stopRoamingFoley() { stopOrdinary(roamingSources); }
   function stopMotor() {
     motor?.source.stop();
     motor = undefined;
@@ -150,6 +160,7 @@
     mode = -1;
     resumeLock = false;
     pauseSong();
+    stopPaperFoley();
     leave();
     touch?.mode(-1);
     document.getElementById('stage').inert = true;
@@ -160,12 +171,12 @@
     reload.onclick = () => location.reload();
     reload.focus({preventScroll:true});
   }, {once:true});
-  window.addEventListener('blur', () => { pauseSong(); leave(); });
-  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopRoamingFoley(); stopAmbient(); });
+  window.addEventListener('blur', () => { pauseSong(); stopPaperFoley(); leave(); });
+  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopPaperFoley(); stopRoamingFoley(); stopAmbient(); });
   // Keep the gesture, but re-anchor in the new viewport on the next move.
   window.addEventListener('resize', resetMotion);
   document.addEventListener('visibilitychange', () => {
-    if(document.hidden) { pauseSong(); leave(); }
+    if(document.hidden) { pauseSong(); stopPaperFoley(); leave(); }
     saveVisibility?.();
   });
   document.addEventListener('pointerlockerror', () => fallback(serial));
@@ -727,11 +738,18 @@
       env.nanhu_map_fold = (ptr, count, rate) => {
         if ((mode !== 1 && mode !== 2 && mode !== 3) || !active() ||
             effects?.state !== 'running' || rate !== 24000 ||
-            (count !== 2400 && count !== 3360)) return;
+            (count !== 2400 && count !== 3360) || !Number.isInteger(ptr) ||
+            ptr < 0 || ptr % 4 !== 0 || ptr + count * 4 > wasm_memory.buffer.byteLength) return;
+        if (paperSources.size >= 4) {
+          releaseOrdinary(paperSources, paperSources.values().next().value, true);
+        }
         const paper = sound(ptr, count, rate);
         paper.connect(effects.destination);
-        paper.start();
+        paper.onended = () => releaseOrdinary(paperSources, paper, false);
+        paperSources.add(paper);
+        try { paper.start(); } catch { releaseOrdinary(paperSources, paper, false); }
       };
+      env.nanhu_map_silence = () => stopPaperFoley();
       // Ordinary roaming one-shots must stop when paused, hidden or muted;
       // this adapter does not broaden either gameplay thump or map paper modes.
       const roamingLengths = new Set([2400,2880,3000,3240,3600,3720,4320,6000,7200]);
@@ -740,15 +758,13 @@
             rate !== 24000 || !roamingLengths.has(count) || !Number.isInteger(ptr) ||
             ptr < 0 || ptr % 4 !== 0 || ptr + count * 4 > wasm_memory.buffer.byteLength) return;
         if (roamingSources.size >= 4) {
-          const oldest = roamingSources.values().next().value;
-          roamingSources.delete(oldest);
-          try { oldest.stop(); } catch { /* Already ended. */ }
+          releaseOrdinary(roamingSources, roamingSources.values().next().value, true);
         }
         const source = sound(ptr,count,rate);
         source.connect(effects.destination);
-        source.onended = () => roamingSources.delete(source);
+        source.onended = () => releaseOrdinary(roamingSources, source, false);
         roamingSources.add(source);
-        source.start();
+        try { source.start(); } catch { releaseOrdinary(roamingSources, source, false); }
       };
       env.nanhu_roaming_silence = () => stopRoamingFoley();
       // Separate single-source natural ambience. Do not admit extra modes or
@@ -844,6 +860,9 @@
         // Focusing an inactive frame here steals focus and re-enters WASM
         // through its window focus callback while the game is borrowing it.
         if (mode === 5 && active() && !screen.closest?.("[inert]")) screen.focus({preventScroll:true});
+        // Opening/closing the ordinary map still allows its fold sound.
+        // Other UI/paused modes retire only the paper bank, not other audio.
+        if (mode !== 1 && mode !== 2 && mode !== 3) stopPaperFoley();
         if (mode !== 1) leave();
         else {
           // Rust confirms the end of construction after the descent. Enter

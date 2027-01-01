@@ -1,0 +1,18 @@
+# Ordinary paper and roaming PCM source lifetimes
+
+Five independent ordinary audio bridge problems were reproduced against the same public cumulative controls/music source:
+
+1. Invalid map PCM pointer values can throw three RangeErrors. The paper bridge now validates integer/aligned/bounded pointers before constructing the Float32Array; existing rate, allowed clip lengths and permitted screen modes are unchanged.
+2. Rapid paper-fold source construction was unbounded. The paper bank now keeps at most four active sources on Windows and Web; a new source retires the oldest if needed, without using the existing roaming bank or detached general PCM path.
+3. Already-started ordinary paper audio continued after pause/focus loss. A dedicated stop path retires only the paper bank on actual Rust mute, pause, nonordinary/focus suppression and Web blur/hidden/pagehide/non-map menu/renderer loss. Ordinary map opening/closing in modes 1/2/3 still permits the unchanged source to finish normally. Suppressed transitions are consumed by the original map tracker, with no replay.
+4. Naturally completed map-paper nodes did not disconnect explicitly. Each paper source now releases its own node exactly once on ending, and native finished paper sinks are pruned. Forced retirement removes ownership first, so a delayed ended callback cannot release it twice.
+5. Ordinary roaming nodes similarly had no explicit disconnect on natural end, replacement or dedicated silence. The existing four-source cap, permitted lengths/modes, PCM, triggers and silence behavior remain; only owned nodes are disconnected at termination.
+
+The shared motor, background music, ambient bank, footsteps, other mode audio, controls/pointer-lock behavior, rewards, UI action and recorded assets are unchanged. The noise source and sample/gain calculations are unchanged. This is explicit node/sink ownership and deterministic cleanup, not measured long-term memory or FPS improvement.
+
+Regression:
+- Existing `node tools/test_controls.cjs` plus new invalid pointer / four-active stress / map transition / pause / blur / natural and forced release / own-source isolation checks.
+- Native `map_foley` tests use idle rodio sinks without an audio output device, including fixed ownership and natural pruning.
+- `node tools/test_web_paper_audio_fixture.cjs web/controls.js output/paper-fixture --expect-fixed` uses actual browser AudioContext but intentionally synthetic bridge calls and original low-level noise, no WebGL/game state or recorded audio. Old public source gave 3 bad-pointer throws, 12 active stress nodes, zero paper stops/explicit disconnect after synthetic blur, no paper/roam natural disconnect and no roam stop disconnect. Candidate gives 0 throws/invalid start, four active (8 retired) before blur, all 12 stopped/disconnected after, normal map transition ends without forced stop but disconnects, natural/forced roaming disconnects, and paper silence leaves the independently playing roaming source untouched.
+- `node tools/test_web_paper_audio_ui.cjs web output/paper-ui --expect-fixed` uses the existing ordinary visible UI, not synthetic game state. Same original archived WebAssembly with candidate JS verified actual keyboard/touch map open/close and photo PCM; old normal clip ended without explicit disconnect, candidate ends with disconnect, synthetic blur after actual map source start stops the source. The full new WASM/native map-mute route is a separate integration test. Synthetic blur is not a claim of genuine physical focus loss.
+- Both browser tests use fresh profiles, disallow media/external requests and mute browser output. They inspect actual PCM scheduling/graph operations, not listening quality.

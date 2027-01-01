@@ -69,6 +69,7 @@ struct Output {
     sink: rodio::Sink,
     active_track: u8,
     motor: Option<rodio::Sink>,
+    paper: Vec<rodio::Sink>,
     roaming: Vec<rodio::Sink>,
     ambient: Option<rodio::Sink>,
     handle: rodio::OutputStreamHandle,
@@ -95,6 +96,7 @@ impl Output {
         }
         Some(Self {
             motor: rodio::Sink::try_new(&handle).ok(),
+            paper: Vec::new(),
             roaming: Vec::new(),
             ambient: None,
             handle,
@@ -152,8 +154,18 @@ impl Output {
     fn thump(&self, samples: Vec<f32>) {
         self.play_pcm(samples, RATE);
     }
-    fn map_fold(&self, samples: Vec<f32>) {
-        self.play_pcm(samples, RATE);
+    fn map_fold(&mut self, samples: Vec<f32>) {
+        if let Ok(sink) = rodio::Sink::try_new(&self.handle) {
+            sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, samples));
+            map_foley::push_paper(&mut self.paper, sink);
+        }
+    }
+    fn stop_map_fold(&mut self) {
+        map_foley::stop_paper(&mut self.paper);
+    }
+    fn paper_active(&mut self) -> bool {
+        map_foley::prune_paper(&mut self.paper);
+        !self.paper.is_empty()
     }
     // Dedicated one-shots allow immediate mute/pause without disturbing the
     // motor, existing footsteps or background track. Bound polyphony.
@@ -216,6 +228,7 @@ unsafe extern "C" {
     fn nanhu_music(gain: f32, enabled: i32, track: i32) -> i32;
     fn nanhu_thump(data: *const f32, count: usize, rate: u32);
     fn nanhu_map_fold(data: *const f32, count: usize, rate: u32);
+    fn nanhu_map_silence();
     fn nanhu_roaming_foley(data: *const f32, count: usize, rate: u32);
     fn nanhu_roaming_silence();
     fn nanhu_ambient_play(data: *const f32, count: usize, rate: u32, gain: f32);
@@ -247,10 +260,17 @@ impl Output {
     fn thump(&self, samples: Vec<f32>) {
         self.play_pcm(samples, RATE);
     }
-    fn map_fold(&self, samples: Vec<f32>) {
+    fn map_fold(&mut self, samples: Vec<f32>) {
         // Navigation is allowed in map/directory UI; the normal thump
         // adapter deliberately continues to reject those screen modes.
         unsafe { nanhu_map_fold(samples.as_ptr(), samples.len(), RATE) }
+    }
+    fn stop_map_fold(&mut self) {
+        unsafe { nanhu_map_silence() }
+    }
+    fn paper_active(&mut self) -> bool {
+        // The browser retires each finished source through its own ended event.
+        true
     }
     fn play_roaming(&mut self, samples: Vec<f32>) {
         // Web copies the samples synchronously and owns the stoppable source.
@@ -559,6 +579,7 @@ pub struct Music {
     life_foley: life_foley::Tracker,
     ambient: ambient::Tracker,
     roaming_playing: bool,
+    paper_playing: bool,
 }
 impl Music {
     pub fn new(scripted: bool) -> Self {
@@ -577,6 +598,7 @@ impl Music {
             life_foley: life_foley::Tracker::default(),
             ambient: ambient::Tracker::default(),
             roaming_playing: false,
+            paper_playing: false,
             tried_output: scripted || has_track,
             mix: Mix::default(),
             track: 0,
@@ -590,11 +612,20 @@ impl Music {
         self.mix.volume = volume.clamp(1, LIMIT);
         self.mix.muted = muted;
         if muted {
+            self.stop_map_fold();
             self.stop_roaming();
             self.ambient.clear();
             if let Some(output) = &mut self.output {
                 output.stop_ambient();
             }
+        }
+    }
+    fn stop_map_fold(&mut self) {
+        if self.paper_playing {
+            if let Some(output) = &mut self.output {
+                output.stop_map_fold();
+            }
+            self.paper_playing = false;
         }
     }
     fn stop_roaming(&mut self) {
@@ -668,11 +699,16 @@ impl Music {
             self.mix.adjust(delta);
         }
         self.mix.step(get_frame_time(), paused, g.map);
-        let map_fold = self.map_foley.observe(
-            g.map,
-            matches!(g.mode, PlayMode::Sightseeing | PlayMode::Daily),
-            !paused && !self.mix.muted,
-        );
+        let ordinary_map = matches!(g.mode, PlayMode::Sightseeing | PlayMode::Daily);
+        let map_audible = ordinary_map && !paused && !self.mix.muted && controls::focused();
+        let map_fold = self.map_foley.observe(g.map, ordinary_map, map_audible);
+        if !map_audible {
+            self.stop_map_fold();
+        } else if self.paper_playing
+            && let Some(output) = &mut self.output
+        {
+            self.paper_playing = output.paper_active();
+        }
         let roaming_audible = roaming_foley::roaming(g)
             && !paused
             && !self.mix.muted
@@ -752,6 +788,7 @@ impl Music {
                 // Paper foley follows the master volume, not the background
                 // track's map ducking; observe() already excludes muted/paused.
                 output.map_fold(map_foley::samples(fold, self.mix.volume as f32 * 0.012));
+                self.paper_playing = true;
             }
             if environment.stop {
                 output.stop_ambient();

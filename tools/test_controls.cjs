@@ -63,7 +63,7 @@ window.AudioContext=class {
   createBufferSource(){return {
     playbackRate:param(),connect(node){this.node=node;},
     start(){if(this.loop) motors.push(this); else {hits.push(this.buffer.data);hitSources.push(this);}},
-    stop(){this.stopped=true;}
+    stop(){this.stopped=true;},disconnect(){this.disconnectCount=(this.disconnectCount||0)+1;}
   };}
 };
 const data=new Map();
@@ -521,3 +521,54 @@ audioContext.state='running';
 const pageAmbient=ambientFresh();window.send('pagehide');
 assert.equal(pageAmbient.stopped,true);
 console.log('Passed: non-musical ambient lengths, single source, gain ramp, separate action foley, focus, map and event shutdown');
+
+// Ordinary paper ownership: map transitions are valid, but a true pause,
+// mute or blur retires the paper bank without stopping unrelated clips.
+env.nanhu_mode(1);
+env.nanhu_map_silence();
+const paperBefore=hitSources.length;
+for(const ptr of [-4,3,wasm_memory.buffer.byteLength-4]){
+  assert.doesNotThrow(()=>env.nanhu_map_fold(ptr,3360,24000));
+}
+assert.equal(hitSources.length,paperBefore);
+env.nanhu_mode(2);
+env.nanhu_map_fold(4,3360,24000);
+const paperNatural=hitSources.at(-1);
+env.nanhu_mode(3);env.nanhu_mode(1);
+assert(!paperNatural.stopped);
+paperNatural.onended();
+assert.equal(paperNatural.disconnectCount,1);
+assert(!paperNatural.stopped);
+for(let i=0;i<12;i++)env.nanhu_map_fold(4,3360,24000);
+const paperBurst=hitSources.slice(-12);
+assert(paperBurst.slice(0,8).every(s=>s.stopped&&s.disconnectCount===1));
+assert(paperBurst.slice(8).every(s=>!s.stopped&&!s.disconnectCount));
+const lateEnded=paperBurst.at(-1).onended;
+window.send('blur');
+assert(paperBurst.every(s=>s.stopped&&s.disconnectCount===1));
+lateEnded();
+assert.equal(paperBurst.at(-1).disconnectCount,1);
+env.nanhu_mode(1);
+env.nanhu_map_fold(4,2400,24000);
+const paperPaused=hitSources.at(-1);
+env.nanhu_mode(5);
+assert(paperPaused.stopped&&paperPaused.disconnectCount===1);
+env.nanhu_mode(1);
+env.nanhu_roaming_foley(4,4320,24000);
+const otherOrdinary=hitSources.at(-1);
+env.nanhu_map_fold(4,3360,24000);
+const ownPaper=hitSources.at(-1);
+env.nanhu_map_silence();
+assert(ownPaper.stopped&&ownPaper.disconnectCount===1);
+assert(!otherOrdinary.stopped&&!otherOrdinary.disconnectCount);
+env.nanhu_roaming_silence();
+assert(otherOrdinary.stopped&&otherOrdinary.disconnectCount===1);
+env.nanhu_roaming_foley(4,2880,24000);
+const roamNatural=hitSources.at(-1);
+roamNatural.onended();
+assert(!roamNatural.stopped&&roamNatural.disconnectCount===1);
+for(let i=0;i<5;i++)env.nanhu_roaming_foley(4,2880,24000);
+const roamBurst=hitSources.slice(-5);
+env.nanhu_roaming_silence();
+assert(roamBurst.every(s=>s.stopped&&s.disconnectCount===1));
+console.log('Passed: ordinary paper bounds, four active sources, terminal release, pause/blur and independently retired roaming nodes');
