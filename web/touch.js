@@ -50,8 +50,32 @@
     return scale;
   }
 
+  // Measure only completed, consecutive frame intervals at the same target cap.
+  // A real timestamp of zero is valid; pause and cap changes start a fresh window.
+  function frameWindow(previous, now, target, scale, eligible = true) {
+    if (!eligible || !Number.isFinite(now) || !Number.isFinite(target) || target <= 0 || target >= 50) {
+      return {window:null, scale};
+    }
+    const fresh = {start:now,last:now,target,intervals:0};
+    if (!previous || now <= previous.last || now - previous.last > 350 || target !== previous.target) {
+      return {window:fresh, scale};
+    }
+    const intervals = previous.intervals + 1;
+    const elapsed = now - previous.start;
+    if (elapsed < 1800) return {window:{...previous,last:now,intervals},scale};
+    const mean = elapsed / intervals;
+    return {window:fresh,scale:sampleScale(scale,mean,target),mean};
+  }
+
+  function backingRatio(width,height,dpr,scale) {
+    if (![width,height,dpr,scale].every(v=>Number.isFinite(v) && v>0)) return null;
+    // Preserve existing quality limits and minimum one CSS pixel per sample.
+    const limit = Math.min(dpr,2,720/height,1560/width);
+    return Math.max(1,limit*scale);
+  }
+
   if (typeof document === 'undefined') {
-    module.exports = {position, viewport, movement, raidState, resultState, sampleScale};
+    module.exports = {position, viewport, movement, raidState, resultState, sampleScale,frameWindow,backingRatio};
     return;
   }
 
@@ -214,44 +238,48 @@
     clearLook?.();
     showExtras(false);
   }
-  let scale = 1, since = 0, frames = 0, lastFrame = 0;
+  let scale = 1, timing = null;
+  let fittedRatio = null, lastDpr = null, fitValid = false;
+  function resetTiming() { timing = null; }
   function trackFrame(now, target) {
-    if (!enabled || mode !== 1 || document.hidden || target >= 50) return;
-    if (!since || now - lastFrame > 350) { since = now; frames = 0; }
-    lastFrame = now;
-    if (now - since < 1800) { frames++; return; }
-    const next = sampleScale(scale, (now - since) / Math.max(1, frames), target);
-    since = now;
-    frames = 1;
-    if (next !== scale) {
-      scale = next;
-      fitCanvas();
-      // Only update the backing buffer. A synthetic viewport resize would
-      // cancel the joystick and other fingers currently on the screen.
-      window.onresize?.();
+    const eligible = enabled && mode === 1 && !document.hidden && document.hasFocus();
+    const step = frameWindow(timing, now, target, scale, eligible);
+    timing = step.window;
+    if (step.scale !== scale || (eligible && !fitValid)) {
+      scale = step.scale;
+      // Only resize the backing buffer if resolution actually changes. Do not
+      // dispatch a viewport resize that could cancel a finger on the stick.
+      if (fitCanvas()) window.onresize?.();
     }
   }
   function resizePad() {
     if (!enabled) return;
     const next = viewport(window.visualViewport, innerWidth, innerHeight);
-    if (!next.height) return;
+    if (!next.width || !next.height) return;
     const resize = !view || next.width !== view.width || next.height !== view.height ||
       next.rotated !== view.rotated;
+    const dprChanged = devicePixelRatio !== lastDpr;
+    lastDpr = devicePixelRatio;
     view = next;
     Object.assign(stage.style, {left:view.x+'px',top:view.y+'px',width:view.width+'px',
       height:view.height+'px',transform:'scale('+(1/view.scale)+') rotate('+(view.rotated?90:0)+'deg)'});
-    if (!resize) return;
-    cancel();
-    since = 0;
-    fitCanvas();
-    if (mode >= 0) window.onresize?.();
+    if (!resize && !dprChanged && fitValid) return;
+    // A pure DPR change is not a touch coordinate change; keep held fingers.
+    if (resize) cancel();
+    resetTiming();
+    const changed = fitCanvas();
+    if (mode >= 0 && changed !== null && (resize || changed)) window.onresize?.();
   }
   function fitCanvas() {
-    const limit = Math.min(devicePixelRatio, 2, 720 / stage.clientHeight, 1560 / stage.clientWidth);
-    const ratio = Math.max(1, limit * (mode === 1 ? scale : 1));
+    const ratio = backingRatio(stage.clientWidth,stage.clientHeight,devicePixelRatio,mode===1?scale:1);
+    fitValid = ratio !== null;
+    if (!fitValid) return null; // The stage may temporarily have no layout.
+    if (ratio === fittedRatio) return false;
+    fittedRatio = ratio;
     canvas.style.width = (100 * ratio) + '%';
     canvas.style.height = (100 * ratio) + '%';
     canvas.style.transform = 'scale(' + (1 / ratio) + ')';
+    return true;
   }
   function enable() {
     if (enabled) return;
@@ -359,8 +387,11 @@
   for (const type of ['pointerup','pointercancel','lostpointercapture']) {
     window.addEventListener(type, e => release(e.pointerId, type === 'pointerup'), true);
   }
-  for (const type of ['blur','pagehide']) window.addEventListener(type, cancel);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
+  for (const type of ['blur','pagehide']) window.addEventListener(type, () => { resetTiming(); cancel(); });
+  document.addEventListener('visibilitychange', () => {
+    resetTiming();
+    if (document.hidden) cancel();
+  });
   window.addEventListener('resize', resizePad);
   window.addEventListener('pageshow', resizePad);
   document.addEventListener('fullscreenchange', resizePad);
@@ -393,10 +424,10 @@
       pad.hidden = !enabled || mode < 1;
       closeGuide(false);
       // Avoid re-entering Rust input callbacks while it is changing scene.
-      since = 0;
+      resetTiming();
       if (enabled) queueMicrotask(() => {
         cancel();
-        if (scale !== 1) { fitCanvas(); window.onresize?.(); }
+        if (fitCanvas()) window.onresize?.();
       });
     },
     soloItem(item) { soloItem = item; itemChanged = true; },
