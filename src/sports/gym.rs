@@ -15,16 +15,24 @@ fn point(i: usize, r: f32, y: f32) -> Vec3 {
     xyz(CENTER + dir(TAU * i as f32 / PANELS as f32) * r, y)
 }
 
+fn shell_ring(r: f32, y: f32) -> [Vec3; PANELS + 1] {
+    std::array::from_fn(|i| point(i, r, y))
+}
+
 // A meridian section, swept in order. Each panel has its own sashes instead
 // of screen-space stripes sliding across the curvature as the camera moves.
 fn shell(s: &mut Scene, profile: &[(f32, f32)], color: u32, kind: f32) {
-    for pair in profile.windows(2) {
-        let [(r, y), (r2, y2)] = [pair[0], pair[1]];
+    if profile.len() < 2 {
+        return;
+    }
+    let mut lower = shell_ring(profile[0].0, profile[0].1);
+    for &(r, y) in &profile[1..] {
+        let upper = shell_ring(r, y);
         for i in 0..PANELS {
-            let p = point(i, r, y);
-            let q = point(i + 1, r, y);
-            let a = point(i, r2, y2);
-            let b = point(i + 1, r2, y2);
+            let p = lower[i];
+            let q = lower[i + 1];
+            let a = upper[i];
+            let b = upper[i + 1];
             let normal = (a - p).cross(q - p).normalize_or_zero();
             let light = 0.85 + 0.15 * normal.dot(vec3(-0.61, 0.75, 0.24));
             let tint = if color == CHAMPAGNE_ALT {
@@ -34,6 +42,7 @@ fn shell(s: &mut Scene, profile: &[(f32, f32)], color: u32, kind: f32) {
             };
             s.quad([p, q, b, a], shade(color, light * tint), kind);
         }
+        lower = upper;
     }
 }
 
@@ -361,5 +370,51 @@ pub(super) fn map(mid: Vec2, k: f32) {
     draw_rectangle(start.x, start.y, 111.5 * k, (554. - FOOT) * k, c(0xdecfb9));
     for (r, col) in [(44.2, 0x4d777f), (RIM, 0xc9ad87), (5.7, 0x977556)] {
         draw_circle(p.x, p.y, r * k, c(col));
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+
+    #[test]
+    fn swept_shell_cache_preserves_full_vertex_and_index_output() {
+        let mut old = Scene::stage();
+        let mut new = Scene::stage();
+        let profile = [(3.2, 0.4), (4.1, 0.9), (2.7, 1.2)];
+        for pair in profile.windows(2) {
+            let [(r, y), (r2, y2)] = [pair[0], pair[1]];
+            for i in 0..PANELS {
+                let (p, q, a, b) = (
+                    point(i, r, y),
+                    point(i + 1, r, y),
+                    point(i, r2, y2),
+                    point(i + 1, r2, y2),
+                );
+                let normal = (a - p).cross(q - p).normalize_or_zero();
+                let light = 0.85 + 0.15 * normal.dot(vec3(-0.61, 0.75, 0.24));
+                let tint = 1. + 0.009 * ((i * 23 % 9) as f32 - 4.);
+                old.quad([p, q, b, a], shade(CHAMPAGNE_ALT, light * tint), 0.);
+            }
+        }
+        shell(&mut new, &profile, CHAMPAGNE_ALT, 0.);
+        assert_eq!(old.parts.len(), new.parts.len());
+        for (a, b) in old.parts.iter().zip(&new.parts) {
+            assert_eq!(a.indices, b.indices);
+            assert_eq!(a.vertices.len(), b.vertices.len());
+            for (u, v) in a.vertices.iter().zip(&b.vertices) {
+                assert_eq!(
+                    (u.position, u.uv, u.normal, u.color),
+                    (v.position, v.uv, v.normal, v.color)
+                );
+            }
+        }
+        assert_eq!(
+            (
+                (profile.len() - 1) * PANELS * 4,
+                profile.len() * shell_ring(1., 0.).len()
+            ),
+            (1152, 435)
+        );
     }
 }

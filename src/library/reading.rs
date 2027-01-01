@@ -52,9 +52,9 @@ fn panel(s: &mut Scene, a: Vec3, b: Vec3, h: f32, color: u32) {
     s.face([a, b, b + up, a + up], c(color));
 }
 
-// Only the spines are exposed. One quad per book, with collision handled
-// by the shelf rather than by each individual volume.
-fn books(s: &mut Scene, a: Vec3, b: Vec3, count: usize, rng: &mut light::Seed) {
+// Only the spines are exposed. One quad per book except sparse banded spines,
+// with collision handled by the shelf rather than by individual volumes.
+fn books(s: &mut Scene, a: Vec3, b: Vec3, count: usize, rng: &mut light::Seed, foil: bool) {
     let step = (b - a) / count as f32;
     let mut at = a;
     let mut ink = 0;
@@ -67,7 +67,19 @@ fn books(s: &mut Scene, a: Vec3, b: Vec3, count: usize, rng: &mut light::Seed) {
         if i == 0 || rng.unit() > 0.26 {
             ink = SPINES[(rng.unit() * SPINES.len() as f32) as usize];
         }
-        panel(s, at, next - step * 0.05, 0.218 + rng.unit() * 0.113, ink);
+        let end = next - step * 0.05;
+        let height = 0.218 + rng.unit() * 0.113;
+        // Sparse foil band: split the original plane rather than overlap it.
+        // Keep RNG order and book silhouette unchanged.
+        if foil && i % 11 == 4 {
+            panel(s, at, end, 0.025, ink);
+            let lo = Vec3::Y * 0.025;
+            panel(s, at + lo, end + lo, 0.012, 0xc4aa79);
+            let hi = Vec3::Y * 0.037;
+            panel(s, at + hi, end + hi, height - 0.037, ink);
+        } else {
+            panel(s, at, end, height, ink);
+        }
         at = next;
     }
 }
@@ -90,7 +102,14 @@ pub(super) fn stack(s: &mut Scene, x: f32, z: f32, rng: &mut light::Seed) {
             if row < 5 {
                 for bay in -2..=2 {
                     let mid = bay as f32 * 1.04;
-                    books(s, edge(mid - 0.49, 0.323), edge(mid + 0.49, 0.323), 13, rng);
+                    books(
+                        s,
+                        edge(mid - 0.49, 0.323),
+                        edge(mid + 0.49, 0.323),
+                        13,
+                        rng,
+                        row == 2,
+                    );
                 }
             }
         }
@@ -142,7 +161,7 @@ fn tower(s: &mut Scene, x: f32, rng: &mut light::Seed) {
         s.oval(x, y, 0., 1.12, 1.12, MAPLE);
         let point = |i: i32| at(y) + xyz(dir(i as f32 * TAU / 24.), 0.) * 1.045;
         for i in 0..24 {
-            books(s, point(i), point(i + 1), 4, rng);
+            books(s, point(i), point(i + 1), 4, rng, false);
         }
     }
     // Veneer panels above the book band, with a recessed luminous reveal.
@@ -201,26 +220,57 @@ pub(super) fn table(s: &mut Scene, x: f32, z: f32, side: f32) {
             s.face([u, v, v + width, u + width], c(0x746b5a));
         }
     }
+    notebook_binding(s, p, z);
     if (z.abs() - 21.).abs() < 0.1 || (x.abs() > 30. && z.abs() < 12.) {
         laptop(s, x - side * 1.47, z, side);
     }
+}
+
+// Binding and ribbon follow the slope of the original notebook leaves.
+fn notebook_binding(s: &mut Scene, x: f32, z: f32) {
+    s.floor(x, z + 0.3085, 0.012, 0.235, 0.848, 0x8d7050);
+    let page = |u: f32, v: f32| vec3(x + u, 0.849 + u * (0.019 / 0.177), z + v);
+    s.face(
+        [
+            page(0.043, 0.334),
+            page(0.059, 0.334),
+            page(0.059, 0.423),
+            page(0.043, 0.423),
+        ],
+        c(0xb85243),
+    );
+}
+
+fn laptop_keyboard(s: &mut Scene, x: f32, hinge: f32, k: f32) {
+    // Flat grouped silhouettes and a space bar rather than individual solid keys.
+    for j in 0..4 {
+        for u in [-0.1425, -0.0475, 0.0475, 0.1425] {
+            s.floor(
+                x + u,
+                hinge + k * (0.031 + j as f32 * 0.031),
+                0.086,
+                0.022,
+                0.808,
+                FRAME,
+            );
+        }
+    }
+    for (u, width) in [(-0.148, 0.076), (0., 0.198), (0.148, 0.076)] {
+        s.floor(x + u, hinge + k * 0.155, width, 0.022, 0.808, FRAME);
+    }
+}
+
+fn laptop_trackpad(s: &mut Scene, x: f32, hinge: f32, k: f32) {
+    s.floor(x, hinge + k * 0.216, 0.136, 0.073, 0.808, FRAME);
+    s.floor(x, hinge + k * 0.216, 0.128, 0.065, 0.809, 0x596876);
 }
 
 fn laptop(s: &mut Scene, x: f32, z: f32, k: f32) {
     // Flat keys and screen details stay inside the table footprint.
     let hinge = z + k * 0.13;
     s.floor(x, hinge + k * 0.135, 0.42, 0.27, 0.804, 0x8a9599);
-    for j in 0..5 {
-        s.floor(
-            x,
-            hinge + k * (0.031 + j as f32 * 0.031),
-            0.38,
-            0.022,
-            0.808,
-            FRAME,
-        );
-    }
-    s.floor(x, hinge + k * 0.216, 0.136, 0.073, 0.808, 0x596876);
+    laptop_keyboard(s, x, hinge, k);
+    laptop_trackpad(s, x, hinge, k);
     s.cube(x, 0.931, hinge, 0.42, 0.254, 0.026, FRAME);
     let at = |u, v, d| vec3(x + u, 0.931 + v, hinge + d * k);
     panel(
@@ -247,6 +297,7 @@ fn laptop(s: &mut Scene, x: f32, z: f32, k: f32) {
 fn chair(s: &mut Scene, x: f32, z: f32, back: f32) {
     s.cube(x, 0.455, z, 0.49, 0.055, 0.456, MAPLE);
     s.cube(x, 0.823, z + back * 0.229, 0.497, 0.229, 0.05, MAPLE);
+    chair_back_trim(s, x, z, back);
     for k in [-1., 1.] {
         for end in [-1., 1.] {
             let foot = vec3(x + k * 0.215, 0.025, z + end * 0.202);
@@ -266,9 +317,127 @@ fn chair(s: &mut Scene, x: f32, z: f32, back: f32) {
     }
 }
 
+// Two narrow veneer seams, just above the existing outer face.
+fn chair_back_trim(s: &mut Scene, x: f32, z: f32, back: f32) {
+    let edge = z + back * 0.255;
+    for (height, half_width, tint) in [(0.765, 0.208, 0xbc905c), (0.858, 0.185, 0xf0cf9c)] {
+        let point = |u| vec3(x + u, height, edge);
+        panel(s, point(-half_width), point(half_width), 0.008, tint);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quads(s: &Scene) -> usize {
+        s.parts.iter().map(|m| m.indices.len() / 6).sum()
+    }
+
+    fn decorative(s: &Scene, count: usize) {
+        assert_eq!(quads(s), count);
+        assert!(s.solids.as_ref().is_none_or(Vec::is_empty));
+        assert!(s.walls.is_empty());
+        assert!(
+            s.parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| v.position.is_finite() && v.normal.is_finite())
+        );
+    }
+
+    #[test]
+    fn book_foil_band_preserves_rng_and_sparse_quad_budget() {
+        let mut scene = Scene::stage();
+        let mut rng = light::Seed(850);
+        let mut legacy = light::Seed(850);
+        for i in 0..13 {
+            if i + 1 != 13 {
+                legacy.signed();
+            }
+            if i == 0 || legacy.unit() > 0.26 {
+                legacy.unit();
+            }
+            legacy.unit();
+        }
+        books(&mut scene, Vec3::ZERO, Vec3::X, 13, &mut rng, true);
+        assert_eq!(rng.0, legacy.0);
+        decorative(&scene, 15);
+        assert!(scene.parts.iter().flat_map(|m| &m.vertices).all(|v| {
+            (0. ..=1.).contains(&v.position.x)
+                && (0. ..=0.3311).contains(&v.position.y)
+                && v.position.z == 0.
+        }));
+    }
+
+    #[test]
+    fn notebook_binding_and_ribbon_are_two_leaf_local_faces() {
+        let mut scene = Scene::stage();
+        notebook_binding(&mut scene, 0., 0.);
+        decorative(&scene, 2);
+        assert!(
+            scene
+                .parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| v.position.x.abs() < 0.177
+                    && (0.19..0.428).contains(&v.position.z)
+                    && v.position.y <= 0.865)
+        );
+    }
+
+    #[test]
+    fn laptop_grouped_keys_stay_inside_both_deck_orientations() {
+        for k in [-1., 1.] {
+            let mut scene = Scene::stage();
+            laptop_keyboard(&mut scene, 0., 0., k);
+            decorative(&scene, 19);
+            assert!(scene.parts.iter().flat_map(|m| &m.vertices).all(|v| v.position.x.abs() < 0.19 && (0. ..0.17).contains(&(v.position.z * k))));
+        }
+    }
+
+    #[test]
+    fn laptop_trackpad_border_keeps_original_housing() {
+        for k in [-1., 1.] {
+            let mut scene = Scene::stage();
+            laptop_trackpad(&mut scene, 0., 0., k);
+            decorative(&scene, 2);
+            assert!(
+                scene
+                    .parts
+                    .iter()
+                    .flat_map(|m| &m.vertices)
+                    .all(|v| v.position.x.abs() <= 0.068
+                        && ((v.position.z * k) - 0.216).abs() <= 0.03651)
+            );
+        }
+    }
+
+    #[test]
+    fn chair_seams_fit_original_back_with_one_mm_render_offset() {
+        for back in [-1., 1.] {
+            let mut scene = Scene::stage();
+            chair_back_trim(&mut scene, 0., 0., back);
+            decorative(&scene, 2);
+            assert!(
+                scene
+                    .parts
+                    .iter()
+                    .flat_map(|m| &m.vertices)
+                    .all(|v| v.position.x.abs() < 0.2485
+                        && (0.7085..0.9375).contains(&v.position.y)
+                        && ((v.position.z * back) - 0.255).abs() < 0.00001)
+            );
+            // The same lightweight render path also supports pre-rotated render-only meshes.
+            let mut render = Scene {
+                render_only: true,
+                yaw: 1.2,
+                ..Default::default()
+            };
+            chair_back_trim(&mut render, 0., 0., back);
+            decorative(&render, 2);
+        }
+    }
 
     #[test]
     fn reading_wings_leave_outer_aisles_and_crossings_open() {

@@ -6,25 +6,29 @@ const FOLD: u32 = 0xb9b5aa;
 
 // A stack of elliptical sections, in local coordinates with +Z facing
 // the path. Each ring gives elevation, half-width, half-depth and offset.
+fn carve_ring(at: Vec3, scale: f32, [y, w, d, z]: [f32; 4]) -> [Vec3; 15] {
+    std::array::from_fn(|i| {
+        let t = i as f32 * TAU / 14.;
+        at + scale * vec3(t.sin() * w, y, t.cos() * d + z)
+    })
+}
+
 fn carve(s: &mut Scene, at: Vec3, scale: f32, rings: &[[f32; 4]], stone: u32) {
-    let vertex =
-        |[y, w, d, z]: [f32; 4], t: f32| at + scale * vec3(t.sin() * w, y, t.cos() * d + z);
-    for pair in rings.windows(2) {
+    if rings.len() < 2 {
+        return;
+    }
+    let mut lower = carve_ring(at, scale, rings[0]);
+    for &ring in &rings[1..] {
+        let upper = carve_ring(at, scale, ring);
         for j in 0..14 {
-            let a = j as f32 * TAU / 14.;
-            let b = (j + 1) as f32 * TAU / 14.;
-            let quad = [
-                vertex(pair[0], a),
-                vertex(pair[0], b),
-                vertex(pair[1], b),
-                vertex(pair[1], a),
-            ];
+            let quad = [lower[j], lower[j + 1], upper[j + 1], upper[j]];
             let n = (quad[1] - quad[0])
                 .cross(quad[2] - quad[0])
                 .normalize_or_zero();
             let k = 0.88 + n.dot(vec3(-0.63, 0.73, 0.28)) * 0.17;
             s.face(quad, shade(stone, k));
         }
+        lower = upper;
     }
 }
 
@@ -296,4 +300,56 @@ pub(super) fn court(s: &mut Scene, p: Vec2, index: usize) {
     }
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+
+    #[test]
+    fn cached_figurative_ring_faces_match_legacy_mesh() {
+        let mut old = Scene::stage();
+        let mut new = Scene::stage();
+        let at = vec3(2.7, 0.4, -5.8);
+        let scale = 0.87;
+        let rings = [
+            [0.1, 0.4, 0.3, -0.04],
+            [0.3, 0.5, 0.42, 0.03],
+            [0.7, 0., 0., 0.1],
+        ];
+        let sample =
+            |[y, w, d, z]: [f32; 4], t: f32| at + scale * vec3(t.sin() * w, y, t.cos() * d + z);
+        for pair in rings.windows(2) {
+            for j in 0..14 {
+                let a = j as f32 * TAU / 14.;
+                let b = (j + 1) as f32 * TAU / 14.;
+                let quad = [
+                    sample(pair[0], a),
+                    sample(pair[0], b),
+                    sample(pair[1], b),
+                    sample(pair[1], a),
+                ];
+                let n = (quad[1] - quad[0])
+                    .cross(quad[2] - quad[0])
+                    .normalize_or_zero();
+                let k = 0.88 + n.dot(vec3(-0.63, 0.73, 0.28)) * 0.17;
+                old.face(quad, shade(LIMESTONE, k));
+            }
+        }
+        carve(&mut new, at, scale, &rings, LIMESTONE);
+        assert_eq!(old.parts.len(), new.parts.len());
+        for (a, b) in old.parts.iter().zip(&new.parts) {
+            assert_eq!(a.indices, b.indices);
+            assert_eq!(a.vertices.len(), b.vertices.len());
+            for (u, v) in a.vertices.iter().zip(&b.vertices) {
+                assert_eq!(
+                    (u.position, u.uv, u.normal, u.color),
+                    (v.position, v.uv, v.normal, v.color)
+                );
+            }
+        }
+        let legacy_samples = (rings.len() - 1) * 14 * 4;
+        let cached_samples = rings.len() * carve_ring(at, scale, rings[0]).len();
+        assert_eq!((legacy_samples, cached_samples), (112, 45));
+    }
 }

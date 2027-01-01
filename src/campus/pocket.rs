@@ -74,15 +74,20 @@ fn spans(mut draw: impl FnMut(Vec2, Vec2)) {
     }
 }
 
+fn planter_rays() -> &'static [Vec2; 21] {
+    static RAYS: std::sync::OnceLock<[Vec2; 21]> = std::sync::OnceLock::new();
+    RAYS.get_or_init(|| std::array::from_fn(|i| Vec2::from_angle(i as f32 * TAU / 20.)))
+}
+
 fn planter(s: &mut Scene, p: Vec2, j: usize) {
     let r = 2.45;
     let stone = 0xd9d5bd;
     s.oval(p.x, 0.14, p.y, r, r, 0x70824a);
     // A continuous circular kerb with radial joints, not a square tree box.
+    let rays = planter_rays();
     for i in 0..20 {
-        let ray = |i| Vec2::from_angle(i as f32 * TAU / 20.);
-        let a = ray(i);
-        let b = ray(i + 1);
+        let a = rays[i];
+        let b = rays[i + 1];
         let rim = |d: Vec2, l, y| xyz(p + d * l, y);
         let col = if i % 3 == 0 { 0xece2c9 } else { stone };
         for face in [
@@ -392,6 +397,24 @@ pub(super) fn map(mid: Vec2, k: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_planter_rays_include_exact_seam_and_reuse_storage() {
+        let rays = planter_rays();
+        assert!(std::ptr::eq(rays, planter_rays()));
+        for i in 0..20 {
+            assert_eq!(
+                [rays[i], rays[i + 1]],
+                [
+                    Vec2::from_angle(i as f32 * TAU / 20.),
+                    Vec2::from_angle((i + 1) as f32 * TAU / 20.)
+                ]
+            );
+        }
+        assert_eq!(rays.len(), 21);
+        assert!(RINGS.len() * 40 > rays.len());
+    }
+
     #[test]
     fn east_lawn_stays_between_the_approach_and_the_bend() {
         let s = world();

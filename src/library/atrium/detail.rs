@@ -59,6 +59,18 @@ fn workbench(s: &mut Scene, k: f32, z: f32) {
     }
 }
 
+fn lamp_rays() -> [Vec2; 33] {
+    // Keep the original seam sample at index 32, including floating point rounding.
+    std::array::from_fn(|i| {
+        let a = i as f32 * TAU / 32.;
+        pt(a.cos(), a.sin())
+    })
+}
+
+fn lamp_point(x: f32, h: f32, z: f32, r: f32, ray: Vec2) -> Vec3 {
+    vec3(x + ray.x * r, h, z + ray.y * r)
+}
+
 fn lamps(s: &mut Scene, k: f32) {
     let y = LEVEL + 4.74;
     for i in -14..=14 {
@@ -71,30 +83,21 @@ fn lamps(s: &mut Scene, k: f32) {
             0x513f32,
         );
     }
+    let rays = lamp_rays();
     for j in 0..4 {
         let x = k * (3.24 + j as f32 * 2.8);
         let z = 19.1 + 0.55 * (j % 2) as f32;
         let h = y - 0.57 - (j % 2) as f32 * 0.44;
+        let outer = rays.map(|ray| lamp_point(x, h, z, 1.07, ray));
+        let inner = rays.map(|ray| lamp_point(x, h, z, 0.96, ray));
         for i in 0..32 {
-            let point = |a: i32, r: f32| {
-                vec3(
-                    x + (a as f32 * TAU / 32.).cos() * r,
-                    h,
-                    z + (a as f32 * TAU / 32.).sin() * r,
-                )
-            };
             s.quad(
-                [
-                    point(i, 1.07),
-                    point(i + 1, 1.07),
-                    point(i + 1, 0.96),
-                    point(i, 0.96),
-                ],
+                [outer[i], outer[i + 1], inner[i + 1], inner[i]],
                 c(LIGHT),
                 15.,
             );
             if i % 8 == 0 {
-                let p = point(i, 1.);
+                let p = lamp_point(x, h, z, 1., rays[i]);
                 s.rod(p, p + Vec3::Y * (y - h), 0.01, 0.01, FRAME, 4);
             }
         }
@@ -126,4 +129,47 @@ pub(super) fn finish(s: &mut Scene, k: f32) {
         s.cube(x - k * 0.094, 0.65, z, 0.33, 0.125, 2.99, 0xe5d9c6);
     }
     lamps(s, k);
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+
+    #[test]
+    fn lamp_ring_and_hangers_reproduce_uncached_points() {
+        let rays = lamp_rays();
+        let mut cached_samples = 0;
+        let mut legacy_samples = 0;
+        for j in 0..4 {
+            let (x, h, z) = (2.4 + j as f32 * 1.3, 3.2, 0.17);
+            let old = |a: usize, r: f32| {
+                vec3(
+                    x + (a as f32 * TAU / 32.).cos() * r,
+                    h,
+                    z + (a as f32 * TAU / 32.).sin() * r,
+                )
+            };
+            let outer = rays.map(|ray| lamp_point(x, h, z, 1.07, ray));
+            let inner = rays.map(|ray| lamp_point(x, h, z, 0.96, ray));
+            cached_samples += outer.len() + inner.len();
+            for i in 0..32 {
+                assert_eq!(
+                    [outer[i], outer[i + 1], inner[i + 1], inner[i]],
+                    [
+                        old(i, 1.07),
+                        old(i + 1, 1.07),
+                        old(i + 1, 0.96),
+                        old(i, 0.96)
+                    ]
+                );
+                legacy_samples += 4;
+                if i % 8 == 0 {
+                    assert_eq!(lamp_point(x, h, z, 1., rays[i]), old(i, 1.));
+                    cached_samples += 1;
+                    legacy_samples += 1;
+                }
+            }
+        }
+        assert_eq!((legacy_samples, cached_samples, rays.len()), (528, 280, 33));
+    }
 }

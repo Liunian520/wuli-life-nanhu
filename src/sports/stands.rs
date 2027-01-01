@@ -37,10 +37,20 @@ fn roof(k: f32, u: f32, t: f32) -> Vec3 {
     p.y += if k > 0. { 1.64 } else { 1.19 } * (t * PI).sin();
     p
 }
-fn ribs(s: &mut Scene, k: f32) {
-    let east = k > 0.;
+const ROOF_PROFILE_CAPACITY: usize = 14;
+
+fn roof_section(k: f32, u: f32, section: &[(f32, f32, u32)]) -> [Vec3; ROOF_PROFILE_CAPACITY] {
+    debug_assert!(section.len() <= ROOF_PROFILE_CAPACITY);
+    std::array::from_fn(|i| {
+        section
+            .get(i)
+            .map_or(Vec3::ZERO, |&(t, h, _)| roof(k, u, t) + Vec3::Y * h)
+    })
+}
+
+fn roof_profile(east: bool) -> &'static [(f32, f32, u32)] {
     // Three dark folds, each behind a projecting light lip on the east.
-    let section: &[(f32, f32, u32)] = if east {
+    if east {
         &[
             (0., 0., WHITE_WALL),
             (0.037, 0., BRONZE),
@@ -66,15 +76,21 @@ fn ribs(s: &mut Scene, k: f32) {
             (0.967, 0., WHITE_WALL),
             (1., 0., WHITE_WALL),
         ]
-    };
+    }
+}
+
+fn ribs(s: &mut Scene, k: f32) {
+    let section = roof_profile(k > 0.);
+    let mut left = roof_section(k, -1., section);
     for i in -36..36 {
         let a = i as f32 / 36.;
         let b = (i + 1) as f32 / 36.;
         let f = |u, t, h| roof(k, u, t) + Vec3::Y * h;
-        for span in section.windows(2) {
+        let right = roof_section(k, b, section);
+        for (j, span) in section.windows(2).enumerate() {
             let (t, h, col) = span[0];
             let (v, y, _) = span[1];
-            let strip = [f(a, t, h), f(b, t, h), f(b, v, y), f(a, v, y)];
+            let strip = [left[j], right[j], right[j + 1], left[j + 1]];
             let rim = i == -36 || i == 35;
             let col = if rim { WHITE_WALL } else { col };
             s.face(strip, shade(col, if i % 3 == 0 { 0.971 } else { 1. }));
@@ -107,6 +123,7 @@ fn ribs(s: &mut Scene, k: f32) {
                 c(0x899294),
             );
         }
+        left = right;
     }
     for end in [-1., 1.] {
         for j in 0..12 {
@@ -513,4 +530,37 @@ pub(super) fn south_hall(s: &mut Scene) {
     }
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+
+    #[test]
+    fn cached_roof_profiles_match_existing_strip_vertices_for_both_shapes() {
+        for (k, expected) in [(-1., (1440, 438)), (1., (3744, 1022))] {
+            let section = roof_profile(k > 0.);
+            let mut left = roof_section(k, -1., section);
+            let mut legacy_samples = 0;
+            let mut cached_samples = section.len();
+            for i in -36..36 {
+                let a = i as f32 / 36.;
+                let b = (i + 1) as f32 / 36.;
+                let right = roof_section(k, b, section);
+                cached_samples += section.len();
+                for (j, pair) in section.windows(2).enumerate() {
+                    let (t, h, _) = pair[0];
+                    let (v, y, _) = pair[1];
+                    let f = |u, t, h| roof(k, u, t) + Vec3::Y * h;
+                    assert_eq!(
+                        [left[j], right[j], right[j + 1], left[j + 1]],
+                        [f(a, t, h), f(b, t, h), f(b, v, y), f(a, v, y)]
+                    );
+                    legacy_samples += 4;
+                }
+                left = right;
+            }
+            assert_eq!((legacy_samples, cached_samples), expected);
+        }
+    }
 }
