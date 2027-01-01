@@ -382,7 +382,7 @@ fn crate_front(s: &mut Scene, detail: bool) {
 }
 
 impl Scooter {
-    pub(super) fn draw(self, s: &mut Scene, p: Vec3, yaw: f32, detail: bool) {
+    pub(super) fn draw(self, s: &mut Scene, p: Vec3, yaw: f32, detail: bool, close: bool) {
         s.origin = p;
         s.yaw = yaw;
         wheel(s, false, self.spin, detail);
@@ -441,6 +441,9 @@ impl Scooter {
         }
         wheel(s, true, self.spin, detail);
         crate_front(s, detail);
+        if close {
+            return;
+        }
         shell(
             s,
             &[

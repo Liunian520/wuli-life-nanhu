@@ -488,7 +488,7 @@ impl Game {
     }
 
     fn event_active(&self) -> bool {
-        self.downed > 0. || self.pursuit.as_ref().is_some_and(|p| p.caught > 0.)
+        self.downed > 0. || self.fell() || self.pursuit.as_ref().is_some_and(|p| p.caught > 0.)
     }
     // Only the library defense sortie clears the campus. Ordinary raids
     // and solo extraction still share the roaming population and traffic.
@@ -532,6 +532,7 @@ impl Game {
             && (self.mode != PlayMode::Invasion || !self.raid.finished())
             && !self.event_active()
             && self.pursuit.is_none()
+            && !self.motion.crash.knocked()
             && !self.vehicle_action_active()
             && self.attack_timer <= 0.
             && self.dodge_timer <= 0.
@@ -562,6 +563,15 @@ impl Game {
                     .total_cmp(&self.p.distance_squared(stop(b)))
             })
             .unwrap_or(self.goal)
+    }
+    fn down_reason(&self) -> &'static str {
+        if self.motion.crash.fatal {
+            "碰撞，生命耗尽"
+        } else if self.fell() {
+            "高处落地，生命耗尽"
+        } else {
+            "生命耗尽"
+        }
     }
     fn step_ending(&mut self, dt: f32, restart: bool) -> bool {
         let timer = if self.downed > 0. {
@@ -609,7 +619,7 @@ impl Game {
             .map(|a| (a.timer / VEHICLE_ACTION_TIME).clamp(0., 1.))
     }
     fn request_vehicle(&mut self, kind: VehicleKind, scene: &Scene) {
-        if self.vehicle_action_active() || self.event_active() {
+        if self.vehicle_action_active() || self.event_active() || self.motion.crash.knocked() {
             return;
         }
         let current = self.current_vehicle();
@@ -726,6 +736,9 @@ impl Game {
         self.begin_vehicle_action(kind, entering);
     }
     fn tick(&mut self, dt: f32, scene: &Scene, input: &controls::Controls) {
+        if self.step_fall(dt) {
+            return;
+        }
         if self.raid.dropping() {
             let skip = is_key_pressed(KeyCode::Space)
                 || is_key_pressed(KeyCode::Enter)
@@ -747,7 +760,7 @@ impl Game {
             }
             return;
         }
-        if self.raid.extracting() && self.raid.finished() {
+        if (self.raid.extracting() || self.fell()) && self.raid.finished() {
             self.raid.step_result(dt);
             return;
         }
@@ -760,6 +773,9 @@ impl Game {
         let prev_h = self.h;
         let grounded = self.motion.grounded;
         self.update_player(dt, scene, input);
+        if self.fell() {
+            return;
+        }
         if !self.raid.extracting() {
             self.step_workshop(dt);
             #[cfg(local_guest)]
@@ -809,6 +825,7 @@ impl Game {
     fn update_player(&mut self, dt: f32, scene: &Scene, input: &controls::Controls) {
         let invasion = self.mode == PlayMode::Invasion;
         let w = &scene.walls;
+        self.motion.crash.step(dt);
         self.props.step(dt);
         if !self.library.open && self.library.slide > 0. && self.in_doorway() {
             self.library.open = true;
@@ -827,6 +844,12 @@ impl Game {
             self.step_people(dt, scene);
         }
         if self.downed > 0. {
+            return;
+        }
+        if self.motion.crash.knocked() {
+            // Leave gravity, wall sliding, traffic, pursuit and the raid clock active.
+            self.velocity *= (-6.2 * dt).exp();
+            self.foot_step_with_input(dt, false, false, Vec2::ZERO);
             return;
         }
         self.advance_attack(dt, w);
@@ -1280,7 +1303,9 @@ impl Game {
                     && input.down(KeyCode::Space),
                 d,
             );
-            self.check_in();
+            if !self.fell() {
+                self.check_in();
+            }
             return;
         }
         let old = self.p;
@@ -1671,6 +1696,9 @@ impl Game {
         self.raid.lean = lean;
     }
     fn camera(&self, w: &[Block]) -> Camera3D {
+        if self.fell() || self.motion.crash.knocked() {
+            return self.fall_camera(w);
+        }
         if let Some(camera) = self.insertion_camera() {
             return camera;
         }
@@ -2034,7 +2062,7 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
         let start = street::mark(s);
         let kind = g.view_vehicle();
         if matches!(kind, Some(VehicleKind::Bike | VehicleKind::Scooter)) {
-            models::handlebars(s, g, kind == Some(VehicleKind::Scooter));
+            models::handlebars(s, g);
             g.suspension.pose(s, start, g.p, g.face);
             g.motion.fx.vehicle_pose(s, start, g);
         } else if kind.is_none() && !hide_player_for_ir {
@@ -2885,6 +2913,7 @@ async fn main() {
             } else {
                 if g.mode == PlayMode::Invasion
                     && g.raid.finished()
+                    && !g.fall_animating()
                     && (is_key_pressed(KeyCode::M)
                         || is_key_pressed(KeyCode::Tab)
                         || (g.raid.extracting() && is_key_pressed(KeyCode::B)))
@@ -3092,6 +3121,10 @@ async fn main() {
             }
         } else if let Some(lesson) = controls.lesson() {
             tutor::draw(&font, lesson);
+        } else if g.fall_animating() {
+            // Let the body settle before any opaque result panel or restart input.
+            #[cfg(target_arch = "wasm32")]
+            controls::nanhu_touch(0);
         } else if g.mode == PlayMode::Invasion {
             if controls.journal() {
                 g.journal_panel(&font);
@@ -3116,7 +3149,7 @@ async fn main() {
             if controls.journal() || preview && (223..227).contains(&frame) {
                 g.journal_panel(&font);
             } else if g.downed > 0. {
-                incident::end_screen(&font, g.downed, true, "生命耗尽");
+                incident::end_screen(&font, g.downed, true, g.down_reason());
             } else if let Some(pursuit) = &g.pursuit {
                 if pursuit.caught > 0. {
                     pursuit.draw_ui(&font, g.health, g.weapon);

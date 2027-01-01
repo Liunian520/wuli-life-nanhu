@@ -71,6 +71,7 @@ void main() {
 
 const SKY_FRAG: &str = r#"#version 100
 precision highp float;
+#include "light/look.glsl"
 uniform sampler2D Texture;
 uniform sampler2D Noise;
 uniform float Time;
@@ -122,8 +123,13 @@ void main() {
         col+=rim*(.05+.20*pow(a,4.))*(1.-.43*rain);
         col+=vec3(.07,.018,-.024)*(1.-h)*(morning+1.-step(.5,Mood));
     } else {
-        col+=rim*(.22*pow(a,9.)+.45*pow(a,86.)+.94*pow(a,1100.))*(1.-bank*.52);
+        // Cloud opacity gates the emitter before bloom, so bright
+        // cloud edges never generate an unrelated second halo.
+        col+=rim*solarHalo(a,1.-bank*.74,rim);
     }
+    // Stable one-code-value dither on broad gradients. No temporal noise.
+    float noise=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
+    col=displaySky(col,Mood,Weather)+(noise-.5)/255.;
     if (Thermal > 0.001) {
         float luma = dot(col, vec3(0.299, 0.587, 0.114));
         vec3 sky_th = mix(vec3(0.068, 0.108, 0.220), vec3(0.022, 0.034, 0.100), smoothstep(-0.02, 0.55, d.y));
@@ -166,6 +172,7 @@ void main() {
 
 const CUTOUT_FRAG: &str = r#"#version 100
 precision highp float;
+#include "light/look.glsl"
 uniform sampler2D Texture;
 uniform float Mood;
 uniform float Weather;
@@ -192,24 +199,13 @@ void main() {
         cool_s=mix(vec3(.67,.73,.79),vec3(.48,.58,.65),Weather-1.);
         warm_s=mix(vec3(.996,1.,1.),vec3(.795,.86,.885),Weather-1.);
     }
-    vec3 light = mix(cool_s, warm_s, shade);
+    vec3 light = mix(cool_s*Look.skyFill, warm_s*Look.key, shade);
     vec3 result = base * light;
     float dist = length(v_pos - View.xyz);
-    float range = dist * mix(1.0, 0.27, smoothstep(18.0, 200.0, View.y));
-    float fog = 1.0 - exp(-0.00078 * range - 0.0000024 * range * range);
-    float sat = Mood < 0.5 ? 1.0 : (Mood < 1.5 ? 1.015 : 1.0);
-    result = mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, sat);
-    result = (result - 0.38) * 1.035 + 0.38;
-    vec3 excess = max(result - 0.76, vec3(0.0));
-    result = min(result, vec3(0.76)) + excess / (1.0 + 2.8 * excess);
-    vec3 fog_col = Mood < 0.5 ? vec3(0.91, 0.78, 0.75) : (Mood < 1.5 ? vec3(0.78, 0.87, 0.95) : vec3(0.93, 0.83, 0.88));
-    if(Mood>2.5)fog_col=vec3(.77,.885,.968);
-    if(Weather>.5){
-        fog_col=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),Weather-1.);
-        if(Mood<.5 || (Mood>1.5 && Mood<2.5))fog_col+=vec3(.07,.018,-.024);
-        fog=1.-exp(-mix(.0016,.0041,Weather-1.)*range-.000004*range*range);
-    }
-    result = mix(result, fog_col, fog);
+    // Match haze and the filmic shoulder on both sides of a cutout edge.
+    float fog=airFog(dist,View.y,v_pos.y,Weather);
+    float forward=dot((v_pos-View.xyz)/max(dist,.001),normalize(Sun));
+    result=displayColor(mix(result,airColor(Mood,Weather,forward),fog));
     if (Thermal > 0.001) {
         float luma = dot(result, vec3(0.299, 0.587, 0.114));
         vec3 cold = mix(vec3(0.036, 0.064, 0.175), vec3(0.145, 0.245, 0.425), clamp(luma * 0.95 + 0.12, 0.0, 1.0));
@@ -222,12 +218,15 @@ void main() {
 
 const BLEND_FRAG: &str = r#"#version 100
 precision highp float;
+#include "light/look.glsl"
 uniform sampler2D Texture;
 uniform float Mood;
 uniform float Weather;
 uniform vec4 View;
 uniform float Thermal;
 uniform float Heat;
+uniform vec3 Sun;
+uniform float Lamp;
 varying vec3 v_pos;
 varying vec2 v_uv;
 varying vec4 v_col;
@@ -235,6 +234,16 @@ varying vec3 v_n;
 void main() {
     vec4 t = texture2D(Texture, v_uv);
     float a = t.a * v_col.a;
+    // The glow texture is a prefiltered radial kernel attached to
+    // real lamps. Gate only that batch. Petals and koi are not emitters.
+    if(Lamp>.5) {
+        vec3 emission=v_col.rgb*lampPower(Mood);
+        a*=bloomWeight(emission)*3.*(1.-Thermal);
+        if(a<.004)discard;
+        float mist=airFog(length(v_pos-View.xyz),View.y,v_pos.y,Weather);
+        gl_FragColor=vec4(displayColor(emission),min(.48,a)*(1.-mist));
+        return;
+    }
     if (a < 0.06) discard;
     vec3 cool_s = Mood < 0.5 ? vec3(0.56, 0.54, 0.68) : (Mood < 1.5 ? vec3(0.54, 0.63, 0.76) : vec3(0.62, 0.58, 0.70));
     vec3 warm_s = Mood < 0.5 ? vec3(1.16, 0.98, 0.84) : (Mood < 1.5 ? vec3(1.09, 1.05, 0.99) : vec3(1.10, 1.00, 0.98));
@@ -246,21 +255,10 @@ void main() {
     vec3 light = mix(cool_s, warm_s, 0.84);
     vec3 result = t.rgb * v_col.rgb * light;
     float dist = length(v_pos - View.xyz);
-    float range = dist * mix(1.0, 0.27, smoothstep(18.0, 200.0, View.y));
-    float fog = 1.0 - exp(-0.00078 * range - 0.0000024 * range * range);
-    float sat = Mood < 0.5 ? 1.0 : (Mood < 1.5 ? 1.015 : 1.0);
-    result = mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, sat);
-    result = (result - 0.38) * 1.035 + 0.38;
-    vec3 excess = max(result - 0.76, vec3(0.0));
-    result = min(result, vec3(0.76)) + excess / (1.0 + 2.8 * excess);
-    vec3 fog_col = Mood < 0.5 ? vec3(0.91, 0.78, 0.75) : (Mood < 1.5 ? vec3(0.78, 0.87, 0.95) : vec3(0.93, 0.83, 0.88));
-    if(Mood>2.5)fog_col=vec3(.77,.885,.968);
-    if(Weather>.5){
-        fog_col=mix(vec3(.84,.876,.90),vec3(.65,.73,.775),Weather-1.);
-        if(Mood<.5 || (Mood>1.5 && Mood<2.5))fog_col+=vec3(.07,.018,-.024);
-        fog=1.-exp(-mix(.0016,.0041,Weather-1.)*range-.000004*range*range);
-    }
-    result = mix(result, fog_col, fog);
+    // Match haze and the filmic shoulder on both sides of a cutout edge.
+    float fog=airFog(dist,View.y,v_pos.y,Weather);
+    float forward=dot((v_pos-View.xyz)/max(dist,.001),normalize(Sun));
+    result=displayColor(mix(result,airColor(Mood,Weather,forward),fog));
     if (Thermal > 0.001) {
         float luma = dot(result, vec3(0.299, 0.587, 0.114));
         vec3 cold = mix(vec3(0.05, 0.09, 0.23), vec3(0.18, 0.30, 0.48), clamp(luma, 0.0, 1.0));
@@ -1338,7 +1336,9 @@ fn build_glow_texture() -> Texture2D {
             let u = (x as f32 + 0.5) / (size as f32 * 0.5) - 1.0;
             let v = (y as f32 + 0.5) / (size as f32 * 0.5) - 1.0;
             let r = (u * u + v * v).sqrt();
-            let alpha = (1.0 - r).max(0.0).powf(2.2);
+            // Precompute a tight core plus a faint soft shoulder once.
+            let alpha = (0.67 * (-14.0 * r * r).exp() + 0.33 * (-4.2 * r * r).exp())
+                * (1.0 - r * r).max(0.0);
             let idx = (y * size + x) * 4;
             rgba[idx] = 255;
             rgba[idx + 1] = 255;
@@ -1384,7 +1384,7 @@ impl SceneryAssets {
         let sky_mat = load_material(
             ShaderSource::Glsl {
                 vertex: SKY_VERT,
-                fragment: SKY_FRAG,
+                fragment: &crate::light::fragment(SKY_FRAG),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -1410,7 +1410,7 @@ impl SceneryAssets {
         let cutout_mat = load_material(
             ShaderSource::Glsl {
                 vertex: SCENERY_VERT,
-                fragment: CUTOUT_FRAG,
+                fragment: &crate::light::fragment(CUTOUT_FRAG),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -1436,12 +1436,14 @@ impl SceneryAssets {
         let blend_mat = load_material(
             ShaderSource::Glsl {
                 vertex: SCENERY_VERT,
-                fragment: BLEND_FRAG,
+                fragment: &crate::light::fragment(BLEND_FRAG),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
                     depth_test: Comparison::LessOrEqual,
-                    depth_write: true,
+                    // Translucent edges still test wall depth, but should
+                    // never punch opaque holes into overlapping effects.
+                    depth_write: false,
                     cull_face: CullFace::Nothing,
                     color_blend: Some(BlendState::new(
                         Equation::Add,
@@ -1457,6 +1459,8 @@ impl SceneryAssets {
                     UniformDesc::new("View", UniformType::Float4),
                     UniformDesc::new("Thermal", UniformType::Float1),
                     UniformDesc::new("Heat", UniformType::Float1),
+                    UniformDesc::new("Sun", UniformType::Float3),
+                    UniformDesc::new("Lamp", UniformType::Float1),
                 ],
                 ..Default::default()
             },
@@ -1552,11 +1556,13 @@ impl SceneryAssets {
         );
         wild_b.flush();
 
-        // Pass 2: Soft alpha-blended koi, sakura petals, and lantern halos
-        // (halos emit last so depth-writing blend quads never occlude petals behind them).
+        // Pass 2: Soft alpha-blended koi, sakura petals, then lantern halos.
         gl_use_material(&self.blend_mat);
         self.blend_mat.set_uniform("Time", time);
         self.blend_mat.set_uniform("Mood", mood);
+        self.blend_mat
+            .set_uniform("Sun", crate::light::sun(atmosphere));
+        self.blend_mat.set_uniform("Lamp", 0.0_f32);
         self.blend_mat.set_uniform("Weather", g.weather.shader());
         self.blend_mat.set_uniform("View", view);
         self.blend_mat.set_uniform("Thermal", thermal);
@@ -1584,7 +1590,7 @@ impl SceneryAssets {
             petal_b.flush();
         }
 
-        self.blend_mat.set_uniform("Heat", 0.85_f32);
+        self.blend_mat.set_uniform("Lamp", 1.0_f32);
         let mut halo_b = SceneryBatch::new(Some(&self.glow), &mut scratch);
         emit_halos(
             &self.data,

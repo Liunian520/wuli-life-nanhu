@@ -8,6 +8,7 @@ const RACK: u32 = 0x36434c;
 const YELLOW: u32 = 0xffc51a;
 const CYAN: u32 = 0x13bca9;
 const BLUE: u32 = 0x318dd9;
+mod cockpit;
 mod tower;
 use parking::Bike;
 
@@ -92,7 +93,7 @@ fn wheel(s: &mut Scene, hub: Vec3, spin: f32, paint: u32, electric: bool) {
     }
 }
 
-fn basket(s: &mut Scene, paint: u32) {
+fn basket(s: &mut Scene, paint: u32, close: bool) {
     // Tapered open basket with a solid badge, rolled rim and a reflector.
     let at = |x: f32, y: f32, z: f32| {
         vec3(
@@ -107,6 +108,17 @@ fn basket(s: &mut Scene, paint: u32) {
             let r = if y == 1. { 0.013 } else { 0.006 };
             tube(s, at(-1., y, side), at(1., y, side), r, RACK);
             tube(s, at(side, y, -1.), at(side, y, 1.), r, RACK);
+        }
+        if close {
+            // Finer horizontal wires and a turned-over rim on the visible
+            // basket only. The parked fleets keep their inexpensive mesh.
+            for h in [0.16, 0.32, 0.65, 0.81, 0.94] {
+                tube(s, at(-1., h, side), at(1., h, side), 0.0026, RACK);
+                tube(s, at(side, h, -1.), at(side, h, 1.), 0.0026, RACK);
+            }
+            for k in [-1., 1.] {
+                s.ball(at(k, 1., side), Vec3::splat(0.013), RACK);
+            }
         }
         for j in -4_i32..=4 {
             let t = j as f32 * 0.25;
@@ -150,7 +162,7 @@ impl Cycle {
             bars: 0.,
         }
     }
-    fn draw(self, s: &mut Scene, at: Vec3, yaw: f32) {
+    fn draw(self, s: &mut Scene, at: Vec3, yaw: f32, close: bool) {
         s.origin = at;
         s.yaw = yaw;
         let Self {
@@ -279,10 +291,13 @@ impl Cycle {
         let front = vec3(0., radius, -0.59);
         wheel(s, front, spin, paint, electric);
         let stem = vec3(0., ebike::GRIP_HEIGHT - 0.043, -ebike::REACH);
-        tube(s, head, stem, 0.032, paint);
+        s.rod(head, stem, 0.032, 0.032, paint, if close { 16 } else { 6 });
         tube(s, head, head + Vec3::Y * 0.14, 0.048, trim);
         for k in [-1., 1.] {
             tube(s, front + Vec3::X * k * 0.054, head, 0.019, paint);
+            if close {
+                continue;
+            }
             let grip = stem + vec3(0.207 * k, 0.043, 0.);
             tube(s, stem, grip, 0.017, STEEL);
             tube(s, grip, grip + Vec3::X * 0.128 * k, 0.023, RUBBER);
@@ -292,7 +307,10 @@ impl Cycle {
             tube(s, grip, bend, 0.006, RACK);
             tube(s, bend, head, 0.006, RACK);
         }
-        basket(s, paint);
+        basket(s, paint, close);
+        if close {
+            return;
+        }
         // Non-scannable graphic on the handlebar ID plate.
         s.cube(0., 1.074, -0.528, 0.129, 0.046, 0.116, RACK);
         s.cube(0., 1.099, -0.528, 0.082, 0.005, 0.082, 0xf4f1de);
@@ -318,7 +336,7 @@ pub(super) fn parked(s: &mut Scene, bike: Bike, p: Vec3, yaw: f32, d2: f32, lite
     if bike.pedal() {
         let cycle = Cycle::pedal(seed);
         if full {
-            cycle.draw(s, p, yaw);
+            cycle.draw(s, p, yaw, false);
         } else {
             distant_pedal(s, p, yaw, cycle.paint);
         }
@@ -329,7 +347,7 @@ pub(super) fn parked(s: &mut Scene, bike: Bike, p: Vec3, yaw: f32, d2: f32, lite
             bars: (seed % 7) as f32 * 0.028 - 0.084,
             spin: seed as f32,
         }
-        .draw(s, p, yaw, full);
+        .draw(s, p, yaw, full, false);
     }
 }
 fn distant_pedal(s: &mut Scene, p: Vec3, yaw: f32, paint: u32) {
@@ -378,7 +396,7 @@ pub(super) fn traffic(s: &mut Scene, p: Vec2, yaw: f32, i: usize, time: f32, wai
             spin,
             bars: 0.,
         }
-        .draw(s, at, yaw);
+        .draw(s, at, yaw, false);
     } else {
         tower::Scooter {
             seed: i,
@@ -386,10 +404,10 @@ pub(super) fn traffic(s: &mut Scene, p: Vec2, yaw: f32, i: usize, time: f32, wai
             spin,
             bars: 0.,
         }
-        .draw(s, at, yaw, true);
+        .draw(s, at, yaw, true, false);
     }
 }
-pub(crate) fn borrowed(s: &mut Scene, g: &Game, bike: Bike, y: f32) {
+pub(crate) fn borrowed(s: &mut Scene, g: &Game, bike: Bike, y: f32, close: bool) {
     let p = xyz(g.p, y);
     let bars = g.suspension.bars();
     let seed = bike.seed();
@@ -400,7 +418,7 @@ pub(crate) fn borrowed(s: &mut Scene, g: &Game, bike: Bike, y: f32) {
             spin: g.suspension.spin * 0.7,
             ..Cycle::pedal(seed)
         }
-        .draw(s, p, g.face);
+        .draw(s, p, g.face, close);
     } else {
         tower::Scooter {
             seed,
@@ -408,6 +426,9 @@ pub(crate) fn borrowed(s: &mut Scene, g: &Game, bike: Bike, y: f32) {
             bars,
             spin: g.suspension.spin,
         }
-        .draw(s, p, g.face, true);
+        .draw(s, p, g.face, true, close);
+    }
+    if close {
+        cockpit::draw(s, g, y, Cycle::pedal(seed).paint);
     }
 }

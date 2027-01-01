@@ -1,6 +1,7 @@
 //! Contact geometry comes from the same local coordinates as the scene mesh.
 //! The broad 2D footprints are still used for routing and pedestrian AI.
 use super::*;
+mod fall;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Solid {
@@ -173,6 +174,9 @@ pub struct Motion {
     pub solids: Vec<Solid>,
     pub hint: &'static str,
     landing: f32,
+    fatal_fall: Option<f32>,
+    pub(crate) crash: incident::crash::Reaction,
+    pub(crate) wall_hit: incident::crash::Hit,
     pub water: f32,
     pub fx: effects::Effects,
 }
@@ -188,6 +192,7 @@ const WALK_STEP: f32 = 0.255;
 const MANTLE_HOLD: f32 = 0.14;
 const JUMP_BUFFER: f32 = 0.155;
 const DODGE_TIME: f32 = 0.36;
+const GRAVITY: f32 = 15.;
 fn fits(boxes: &[Solid], p: Vec2, face: f32, stance: Stance, y: f32) -> bool {
     let len = stance.length();
     let d = dir(face) * len;
@@ -592,8 +597,8 @@ impl Game {
             if self.p.distance_squared(c.start) > 0.00001 {
                 return;
             }
-            self.h += (self.vy - 7.5 * dt) * dt;
-            self.vy -= 15. * dt;
+            self.h += (self.vy - 0.5 * GRAVITY * dt) * dt;
+            self.vy -= GRAVITY * dt;
             if c.high - self.h <= 1.67 {
                 c.low = self.h;
                 c.duration = 0.4 + (c.high - c.low) * 0.34;
@@ -622,7 +627,8 @@ impl Game {
         }
         m.hint = "";
         let ground = support(&m.solids, self.p, self.h);
-        m.grounded = self.h <= ground + 0.006 && self.vy <= 0.;
+        // A buffered jump must not replace a hard impact just above the floor.
+        m.grounded = self.h <= ground + 0.006 && (-3.0..=0.).contains(&self.vy);
         if jump && m.stance != Stance::Stand {
             self.change_stance(Stance::Stand);
             return;
@@ -783,8 +789,9 @@ impl Game {
         }
         let floor = support(&m.solids, self.p, self.h);
         let level = m.stance.height();
-        let mut ny = self.h + (self.vy - 7.5 * dt) * dt;
-        self.vy -= 15. * dt;
+        let start_vy = self.vy;
+        let mut ny = self.h + (self.vy - 0.5 * GRAVITY * dt) * dt;
+        self.vy -= GRAVITY * dt;
         for b in &m.solids {
             if b.base >= self.h + level - 0.004 && b.base < ny + level && b.gap(self.p) < R {
                 ny = b.base - level;
@@ -793,6 +800,12 @@ impl Game {
         }
         let drop = (-self.vy).max(0.);
         m.grounded = ny <= floor + 0.001;
+        // Stop at the contact plane, not at the end of an overshooting frame.
+        let fall_height = if m.grounded && start_vy < 0. && drop > 0. {
+            start_vy * start_vy / (2. * GRAVITY) + self.h - floor
+        } else {
+            0.
+        };
         if m.grounded {
             if self.vy < -3. {
                 m.landing = (-self.vy / 8.).min(1.);
@@ -828,6 +841,8 @@ impl Game {
             self.p = START;
             self.reset_motion();
             self.say("已返回博学广场".into());
+        } else if fall_height > 0. {
+            self.land_from_height(fall_height);
         }
     }
     pub fn reset_motion(&mut self) {
@@ -927,6 +942,16 @@ impl Game {
         true
     }
     pub fn body_pose(&self) -> Ride {
+        if let Some(t) = self.motion.fatal_fall {
+            return Ride::Action(Pose::collapse(t));
+        }
+        if !self.bike
+            && !self.driving
+            && !self.vehicle_action_active()
+            && let Some(pose) = self.motion.crash.pose(self.face)
+        {
+            return Ride::Action(pose);
+        }
         if let Some(pose) = self.vehicle_action_pose() {
             return Ride::Action(pose);
         }
@@ -1055,6 +1080,7 @@ pub struct Pose {
     crawl: f32,
     jump: f32,
     land: f32,
+    fall: f32,
     grip: f32,
     pull: f32,
     grab: Vec3,
@@ -1071,10 +1097,9 @@ pub struct Pose {
     pub recoil: f32,
 }
 impl Pose {
-    pub fn recoil(brace: f32, crouch: f32) -> Self {
+    pub(crate) fn collapse(fall: f32) -> Self {
         Self {
-            brace,
-            crouch,
+            fall,
             ..Default::default()
         }
     }
@@ -1242,6 +1267,9 @@ impl Pose {
         }
     }
     fn hip(self) -> Vec3 {
+        if self.fall > 0. {
+            return self.fall_hip();
+        }
         vec3(
             0.054 * self.sidestep + 0.065 * self.load() - 0.052 * self.follow()
                 + self.flinch * self.away.x * 0.09
@@ -1299,6 +1327,9 @@ impl Pose {
         l
     }
     fn rotation(self) -> Quat {
+        if self.fall > 0. {
+            return self.fall_rotation();
+        }
         let roll = 0.32 * self.swim * self.pace * self.stroke.sin() + self.twist();
         Quat::from_rotation_z(
             -0.28 * self.sidestep - 0.35 * self.flinch * self.away.x + 0.09 * self.follow(),
@@ -1327,7 +1358,10 @@ impl Pose {
             mark,
             pivot,
             world
-                * Quat::from_rotation_y(-self.twist() * 0.68 + self.glance * 0.72)
+                * Quat::from_rotation_y(
+                    -self.twist() * 0.68 + self.glance * 0.72
+                        - 1.13 * ease((self.fall - 0.23) / 0.29),
+                )
                 * Quat::from_rotation_x(angle + self.follow() * 0.14)
                 * world.inverse(),
             Vec3::ZERO,
@@ -1362,6 +1396,9 @@ impl Pose {
     }
     pub fn leg(self, side: f32, wave: f32, weight: f32) -> [Vec3; 3] {
         let hip = self.hip() + Vec3::X * side * 0.098;
+        if self.fall > 0. {
+            return self.fall_leg(hip, side);
+        }
         let w = wave.sin() * weight;
         let mut ankle = vec3(
             side * 0.128,
@@ -1494,6 +1531,9 @@ impl Pose {
     }
     pub fn arm(self, side: f32, wave: f32, weight: f32) -> [Vec3; 3] {
         let shoulder = self.body(vec3(0.193 * side, 1.363, -0.028));
+        if self.fall > 0. {
+            return self.fall_arm(shoulder, side);
+        }
         let w = wave.sin() * weight;
         let mut wrist = vec3(side * 0.262, 0.864, -0.11 - 0.18 * w);
         wrist = wrist.lerp(vec3(side * 0.285, 0.568, -0.389 - 0.135 * w), self.crouch);
@@ -1605,9 +1645,14 @@ impl Pose {
             s,
             mark,
             pivot,
-            turn * Quat::from_rotation_x(
-                -1.22 * self.crawl - 0.31 * self.jump - 1.41 * self.swim * self.pace,
-            ) * turn.inverse(),
+            turn * Quat::from_rotation_z(ankle.x.signum() * 1.28 * ease((self.fall - 0.4) / 0.32))
+                * Quat::from_rotation_x(
+                    -1.22 * self.crawl
+                        - 0.31 * self.jump
+                        - 1.41 * self.swim * self.pace
+                        - 1.22 * ease((self.fall - 0.15) / 0.34),
+                )
+                * turn.inverse(),
             Vec3::ZERO,
         );
     }
@@ -1751,6 +1796,11 @@ impl Game {
             let bounce = if force > 2.2 { 0.16 } else { 0. };
             self.velocity = tangent * 0.86 + n * (force * bounce);
             self.motion.fx.hit(at, n, force);
+            // Defer until the traffic pass so a wall and a car in one
+            // tick do not charge two separate injuries for the same stop.
+            self.motion
+                .wall_hit
+                .strongest(incident::crash::Hit::seated(force, -n, self.driving));
         }
         if climbed > 0. {
             let radius = street::tyre_radius(self.driving, self.scooter);

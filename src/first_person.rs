@@ -3,7 +3,11 @@ use super::*;
 impl Game {
     // Keep the preference independent of temporary cameras and scripted events.
     pub fn eye_view(&self) -> bool {
-        self.first_person && !self.bird && !self.wildlife.watching && !self.event_active()
+        self.first_person
+            && !self.bird
+            && !self.wildlife.watching
+            && !self.event_active()
+            && !self.motion.crash.knocked()
     }
 
     pub fn toggle_view(&mut self) {
@@ -72,6 +76,8 @@ impl Game {
             let (eye, tilt, lift) = match kind {
                 VehicleKind::Car => (1.26, 0.045, wheel.lift),
                 VehicleKind::Scooter => (1.69, 0.20, wheel.rider_lift),
+                // Leave the near hand and cuff in view at full steering lock.
+                VehicleKind::Bike if self.borrowed.is_some() => (1.51, 0.286, wheel.rider_lift),
                 VehicleKind::Bike => (1.51, 0.238, wheel.rider_lift),
             };
             height +=

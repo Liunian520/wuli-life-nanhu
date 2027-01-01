@@ -32,6 +32,7 @@ pub(super) struct Lighting {
     pub weather: f32,
     pub sun: [f32; 4],
     pub thermal: f32,
+    pub car_contact: [f32; 4],
 }
 
 struct Page {
@@ -183,7 +184,7 @@ impl Campus {
             .new_shader(
                 ShaderSource::Glsl {
                     vertex: include_str!("../campus.vert"),
-                    fragment: include_str!("../campus.frag"),
+                    fragment: &fragment(include_str!("../campus.frag")),
                 },
                 mq::ShaderMeta {
                     uniforms: mq::UniformBlockLayout { uniforms },
@@ -451,6 +452,7 @@ mod tests {
                 "Weather" => std::mem::offset_of!(Lighting, weather),
                 "Sun" => std::mem::offset_of!(Lighting, sun),
                 "Thermal" => std::mem::offset_of!(Lighting, thermal),
+                "CarContact" => std::mem::offset_of!(Lighting, car_contact),
                 other => panic!("unmapped uniform {other}"),
             };
             assert_eq!(offset, expected, "{}", u.name);

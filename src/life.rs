@@ -361,23 +361,38 @@ fn bike_rider(i: usize, time: f32) -> (Vec2, f32) {
     bike_lane(i, time * (3.5 + (i % 3) as f32 * 0.45) + i as f32 * 31.7)
 }
 
-fn draw_bike_rider(s: &mut Scene, p: Vec2, yaw: f32, time: f32, i: usize, waiting: bool) {
+fn draw_bike_rider(
+    s: &mut Scene,
+    p: Vec2,
+    yaw: f32,
+    time: f32,
+    i: usize,
+    waiting: bool,
+    rider: traffic::RiderState,
+) {
     let delivery = i == RIDES.len();
     let look = models::Walker::Student(if delivery { 214 } else { 200 + i });
-    let ride = Ride::EBike(None, ebike::Rider::default());
+    let reaction = rider.reaction;
+    let (feet, ride) = if reaction.knocked() {
+        let pose = traversal::Pose::collapse(reaction.fall_phase());
+        (reaction.landing(p, rider.landing), Ride::Action(pose))
+    } else if waiting {
+        (
+            p + dir(yaw).perp() * 0.64,
+            reaction.pose(yaw).map_or(Ride::Walk, Ride::Action),
+        )
+    } else {
+        (
+            p,
+            Ride::EBike(None, ebike::Rider::default().bracing(reaction.lean(yaw))),
+        )
+    };
     look.draw(
         s,
-        xyz(
-            if waiting {
-                p + dir(yaw).perp() * 0.64
-            } else {
-                p
-            },
-            traversal::vehicle_ground(p) + street::ground(p),
-        ),
+        xyz(feet, traversal::vehicle_ground(feet) + street::ground(feet)),
         yaw,
         (time * 8. + i as f32, 0.),
-        if waiting { Ride::Walk } else { ride },
+        ride,
         false,
     );
     cycles::traffic(s, p, yaw, i, time, waiting);
@@ -399,7 +414,7 @@ pub(crate) fn draw_traffic(s: &mut Scene, g: &Game, focus: Vec2, eye: Vec2, clea
     for i in 0..=RIDES.len() {
         let (p, yaw, waiting, spin, _) = g.traffic.pose(i, g.time);
         if p.distance_squared(focus) < 63. * 63. && p.distance_squared(eye) > clearance {
-            draw_bike_rider(s, p, yaw, spin / 15., i, waiting);
+            draw_bike_rider(s, p, yaw, spin / 15., i, waiting, g.traffic.riders[i]);
         }
     }
     for (i, (_, _, color)) in CARS.into_iter().enumerate() {

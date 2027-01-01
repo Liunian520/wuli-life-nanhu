@@ -274,7 +274,11 @@ impl Raid {
         let y = l.h * 0.5;
         let win = self.outcome == Result::Won;
         let accent = if win { MINT } else { CORAL };
-        let title = if let Some(d) = &run.defense {
+        let title = if self.fatal_crash {
+            "碰撞，生命耗尽"
+        } else if self.fatal_fall {
+            "高处落地，生命耗尽"
+        } else if let Some(d) = &run.defense {
             if win {
                 "本次守卫完成"
             } else if d.hp <= 0. {

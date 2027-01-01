@@ -1,4 +1,5 @@
 use super::*;
+mod contact;
 mod rain;
 mod stream;
 use macroquad::miniquad::{Comparison, PipelineParams, UniformDesc, UniformType};
@@ -57,6 +58,16 @@ fn depth_row(cam: &Camera3D) -> Vec2 {
     vec2((far + near) / (far - near), -2. * near * far / (far - near))
 }
 
+// Expand only at material creation. Both draw paths compile the same GLSL,
+// after the ES version, extension directives and precision declaration.
+pub(crate) fn fragment(source: &str) -> String {
+    source.replacen(
+        "#include \"light/look.glsl\"",
+        include_str!("light/look.glsl"),
+        1,
+    )
+}
+
 fn campus_params() -> MaterialParams {
     MaterialParams {
         pipeline_params: PipelineParams {
@@ -82,6 +93,7 @@ fn campus_params() -> MaterialParams {
             UniformDesc::new("Weather", UniformType::Float1),
             UniformDesc::new("Sun", UniformType::Float4),
             UniformDesc::new("Thermal", UniformType::Float1),
+            UniformDesc::new("CarContact", UniformType::Float4),
         ],
         textures: vec![
             "Grain".into(),
@@ -98,6 +110,7 @@ pub struct Light {
     campus: RefCell<Option<stream::Campus>>,
     shadow: RenderTarget,
     caster: Material,
+    contacts: Material,
     shadow_key: Cell<u8>,
     rain: rain::Rain,
     silhouettes: RenderTarget,
@@ -367,7 +380,13 @@ void main(){
     caster
 }
 
-fn bake_height(scene: &Scene, target: &RenderTarget, caster: &Material, slope: Vec2) {
+fn bake_height(
+    scene: &Scene,
+    target: &RenderTarget,
+    caster: &Material,
+    contacts: &Material,
+    slope: Vec2,
+) {
     set_camera(&Camera3D {
         render_target: Some(target.clone()),
         ..Default::default()
@@ -383,6 +402,7 @@ fn bake_height(scene: &Scene, target: &RenderTarget, caster: &Material, slope: V
         // SAFETY: render thread only, after the last draw borrow ended.
         unsafe { macroquad::window::get_internal_gl() }.flush();
     }
+    contact::bake(scene, contacts, slope);
     set_default_camera();
     gl_use_default_material();
 }
@@ -392,7 +412,7 @@ impl Light {
         let material = load_material(
             ShaderSource::Glsl {
                 vertex: include_str!("campus.vert"),
-                fragment: include_str!("campus.frag"),
+                fragment: &fragment(include_str!("campus.frag")),
             },
             campus_params(),
         )
@@ -409,8 +429,9 @@ impl Light {
             },
         );
         let caster = shadow_caster(&textures[1]);
+        let contacts = contact::material();
         let (key, slope) = projection_key(hour, weather);
-        bake_height(scene, &target, &caster, slope);
+        bake_height(scene, &target, &caster, &contacts, slope);
         material.set_uniform("DamageA", Vec3::ZERO);
         material.set_uniform("DamageB", Vec3::ZERO);
         material.set_uniform_array("CampusDmg", &[Vec4::ZERO; 8]);
@@ -431,7 +452,7 @@ impl Light {
         let mirror = load_material(
             ShaderSource::Glsl {
                 vertex: include_str!("campus.vert"),
-                fragment: include_str!("reflection.frag"),
+                fragment: &fragment(include_str!("reflection.frag")),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -499,6 +520,7 @@ impl Light {
             rain: rain::Rain::new(&target.texture),
             shadow: target,
             caster,
+            contacts,
             shadow_key: Cell::new(key),
             textures,
             actor_scene: RefCell::new(Scene::render_only()),
@@ -522,7 +544,7 @@ impl Light {
         let source = sun(g.atmosphere).extend(if g.lite { 0. } else { 1. });
         let (key, slope) = projection_key(g.atmosphere, g.weather);
         if self.shadow_key.get() != key {
-            bake_height(scene, &self.shadow, &self.caster, slope);
+            bake_height(scene, &self.shadow, &self.caster, &self.contacts, slope);
             self.shadow_key.set(key);
         }
         let mut moving = self.actor_scene.borrow_mut();
@@ -695,6 +717,15 @@ impl Light {
         let [left, right] = models::gait::Gait::contacts(g);
         self.material.set_uniform("FootL", left);
         self.material.set_uniform("FootR", right);
+        // The shadow camera can look well ahead of a moving car. Keep the
+        // contact patch on its chassis, including while the camera orbits.
+        let car_contact = if g.driving && !g.bird {
+            let forward = dir(g.face);
+            vec4(g.p.x, g.p.y, forward.x, forward.y)
+        } else {
+            Vec4::ZERO
+        };
+        self.material.set_uniform("CarContact", car_contact);
         let player = vec4(
             origin.x,
             origin.y,
@@ -737,6 +768,7 @@ impl Light {
                 weather: g.weather.shader(),
                 sun: source.to_array(),
                 thermal: self.prev_thermal.get(),
+                car_contact: car_contact.to_array(),
             };
             campus.draw(scene, cam, lighting, streamed.then_some(&moving))
         } else {

@@ -618,3 +618,94 @@ fn hall_gallery_prevents_contact_damage_from_frogs_below() {
     r.step_minions(1. / 60., 1., 120);
     assert!(r.life < initial.0 && r.armor < initial.1);
 }
+
+#[test]
+fn fall_damage_ignores_combat_buffs_and_uses_raid_life() {
+    let mut g = Game::default();
+    g.start_invasion(0);
+    let r = &mut g.raid;
+    r.active[0] = 2.;
+    r.career.counter = 1.;
+    r.armor = 70.;
+    let boss = r.hp;
+    assert!(!r.fall_impact(22.));
+    assert_eq!((r.life, r.armor, r.hp), (78., 70., boss));
+    assert!(r.fall_impact(90.));
+    assert!(r.finished() && !r.won() && r.fatal_fall);
+    assert!(!r.fall_impact(90.));
+    assert_eq!(r.life, 0.);
+}
+
+#[test]
+fn traffic_impact_uses_sortie_life_and_never_spends_banked_value() {
+    let mut g = Game {
+        extraction_bank: 1750,
+        ..Default::default()
+    };
+    g.start_extraction();
+    g.raid.sortie.as_mut().unwrap().hold = 3.;
+    g.raid.sortie.as_mut().unwrap().value = 925;
+    let hit = crate::incident::crash::Hit::seated(5., Vec2::X, false);
+    g.receive_impact(hit);
+    assert_eq!(g.raid.life, 100. - hit.damage);
+    assert_eq!(g.raid.sortie.as_ref().unwrap().hold, 0.);
+    g.motion.crash.step(1.);
+    g.receive_impact(crate::incident::crash::Hit::seated(24., Vec2::Y, false));
+    assert!(g.fall_animating() && g.raid.finished() && !g.raid.won());
+    assert!(g.raid.fatal_crash && !g.raid.fatal_fall);
+    assert_eq!((g.health, g.raid.life, g.raid.bank()), (100., 0., 1750));
+    assert_eq!(g.raid.sortie.as_ref().unwrap().value, 0);
+    g.start_extraction();
+    assert!(!g.fell() && !g.raid.fatal_crash && g.eye_view());
+}
+
+#[test]
+fn fall_interrupts_extraction_and_only_loses_the_current_bag() {
+    let mut g = Game {
+        extraction_bank: 1750,
+        ..Default::default()
+    };
+    g.start_extraction();
+    let r = &mut g.raid;
+    let run = r.sortie.as_mut().unwrap();
+    run.hold = 3.1;
+    run.value = 1500;
+    assert!(!r.fall_impact(5.));
+    assert_eq!(r.sortie.as_ref().unwrap().hold, 0.);
+    g.h += 12.;
+    for _ in 0..90 {
+        g.foot_step(1. / 60., false, false);
+        if g.fell() {
+            break;
+        }
+    }
+    assert!(g.fall_animating() && g.raid.finished() && !g.raid.won());
+    assert_eq!((g.health, g.raid.life, g.raid.bank()), (100., 0., 1750));
+    assert_eq!(g.raid.sortie.as_ref().unwrap().value, 0);
+    g.start_extraction();
+    assert!(!g.fell() && !g.raid.fatal_fall && g.eye_view());
+}
+
+#[test]
+fn scripted_arrival_is_safe_and_falling_in_defense_banks_rewards_once() {
+    let mut g = Game {
+        extraction_bank: 800,
+        ..Default::default()
+    };
+    g.deploy_defense(0);
+    assert!(g.raid.dropping() && !g.raid.fall_impact(100.));
+    assert_eq!(g.raid.life, 100.);
+    g.step_insertion(0., &campus::world(), true);
+    g.raid.sortie.as_mut().unwrap().value = 500;
+    g.h += 12.;
+    for _ in 0..90 {
+        g.foot_step(1. / 60., false, false);
+        if g.fell() {
+            break;
+        }
+    }
+    assert!(g.fall_animating() && g.raid.finished() && !g.raid.won());
+    assert_eq!(g.extraction_bank, 1300);
+    g.settle_bag();
+    assert_eq!(g.extraction_bank, 1300);
+}

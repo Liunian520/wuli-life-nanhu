@@ -1,6 +1,7 @@
 //! Ground traffic is simulated once per tick. Rendering and borrowing read
 //! these same poses. The route clock is a target, never a position override.
 use super::*;
+use incident::crash::{Hit, Reaction};
 use parking::Bike;
 use traversal::Solid;
 
@@ -21,6 +22,7 @@ struct Body {
     role: Role,
     on_foot: bool,
     previous: (Vec2, f32),
+    start: Vec2,
     p: Vec2,
     yaw: f32,
     base: f32,
@@ -52,15 +54,23 @@ fn route(i: usize, t: f32) -> (Vec2, f32, bool) {
     }
 }
 
+pub(crate) fn vehicle_half(kind: VehicleKind) -> Vec2 {
+    match kind {
+        VehicleKind::Car => pt(0.99, 2.05),
+        VehicleKind::Scooter => pt(0.29, 0.73),
+        VehicleKind::Bike => pt(0.345, 0.93),
+    }
+}
+
 impl Body {
     fn new(role: Role, p: Vec2, yaw: f32, kind: Option<VehicleKind>) -> Self {
         let (half, height, mass) = match kind {
-            Some(VehicleKind::Car) => (pt(0.99, 2.05), 1.54, 1380.),
-            Some(VehicleKind::Scooter) => (pt(0.29, 0.73), 1.88, 94.),
+            Some(VehicleKind::Car) => (vehicle_half(VehicleKind::Car), 1.54, 1380.),
+            Some(VehicleKind::Scooter) => (vehicle_half(VehicleKind::Scooter), 1.88, 94.),
             Some(VehicleKind::Bike) => match role {
                 Role::Parked(_, b) if b.pedal() => (pt(0.31, 0.91), 1.08, 22.),
                 Role::Parked(..) => (pt(0.33, 0.91), 1.18, 58.),
-                _ => (pt(0.345, 0.93), 1.84, 128.),
+                _ => (vehicle_half(VehicleKind::Bike), 1.84, 128.),
             },
             None => (pt(0.29, 0.29), 1.7, 74.),
         };
@@ -68,6 +78,7 @@ impl Body {
             role,
             on_foot: kind.is_none(),
             previous: (p, yaw),
+            start: p,
             p,
             yaw,
             base: traversal::vehicle_ground(p),
@@ -312,9 +323,53 @@ fn overlap(a: Solid, b: Solid) -> Option<(Vec2, f32)> {
 
 #[derive(Default)]
 struct Impact {
+    player: Hit,
+    riders: [Hit; FIRST_CAR],
     speed: f32,
     normal: Vec2,
     point: Vec2,
+}
+
+impl Impact {
+    fn occupant(&mut self, body: &Body, delta: f32, normal: Vec2) {
+        // A light rack can move a long way without appreciably slowing a
+        // car. Charge the occupant for their actual change in velocity.
+        // The occupant initially keeps moving relative to the slowing frame.
+        let hit = Hit::seated(delta, -normal, body.half.x > 0.7);
+        match body.role {
+            Role::Player => self.player.strongest(hit),
+            Role::Lane(i) if i < FIRST_CAR => self.riders[i].strongest(hit),
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct RiderState {
+    lost: f32,
+    pub reaction: Reaction,
+    pub landing: Vec2,
+}
+
+impl RiderState {
+    fn step(&mut self, b: &mut Body, hit: Hit, scene: &Scene, dt: f32) -> f32 {
+        self.reaction.step(dt);
+        let mut loss = 0.;
+        if self.reaction.ready() && hit.damage > 0. {
+            loss = hit.damage.min(100. - self.lost);
+            self.lost += loss;
+            self.reaction = Reaction::start(hit, self.lost >= 100., true);
+            let side = dir(b.yaw).perp();
+            let side = if side.dot(hit.away) < 0. { -side } else { side };
+            self.landing = slide(&scene.walls, b.p, side * 0.8 + hit.away * 0.28, 0.31);
+        }
+        if self.reaction.knocked() {
+            // The bike remains a physical obstacle, but a fallen rider
+            // cannot accelerate it back onto its scheduled route.
+            b.brake = b.brake.max(0.25);
+        }
+        loss
+    }
 }
 
 // Foot contact is one-way. A person may be blocked or carried along
@@ -360,13 +415,19 @@ fn collide(a: &mut Body, b: &mut Body, scene: &Scene, impact: &mut Impact) -> bo
     let speed = (-relative.dot(n)).max(0.);
     let point = (a.p + b.p) * 0.5;
     if a.role == Role::Player && speed > impact.speed {
-        *impact = Impact {
-            speed,
-            normal: n,
-            point,
-        };
+        impact.speed = speed;
+        impact.normal = n;
+        impact.point = point;
     }
     if a.on_foot {
+        let scale = match b.role {
+            Role::Parked(..) => 0.32,
+            _ if b.half.x > 0.7 => 1.,
+            _ => 0.64,
+        };
+        impact
+            .player
+            .strongest(Hit::pedestrian(b.velocity, a.velocity, n, scale));
         pedestrian_contact(a, b, n, depth, scene);
         return true;
     }
@@ -389,6 +450,9 @@ fn collide(a: &mut Body, b: &mut Body, scene: &Scene, impact: &mut Impact) -> bo
         } else {
             a_share
         };
+        let normal_delta = speed * (1. + bounce);
+        impact.occupant(a, normal_delta * weight, n);
+        impact.occupant(b, normal_delta * (1. - weight), -n);
         a.impulse(n, dv * weight, point);
         b.impulse(-n, -dv * (1. - weight), point);
     }
@@ -419,6 +483,7 @@ fn racks() -> &'static [Body] {
 pub(crate) struct Traffic {
     parked: Vec<Body>,
     lanes: Vec<Body>,
+    pub(super) riders: [RiderState; FIRST_CAR],
     active: Vec<Body>,
     nearby: Vec<Solid>,
 }
@@ -623,11 +688,15 @@ impl Game {
             }
         }
         for b in &mut active {
+            b.start = b.p;
             if matches!(b.role, Role::Parked(..)) {
                 b.prepare(dt);
             }
         }
-        let mut impact = Impact::default();
+        let mut impact = Impact {
+            player: std::mem::take(&mut self.motion.wall_hit),
+            ..Default::default()
+        };
         let speed = active
             .iter()
             .map(|b| b.velocity.length() + b.turn.abs() * b.half.y)
@@ -680,7 +749,23 @@ impl Game {
             b.base = traversal::vehicle_ground(b.p);
             match b.role {
                 Role::Parked(j, _) => self.traffic.parked[j] = b,
-                Role::Lane(i) => self.traffic.lanes[i] = b,
+                Role::Lane(i) => {
+                    if !self.sightseeing()
+                        && i < FIRST_CAR
+                        && (b.p.distance_squared(self.p) < 76. * 76.
+                            || self.traffic.riders[i].reaction.knocked())
+                    {
+                        let loss = self.traffic.riders[i].step(&mut b, impact.riders[i], scene, dt);
+                        if loss > 0. {
+                            self.combat_fx.number(b.p, b.base + 1.25, loss);
+                        }
+                    }
+                    if self.traffic_walkers(scene, b.solid(), b.start, dt) {
+                        b.brake = b.brake.max(0.85);
+                        b.disturbed = true;
+                    }
+                    self.traffic.lanes[i] = b;
+                }
                 Role::Cruiser(id) => {
                     if b.disturbed
                         && let Some(p) = &mut self.pursuit
@@ -709,6 +794,9 @@ impl Game {
                 .yield_to_traffic(nearby, self.p, self.time, dt, &scene.walls);
         }
         self.traffic.active = active;
+        if !teleported {
+            self.receive_impact(impact.player);
+        }
     }
 }
 
@@ -731,6 +819,66 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn car_impact_is_one_injury_across_frame_rates_and_solver_iterations() {
+        let scene = Scene::stage();
+        for hz in [10, 30, 60, 144] {
+            let mut g = facing_car();
+            g.motion.grounded = true;
+            let dt = 1. / hz as f32;
+            for _ in 0..hz {
+                g.motion.crash.step(dt);
+                simulate(&mut g, &scene, dt, Vec2::ZERO);
+            }
+            assert!((g.health - 83.).abs() <= 1., "{hz} Hz: {}", g.health);
+            assert!(g.pursuit.is_none() && !g.fell());
+        }
+    }
+
+    #[test]
+    fn hard_stop_charges_normal_speed_once_and_keeps_the_rider_mounted() {
+        let scene = Scene::stage();
+        let mut g = Game {
+            p: pt(-439., 87.),
+            bike: true,
+            velocity: pt(0., -10.),
+            ..Default::default()
+        };
+        let fence = Solid::new(g.p - Vec2::Y * 1.15, 0., pt(5., 0.1), 0., 2.);
+        g.motion.solids.push(fence);
+        let frame = Frame::capture(&g);
+        g.vehicle_step(0.06);
+        assert!(g.motion.wall_hit.heavy());
+        g.step_traffic(&scene, frame, 0.06);
+        assert_eq!(g.health, 100. - Hit::seated(10., Vec2::Y, false).damage);
+        assert!(g.bike && !g.fell() && !g.motion.crash.knocked());
+        assert_eq!(g.motion.wall_hit.damage, 0.);
+        g.motion.crash.step(0.10);
+        assert!(g.motion.crash.lean(g.face).x > 0.);
+    }
+
+    #[test]
+    fn mass_transfer_injures_rider_but_a_light_bike_does_not_crush_a_driver() {
+        let s = Scene::stage();
+        let mut car = Body::new(Role::Player, pt(-1.28, 0.), 0., Some(VehicleKind::Car));
+        let mut bike = Body::new(Role::Lane(0), Vec2::ZERO, 0., Some(VehicleKind::Bike));
+        let mut impact = Impact::default();
+        car.velocity = pt(10., 0.);
+        assert!(collide(&mut car, &mut bike, &s, &mut impact));
+        assert_eq!(impact.player.damage, 0.);
+        let hit = impact.riders[0];
+        let mut rider = RiderState::default();
+        assert!(rider.step(&mut bike, hit, &s, 0.01) >= 23.);
+        assert!(rider.reaction.knocked() && bike.brake > 0.);
+        assert_eq!(rider.step(&mut bike, hit, &s, 0.1), 0.);
+        rider.step(&mut bike, Hit::default(), &s, 2.);
+        assert!(!rider.reaction.knocked());
+        rider.step(&mut bike, Hit::seated(24., Vec2::X, false), &s, 0.1);
+        rider.step(&mut bike, Hit::default(), &s, 3.);
+        assert!(rider.reaction.fatal && rider.reaction.knocked());
+        assert_eq!(rider.lost, 100.);
+    }
+
     #[test]
     fn lab_drive_leaves_room_for_bikes_beside_cars() {
         let bike = Body::lane(5, 0.).half.x;

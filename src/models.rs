@@ -1,4 +1,5 @@
 use super::*;
+mod grip;
 impl Scene {
     pub(crate) fn tailored(&mut self, points: [Vec3; 4], normals: [Vec3; 4], color: u32) {
         self.emit_quad(points, c(color), 10., normals);
@@ -547,8 +548,9 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
             )
         } else if let Ride::EBike(_, rider) = ride {
             let joint = rider.body_point(shoulder);
-            let grip = vec3(0., ebike::GRIP_HEIGHT + 0.06, -ebike::REACH)
-                + Quat::from_rotation_y(-rider.bars) * Vec3::X * (side * 0.293);
+            let grip = rider.controls.center()
+                + Vec3::Y * 0.06
+                + Quat::from_rotation_y(-rider.bars) * rider.controls.grip(side);
             let bend = elbow + 0.55 * (joint - shoulder) + Vec3::Z * (grip.z + ebike::REACH) * 0.42;
             (joint, bend, grip)
         } else {
@@ -911,6 +913,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         near,
         hero,
         guard || shirt == 0x36576a || matches!(ride, Ride::EBike(..)),
+        action.map_or(0., traversal::Pose::eye_closure),
     );
     if matches!(ride, Ride::EBike(..)) {
         s.loft(
@@ -1203,9 +1206,10 @@ pub fn first_person_limbs(s: &mut Scene, g: &Game) {
 
 // Close-up controls are world geometry. Looking sideways leaves the grips
 // on the bicycle, and the same tyre and terrain transforms move the frame.
-pub fn handlebars(s: &mut Scene, g: &Game, scooter: bool) {
-    let wheel = &g.suspension;
-    let ride = if scooter {
+pub fn handlebars(s: &mut Scene, g: &Game) {
+    let frame = (s.origin, s.yaw);
+    let bars = ebike::Bars::for_game(g);
+    let ride = if bars == ebike::Bars::Board {
         Ride::Scooter
     } else {
         Ride::EBike(None, ebike::Rider::for_game(g))
@@ -1219,130 +1223,62 @@ pub fn handlebars(s: &mut Scene, g: &Game, scooter: bool) {
         ride,
         View::FirstPerson,
     );
-    s.origin = xyz(g.p, 0.);
-    s.yaw = g.face;
-    let height = 1.24;
-    let metal = 0xabb8ba;
-    if scooter {
-        s.cube(0., 0.22, 0., 0.21, 0.081, 1.27, 0x21272b);
-        s.rod(
-            vec3(0., 0.18, -0.59),
-            vec3(0., height, -0.56),
-            0.042,
-            0.032,
-            INK,
-            12,
-        );
+    if bars == ebike::Bars::Board {
+        board(s, g);
     } else {
         ebike::draw(s, g, true);
     }
-    if scooter {
-        s.origin = xyz(g.p + dir(g.face) * 0.56, height);
-        s.yaw += wheel.steer;
-        s.rod(-Vec3::X * 0.235, Vec3::X * 0.235, 0.014, 0.014, metal, 16);
-        s.cube(0., 0., 0., 0.069, 0.053, 0.065, 0x334147);
-        s.cube(0., 0.028, 0., 0.063, 0.005, 0.022, GOLD);
-    }
-    let skin = 0xe0aa86;
+    grip::draw(s, g, bars);
+    (s.origin, s.yaw) = frame;
+}
+
+fn board(s: &mut Scene, g: &Game) {
+    let wheel = &g.suspension;
+    s.origin = xyz(g.p, 0.);
+    s.yaw = g.face;
+    let height = ebike::Bars::Board.center().y;
+    let metal = 0xabb8ba;
+    s.cube(0., 0.22, 0., 0.21, 0.081, 1.27, 0x21272b);
+    s.rod(
+        vec3(0., 0.18, -0.59),
+        vec3(0., height, -0.56),
+        0.042,
+        0.032,
+        INK,
+        12,
+    );
+    ebike::Bars::Board.attach(s, g, 0.);
+    s.rod(-Vec3::X * 0.235, Vec3::X * 0.235, 0.014, 0.014, metal, 16);
+    s.cube(0., 0., 0., 0.069, 0.053, 0.065, 0x334147);
+    s.cube(0., 0.028, 0., 0.063, 0.005, 0.022, GOLD);
+
     let rubber = 0x20282e;
     for k in [-1., 1.] {
         let x = Vec3::X * k;
-        if scooter {
-            s.ball(
-                x * 0.022 + vec3(0., 0.027, 0.021),
-                Vec3::splat(0.005),
-                metal,
-            );
-            s.rod(x * 0.202, x * 0.35, 0.022, 0.024, rubber, 16);
-            for i in 0..=9 {
-                let a = x * (0.204 + 0.016 * i as f32);
-                s.rod(a, a + x * 0.004, 0.024, 0.024, 0x384145, 12);
-            }
-            s.ball(x * 0.35, vec3(0.009, 0.024, 0.024), rubber);
-            let pivot = vec3(k * 0.184, -0.01, -0.038);
-            s.rod(x * 0.184, pivot, 0.022, 0.013, rubber, 10);
-            let tip = vec3(k * 0.302, -0.018, -0.074 + wheel.brake * 0.032);
-            s.rod(pivot, tip, 0.009, 0.006, 0x657379, 10);
-            s.ball(tip, Vec3::splat(0.008), metal);
-            // Bowden cables loop down from the brake levers to the fork.
-            let mut prev = pivot;
-            for i in 1..=12 {
-                let t = i as f32 / 12.;
-                let p = pivot.lerp(vec3(-k * 0.036, -0.24, 0.051), t)
-                    + vec3(-k * 0.07, 0.066, -0.158) * (4. * t * (1. - t));
-                s.rod(prev, p, 0.0035, 0.0035, rubber, 7);
-                prev = p;
-            }
-        }
-        let twist = if !scooter && k > 0. {
-            wheel.throttle
-        } else {
-            0.
-        };
-        let palm = vec3(
-            k * if scooter { 0.277 } else { 0.293 },
-            0.029,
-            0.012 + twist * 0.009,
-        );
-        let wrist = palm + vec3(k * 0.015, -0.016 - 0.025 * twist, 0.093);
-        let body = Quat::from_rotation_y(wheel.bars());
-        // Shoulders follow the rider, hands stay on the grips. Compensate
-        // for the chassis rotating about the road beneath the rider.
-        let travel = if scooter {
-            Vec3::ZERO
-        } else {
-            vec3(0., wheel.rider_lift - wheel.lift, -1.38 * wheel.pitch.sin())
-        };
-        let elbow = body * (vec3(k * 0.342, -0.108, 0.446) + travel * 0.6);
-        let shoulder = body * (vec3(k * 0.222, 0.276, 0.59) + travel);
-        s.sleeve(
-            shoulder,
-            elbow,
-            &[(0., 0.096), (0.56, 0.088), (0.87, 0.086), (1., 0.078)],
-            apparel::IVORY,
-            18,
-        );
-        s.ball(elbow, Vec3::splat(0.079), apparel::IVORY);
-        s.sleeve(
-            elbow,
-            wrist,
-            &[
-                (0., 0.078),
-                (0.52, 0.071),
-                (0.82, 0.066),
-                (0.91, 0.071),
-                (1., 0.056),
-            ],
-            apparel::IVORY,
-            18,
-        );
-        s.rod(wrist.lerp(elbow, 0.08), wrist, 0.058, 0.051, 0x25354a, 16);
-        apparel::cuff(s, wrist, palm, 0xb45334);
-        let joint = wrist.lerp(palm, 0.34);
-        s.rod(wrist.lerp(elbow, 0.032), joint, 0.042, 0.037, skin, 16);
-        s.rod(joint, palm, 0.037, 0.041, skin, 16);
-        s.ball(palm, vec3(0.05, 0.032, 0.049), skin);
-        for i in 0..4 {
-            let reach = if i < 2 { wheel.lever } else { 0. };
-            let knuckle = palm
-                + vec3(
-                    k * (i as f32 - 1.5) * 0.022,
-                    0.015 - 0.002 * i as f32,
-                    -0.029,
-                );
-            let curl = knuckle + vec3(0., -0.032 + 0.012 * reach, -0.021 - 0.022 * reach);
-            s.rod(knuckle, curl, 0.013, 0.011, skin, 9);
-            s.ball(knuckle, Vec3::splat(0.013), skin);
-            s.rod(curl, curl + vec3(0., -0.023, 0.018), 0.011, 0.009, skin, 8);
-        }
         s.ball(
-            palm - x * 0.043 + Vec3::Z * 0.02,
-            vec3(0.02, 0.026, 0.039),
-            skin,
+            x * 0.022 + vec3(0., 0.027, 0.021),
+            Vec3::splat(0.005),
+            metal,
         );
-    }
-    if !scooter {
-        return;
+        s.rod(x * 0.202, x * 0.35, 0.022, 0.024, rubber, 16);
+        for i in 0..=9 {
+            let a = x * (0.204 + 0.016 * i as f32);
+            s.rod(a, a + x * 0.004, 0.024, 0.024, 0x384145, 12);
+        }
+        s.ball(x * 0.35, vec3(0.009, 0.024, 0.024), rubber);
+        let [pivot, _, tip] = ebike::Bars::Board.lever(k, wheel.lever);
+        s.rod(x * 0.184, pivot, 0.022, 0.013, rubber, 10);
+        s.rod(pivot, tip, 0.009, 0.006, 0x657379, 10);
+        s.ball(tip, Vec3::splat(0.008), metal);
+        // Bowden cables loop down from the brake levers to the fork.
+        let mut prev = pivot;
+        for i in 1..=12 {
+            let t = i as f32 / 12.;
+            let p = pivot.lerp(vec3(-k * 0.036, -0.24, 0.051), t)
+                + vec3(-k * 0.07, 0.066, -0.158) * (4. * t * (1. - t));
+            s.rod(prev, p, 0.0035, 0.0035, rubber, 7);
+            prev = p;
+        }
     }
     // Bell and thumb lever.
     s.rod(Vec3::X * 0.123, Vec3::X * 0.148, 0.019, 0.019, rubber, 12);
