@@ -1,6 +1,8 @@
 use super::*;
 use light::Seed;
 
+mod panels;
+
 pub(crate) const MESH_VERTICES: usize = 3200;
 pub(crate) const CIRCLE_SAMPLES: usize = 33;
 
@@ -291,6 +293,13 @@ impl Scene {
 impl Scene {
     pub fn cluster(&mut self) {
         self.contacts_grid = self.solids.as_deref().map(traversal::ContactGrid::new);
+        // Resolve the original modelling order before sorting by tile. The
+        // final meshes below regenerate indices, bounds and page membership.
+        let mut surfaces = std::mem::take(&mut self.parts)
+            .into_iter()
+            .map(|m| m.vertices)
+            .collect::<Vec<_>>();
+        panels::trim(&mut surfaces);
         // Count first so the persistent mesh storage fits its contents. The
         // temporary face IDs let us drain input meshes as we fill the bins.
         #[derive(Default)]
@@ -300,10 +309,10 @@ impl Scene {
         }
         let mut order = std::collections::BTreeMap::new();
         let mut bins = Vec::<Bin>::new();
-        let mut ids = Vec::with_capacity(self.parts.iter().map(|m| m.vertices.len() / 4).sum());
+        let mut ids = Vec::with_capacity(surfaces.iter().map(|m| m.len() / 4).sum());
         let mut last = None;
-        for part in &self.parts {
-            for face in part.vertices.as_chunks::<4>().0 {
+        for part in &surfaces {
+            for face in part.as_chunks::<4>().0 {
                 let p = (face[0].position + face[2].position) * 0.5;
                 let key = ((p.x / 32.).floor() as i32, (p.z / 32.).floor() as i32);
                 let id = match last {
@@ -319,8 +328,8 @@ impl Scene {
             }
         }
         let mut ids = ids.into_iter();
-        for part in self.parts.drain(..) {
-            for face in part.vertices.as_chunks::<4>().0 {
+        for part in surfaces {
+            for face in part.as_chunks::<4>().0 {
                 let bin = &mut bins[ids.next().unwrap()];
                 let bucket = &mut bin.meshes;
                 if bucket
@@ -421,6 +430,103 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coplanar_batches_leave_matching_finishes_and_custom_uvs_intact() {
+        let mut s = Scene::default();
+        s.floor(12., 12., 8., 8., 3., 0xebe9df);
+        s.floor(10., 12., 2., 4., 3., 0xebe9df);
+        s.floor(14., 12., 2., 4., 3., 0x244860);
+        s.parts[0].vertices[9].uv.x = 4.;
+        s.cluster();
+        assert_eq!(s.parts[0].vertices.len(), 12);
+        assert_eq!(s.parts[0].vertices[9].uv.x, 4.);
+    }
+
+    #[test]
+    fn coplanar_roof_and_plinth_cover_the_wing_only_once() {
+        let mut s = Scene::stage();
+        s.origin = vec3(433.5, 1.26, -64.7);
+        s.yaw = 0.25;
+        landmarks::wing(&mut s, 0., 0., 54.5, 16.9, 4);
+        s.cluster();
+        for y in [1.26, 15.66] {
+            let count = s
+                .parts
+                .iter()
+                .flat_map(|m| m.vertices.as_chunks::<4>().0)
+                .filter(|q| {
+                    q.iter().all(|v| (v.position.y - y).abs() < 0.0001)
+                        && (q[2].position - q[0].position).length() > 55.
+                })
+                .count();
+            assert_eq!(count, 1, "overlapping covers at {y}");
+        }
+    }
+
+    #[test]
+    fn coplanar_window_cut_preserves_reveals_and_the_surrounding_wall() {
+        let mut s = Scene {
+            origin: vec3(471., 0., 351.),
+            yaw: -0.72,
+            ..Default::default()
+        };
+        let mut pane = |x: f32, z: f32, col| {
+            let p = vec3(x, 2., z);
+            let a = Vec3::X * if x == 0. { 4. } else { 1. };
+            let b = Vec3::Y * if x == 0. { 2. } else { 1. };
+            s.quad(
+                [p - a - b, p + a - b, p + a + b, p - a + b],
+                c(col),
+                geometry::surface(col),
+            );
+        };
+        pane(0., 0., 0xebe9df);
+        pane(-1., 0., 0x244860);
+        pane(1.5, 0.001, 0x244860);
+        s.cluster();
+        let mut areas = [0.; 2];
+        for q in s.parts.iter().flat_map(|m| m.vertices.as_chunks::<4>().0) {
+            let [a, b, c, _] = q.map(|v| v.position);
+            let cross = (b - a).cross(c - a);
+            assert!(cross.dot(q[0].normal.truncate()) > 0.);
+            areas[usize::from(q[0].normal.w == 5.)] += cross.length();
+        }
+        assert!(
+            (areas[0] - 28.).abs() < 0.002 && (areas[1] - 8.).abs() < 0.002,
+            "{areas:?}"
+        );
+    }
+
+    #[test]
+    fn coplanar_trim_replaces_only_the_covered_part_of_a_rotated_wall() {
+        // The Hui court wing has the same end plane for the glass and the
+        // three opaque bands. Exercise the join across a 32 m tile boundary.
+        let mut s = Scene::stage();
+        s.origin = vec3(-416., 0., 160.);
+        s.yaw = -0.19;
+        s.cube(0., 3.8, 0., 12., 7.6, 9., 0x244860);
+        for y in [0.4, 3.9, 7.6] {
+            s.cube(0., y, 0., 12., 0.56, 9.45, 0xece5d6);
+        }
+        let before = s.solids.as_ref().unwrap().len();
+        campus::world_stage_cluster(&mut s);
+        assert_eq!(s.solids.as_ref().unwrap().len(), before);
+        let mut glass = 0.;
+        for m in &s.parts {
+            for q in m.vertices.as_chunks::<4>().0 {
+                if q[0].normal.w == 5. && q[0].normal.x.abs() > 0.9 {
+                    let [a, b, c, _] = q.map(|v| v.position);
+                    glass += (b - a).cross(c - a).length();
+                }
+            }
+        }
+        let expected = 2. * 9. * (7.6 - 0.56 - 0.56 - 0.28);
+        assert!(
+            (glass - expected).abs() < 0.003,
+            "{glass} instead of {expected}"
+        );
+    }
 
     #[test]
     fn sphere_caps_have_the_visible_triangles_normal() {

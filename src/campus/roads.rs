@@ -178,7 +178,12 @@ fn axial(s: &mut Scene, x: f32) {
         band(s, -HALF, HALF, &low, &low, TAR);
         for k in [-1., 1.] {
             let lip = kerb_profile(x + k * HALF);
-            let high = |q| 0.022 + lip(q);
+            // Dropped ends run underneath the through road. Keep their
+            // kerb and paving together, without changing the ride profile.
+            let high = |q| {
+                let rise = lip(q);
+                0.022 + rise - 0.006 * (1. - rise / KERB)
+            };
             band(s, k * HALF, k * HALF, &low, &high, 0x89887f);
             band(s, k * HALF, k * (HALF + 0.24), &high, &high, 0xc8bca7);
             band(s, k * (HALF + 0.24), k * VERGE, &high, &high, STONE);
@@ -847,6 +852,29 @@ pub(super) fn southern_arc(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn coplanar_crossings_keep_the_footway_edge_below_the_paving() {
+        let mut s = Scene::default();
+        pave(&mut s, pt(-14., 0.), pt(0., 0.), 3.2, false);
+        pave(&mut s, pt(0., -14.), pt(0., 14.), 10., true);
+        let quads = s.parts[0].vertices.as_chunks::<4>().0;
+        let [edge, foot, verge, road] = std::array::from_fn(|i| quads[i][0].position.y);
+        assert!(edge < verge && verge < foot && foot < road);
+    }
+
+    #[test]
+    fn coplanar_axial_drop_does_not_overlay_the_cross_street() {
+        let mut s = Scene::default();
+        axial(&mut s, WEST);
+        let end = s
+            .parts
+            .iter()
+            .flat_map(|m| &m.vertices)
+            .filter(|v| v.position.z == 412. && v.normal.w == 1.)
+            .map(|v| v.position.y)
+            .collect::<Vec<_>>();
+        assert!(!end.is_empty() && end.iter().all(|y| *y < 0.022), "{end:?}");
+    }
     #[test]
     fn stripe_follows_the_asphalt_at_grade_changes() {
         let mut s = Scene::default();

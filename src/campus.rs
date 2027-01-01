@@ -79,7 +79,9 @@ fn pave(s: &mut Scene, a: Vec2, b: Vec2, w: f32, carriageway: bool) {
         } else {
             4.4
         },
-        0.008,
+        // Footway edging and the wider road apron cross at junctions. Keep
+        // the stone apron continuous, above the edging and below the path.
+        if foot { 0.006 } else { 0.008 },
         if foot { 0x8e8a7e } else { STONE },
     );
     strip(
