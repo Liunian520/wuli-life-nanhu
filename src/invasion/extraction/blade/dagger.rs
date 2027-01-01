@@ -44,6 +44,12 @@ pub(super) struct Sweep {
 }
 
 impl Sweep {
+    pub(super) fn crosses_center(self, id: u32) -> bool {
+        self.remaining() > 0
+            && !self.victims.contains(&Some(id))
+            && (self.stab || self.lo <= 0. && self.hi >= 0.)
+    }
+
     pub(super) fn remaining(self) -> usize {
         let limit: usize = if self.stab { 1 } else { 2 };
         limit.saturating_sub(self.victims.iter().flatten().count())

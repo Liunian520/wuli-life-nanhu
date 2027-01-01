@@ -366,7 +366,7 @@ env.nanhu_vocal(4,2,24000,0.09,10.8);
 assert.equal(env.nanhu_music(0.08),1);
 assert.equal(music.volume,0.08);
 music.currentTime=17;
-for (const code of ['KeyI','KeyJ','KeyN','KeyK','KeyP','BracketRight','BracketLeft','KeyL','KeyG','Digit1','Digit7','Digit8','KeyF','KeyX','KeyC','KeyZ','Space','Enter','NumpadEnter','Tab','KeyU','F1','F2','F3','F4','F6']) {
+for (const code of ['KeyI','KeyJ','KeyN','KeyK','KeyP','BracketRight','BracketLeft','KeyL','KeyG','Digit1','Digit7','Digit8','KeyF','KeyX','KeyC','KeyZ','Space','Enter','NumpadEnter','Tab','KeyU','KeyR','Home','Numpad1','Numpad3','Numpad7','Numpad9','F1','F2','F3','F4','F5','F6']) {
   let taken=false;
   canvas.send('keydown',{code,preventDefault(){taken=true;}});
   assert.equal(taken,true,code);

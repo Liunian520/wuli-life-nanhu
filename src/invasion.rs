@@ -281,16 +281,16 @@ pub(crate) const GUIDE: [(&str, &str); 10] = [
         "热成像1.4×-4.5×无级变焦，高亮奶蛙/弱点/小蛙与同化同学",
     ),
     (
-        "开局配发突击步枪",
-        "弹药有上限！一次性军械箱遍布全校，拿空不刷新",
+        "1 主武器 / 2 狙击 / 3 切刀",
+        "沿用守馆配装，R 换弹，I 检视，靠近绿色十字箱补弹",
     ),
     (
-        "左键 / E / Q / 1-6",
+        "左键 / E / Q / 4-9",
         "边跑边打！开火、专业技与净化、满能合击、六队支援",
     ),
     (
         "WASD / 空格 / C F X M",
-        "C汽车 / F电动车 / X滑板车疾驰搜箱，按 M 看全校地图",
+        "C汽车 / F电动车 / X滑板车，M 地图，Home 回起点",
     ),
 ];
 
@@ -936,6 +936,7 @@ struct Input {
     reload: bool,
     inspect: bool,
     cast: Option<usize>,
+    support: Option<usize>,
     ultimate: bool,
     professional: bool,
     cycle_weapon: bool,
@@ -1095,6 +1096,8 @@ pub(crate) struct LivePlayer {
 }
 pub(crate) struct Raid {
     sortie: Option<Box<extraction::Sortie>>,
+    // Borrow the same equipment without starting a library round or a wallet.
+    frog_kit: Option<Box<extraction::Sortie>>,
     mantle: Option<(f32, f32, Vec3)>,
     magazine: touch::Magazine,
     time: f32,
@@ -1295,6 +1298,7 @@ impl Default for Raid {
     fn default() -> Self {
         Self {
             sortie: None,
+            frog_kit: None,
             mantle: None,
             magazine: touch::Magazine::default(),
             time: 0.,
@@ -1524,6 +1528,7 @@ impl Raid {
 impl Game {
     pub(crate) fn start_invasion(&mut self, major: usize) {
         self.setup_raid(major);
+        self.raid.borrow_weapons(self.store.defense_bag());
         self.lb.begin_run(leaderboard::BoardKey::InvasionScore);
     }
     fn setup_raid(&mut self, major: usize) {
@@ -1620,12 +1625,12 @@ impl Game {
         if !can_ads {
             self.raid.clear_ads();
         }
-        let wheel_y = if (first || self.raid.extracting()) && can_ads && !self.raid.ir_active() {
+        let wheel_y = if (first || self.raid.field_weapons()) && can_ads && !self.raid.ir_active() {
             mouse_wheel().1
         } else {
             0.
         };
-        let cycle_dir = if is_key_pressed(Tab) {
+        let cycle_dir = if is_key_pressed(Tab) && can_ads {
             1
         } else if wheel_y > 0.1 {
             -1
@@ -1641,7 +1646,7 @@ impl Game {
             self.raid.toggle_aim_assist();
         }
         let fire = keys.firing() && can_ads;
-        let reload = self.raid.extracting() && is_key_pressed(R);
+        let reload = can_ads && is_key_pressed(R);
         #[cfg(target_arch = "wasm32")]
         // The web adapter drains queued taps when read. Share one snapshot.
         let buttons = if controls::touch_screen() {
@@ -1650,32 +1655,28 @@ impl Game {
             0
         };
         #[cfg(target_arch = "wasm32")]
-        let reload = reload || self.raid.extracting() && buttons & 4 != 0;
+        let reload = reload || can_ads && buttons & 4 != 0;
         #[cfg(target_arch = "wasm32")]
         let fire = if controls::touch_screen() {
             if buttons & 2 != 0 && can_ads && !self.raid.blade_active() {
                 self.raid.toggle_ads();
             }
-            let equipped = self
-                .raid
-                .equipped_firearm
-                .filter(|_| can_ads && !self.raid.finished());
-            let total = equipped.map_or(0, |kind| self.raid.ammo[kind.index()]);
-            (self.raid.extracting()
-                || self
-                    .raid
-                    .magazine
-                    .advance(equipped, total, dt, buttons & 4 != 0))
-                && can_ads
-                && cycle_dir == 0
-                && (fire || buttons & 1 != 0)
+            can_ads && cycle_dir == 0 && (fire || buttons & 1 != 0)
         } else {
             fire
+        };
+        let inspect_key = if self.raid.extracting() { F } else { I };
+        let slots = if self.raid.extracting() {
+            6
+        } else if can_ads {
+            3
+        } else {
+            0
         };
         let input = Input {
             movement: Vec2::ZERO,
             fire,
-            // In a solo run the aim button becomes a heavy strike while carrying a blade.
+            // Both loadouts route the aim button to blades that have a heavy strike.
             ads: self.raid.blade_active() && can_ads && {
                 #[cfg(target_arch = "wasm32")]
                 let tapped = buttons & 2 != 0;
@@ -1687,19 +1688,24 @@ impl Game {
             },
             dash: false,
             reload,
-            inspect: !self.bike
+            inspect: can_ads
                 && self.raid.blade_active()
-                && (is_key_pressed(F) || (is_key_down(F) && self.raid.looping_inspect())),
+                && (is_key_pressed(inspect_key)
+                    || (is_key_down(inspect_key) && self.raid.looping_inspect())),
             cast: [Key1, Key2, Key3, Key4, Key5, Key6]
                 .into_iter()
-                .position(is_key_pressed),
-            ultimate: is_key_pressed(Q) && !(self.has_firearm_rig() && self.raid.ads_toggled),
-            professional: is_key_pressed(E) && !(self.has_firearm_rig() && self.raid.ads_toggled),
+                .take(slots)
+                .position(controls::command_pressed),
+            support: [Key4, Key5, Key6, Key7, Key8, Key9]
+                .into_iter()
+                .position(controls::command_pressed),
+            ultimate: is_key_pressed(Q) && !self.raid.extracting(),
+            professional: is_key_pressed(E) && !self.raid.extracting(),
             cycle_weapon: cycle_dir != 0,
             cycle_dir,
             toggle_briefing: !self.raid.extracting() && is_key_pressed(K),
-            dismiss_briefing: is_key_pressed(Enter) || is_key_pressed(Space),
-            skip_loot: is_key_pressed(Enter),
+            dismiss_briefing: crate::controls::command_pressed(Enter) || is_key_pressed(Space),
+            skip_loot: crate::controls::command_pressed(Enter),
         };
         let cam = self.camera(&scene.walls);
         let cam_fwd = (cam.target - cam.position).normalize_or_zero();
@@ -3285,7 +3291,7 @@ impl Raid {
         // Logistics Supply (index 3) costs 0 MP and restores HP/MP/Armor; other supports cost 15 MP.
         let mp_cost = if i == 3 { 0. } else { 15. };
         if self.mana < mp_cost {
-            self.tell("蓝量不足（需要 15 MP · 按 4 空投补蓝）");
+            self.tell("蓝量不足（需要 15 MP · 按 7 空投补蓝）");
             return;
         }
         self.mana = (self.mana - mp_cost).max(0.);
@@ -3349,7 +3355,7 @@ impl Raid {
     }
     pub(crate) fn aim_available(&self) -> bool {
         !self.blade_active()
-            && !(self.extracting()
+            && !(self.field_weapons()
                 && (self.magazine.reloading() || self.bolt_unscoped() || self.mantle.is_some()))
             && !self.player_in_vehicle
             && !self.finished()
@@ -3589,7 +3595,7 @@ impl Raid {
     }
 
     fn handle_empty_firearm(&mut self, empty_kind: FirearmKind) {
-        if self.extracting() {
+        if self.field_weapons() {
             self.select_sortie_weapon(None, true);
             return;
         }
@@ -4502,7 +4508,7 @@ impl Raid {
         let mobile = controls::touch_screen();
         #[cfg(not(target_arch = "wasm32"))]
         let mobile = false;
-        if self.extracting() || mobile {
+        if self.field_weapons() || mobile {
             self.magazine.spent(kind);
         }
         let model = self.gun_id(kind);
@@ -4550,7 +4556,7 @@ impl Raid {
         self.shot_sound = Some(kind);
         // Empty AWP owns one extended open/close action. Running a normal
         // bolt cycle first would add 0.9 s and eject the same casing twice.
-        let empty_reload = self.extracting()
+        let empty_reload = self.field_weapons()
             && (!sniper || model == Some(31))
             && self.magazine.after_shot(kind, self.ammo[idx]);
         if sniper && !empty_reload {
@@ -4570,7 +4576,7 @@ impl Raid {
         } else {
             self.apply_aim_assist(ray_o, ray_d, world_aim)
         };
-        let back_origin = if self.player_first_person && self.extracting() {
+        let back_origin = if self.player_first_person && self.field_weapons() {
             // A cover edge can be even closer than the viewmodel near plane.
             ray_o
         } else if self.player_first_person {
@@ -4618,7 +4624,7 @@ impl Raid {
         };
         let spread = base_spread
             * (1.0 + (kind.ads_spread_mult() - 1.0) * ads_k)
-            * if self.extracting() {
+            * if self.field_weapons() {
                 if self.player_airborne {
                     2.3
                 } else {
@@ -4820,7 +4826,7 @@ impl Raid {
         let mut hits: Vec<HitEvent> = Vec::new();
         // Save the exact collision point before the projectile disappears.
         let mut stopped = Vec::new();
-        let solo = self.extracting();
+        let solo = self.field_weapons();
         let targets = naiwa::Targets::new(self);
         let leader = self.leader_target();
         let roof = self.roof_targets();
@@ -4983,7 +4989,7 @@ impl Raid {
                     if self.hit_sfx == 6 {
                         self.hit_sfx = 0;
                     }
-                    if self.extracting() && kind == FirearmKind::SniperRifle {
+                    if self.field_weapons() && kind == FirearmKind::SniperRifle {
                         self.sniper_hit(at, killed);
                         self.hit_sfx = self.hit_sfx.max(crate::music::sniper_hit_sfx(killed));
                     }
@@ -4993,7 +4999,7 @@ impl Raid {
                     } else {
                         self.hit_sfx = self.hit_sfx.max(if killed { 2 } else { 1 });
                     }
-                    if self.extracting() && kind == FirearmKind::SniperRifle {
+                    if self.field_weapons() && kind == FirearmKind::SniperRifle {
                         self.push_burst(at, 0.14, 0.36, 0xffd493, BurstKind::Starburst);
                     } else {
                         self.push_burst(at, 0.25, 3.2, kind.color(), BurstKind::Starburst);
@@ -5037,7 +5043,11 @@ impl Raid {
                         1.6
                     });
                     self.damage_typed(
-                        kind.boss_damage() * cm * hg_mult,
+                        self.gun_id(kind).map_or_else(
+                            || kind.boss_damage(),
+                            |id| crate::armory::GUNS[id].damage,
+                        ) * cm
+                            * hg_mult,
                         kind.stagger_mult() * cm,
                         DamageType::Physical,
                         crit,
@@ -5328,7 +5338,7 @@ impl Raid {
         let ads_target = if self.ads_held { 1.0 } else { 0.0 };
         let ads_rate = if self.bolt_unscoped() {
             19.
-        } else if self.extracting() {
+        } else if self.field_weapons() {
             // Quick sight release. Heavier optics take longer to shoulder.
             match self.equipped_firearm.and_then(|k| self.gun_id(k)) {
                 _ if !want_ads => 21.,
@@ -5408,6 +5418,19 @@ impl Raid {
             self.frog_walk_target = self.pick_roam_target();
         }
         if self.time < INTRO {
+            if self.frog_kit.is_some() {
+                // Let players draw a weapon while the boss lands, without an early shot.
+                self.firearm_cd = (self.firearm_cd - dt).max(0.);
+                self.step_loadout(
+                    dt,
+                    Input {
+                        fire: false,
+                        ads: false,
+                        ..input
+                    },
+                    0.,
+                );
+            }
             self.impact = (self.impact - dt).max(0.);
             return;
         }
@@ -5456,6 +5479,11 @@ impl Raid {
             *c_t = (*c_t - cd_dt).max(0.);
         }
         self.dodge = (self.dodge - dodge_dt).max(0.);
+        let carry = if self.firearm_cd > 0. && input.fire {
+            (dt - self.firearm_cd).max(0.)
+        } else {
+            0.
+        };
         for v in self.active.iter_mut().chain([
             &mut self.shot,
             &mut self.firearm_cd,
@@ -5584,8 +5612,9 @@ impl Raid {
                 }
             }
         }
-        // Collectible firearms on the campus map + live ballistic simulation.
-        if input.cycle_weapon {
+        if self.frog_kit.is_some() {
+            self.step_loadout(dt, input, carry);
+        } else if input.cycle_weapon {
             self.cycle_firearm_dir(input.cycle_dir);
         }
         self.step_firearms(dt, cap);
@@ -5621,7 +5650,11 @@ impl Raid {
             self.speed = velocity.length();
             self.stride += self.speed * dt * 1.5;
         }
-        if let Some(i) = input.cast {
+        if let Some(i) = if self.frog_kit.is_some() {
+            input.support
+        } else {
+            input.cast
+        } {
             self.cast(i);
         }
         if input.professional {
@@ -5645,7 +5678,7 @@ impl Raid {
             self.damage_typed(375. * crit_mult, 2.2 * crit_mult, DamageType::Magic, crit);
             self.spawn_stagger_shatter();
         }
-        if input.fire {
+        if input.fire && self.frog_kit.is_none() {
             if let Some(fk) = self.equipped_firearm {
                 if self.firearm_cd <= 0. {
                     self.fire_firearm(fk);
@@ -6670,8 +6703,12 @@ mod tests {
         assert_eq!(first_cam.position.xz(), g.p);
         assert!(first_cam.position.distance(third_cam.position) > 2.);
 
-        // Start invasion equips AssaultRifle by default; test bare caster hand animations with firearm unequipped.
-        assert_eq!(g.raid.equipped_firearm, Some(FirearmKind::AssaultRifle));
+        assert_eq!(
+            g.raid.gun_id(g.raid.equipped_firearm.unwrap()),
+            Some(crate::armory::DEFAULT_GUNS[0])
+        );
+        // Exercise the underlying bare-hand cast rig independently of the knife.
+        g.raid.frog_kit = None;
         g.raid.equipped_firearm = None;
         for (kind, dur) in [
             (traversal::CastKind::Fire, 0.24),
@@ -6879,7 +6916,8 @@ mod tests {
     #[test]
     fn map_firearms_can_be_collected_switched_and_demolish_buildings_without_police() {
         let mut g = Game::default();
-        g.start_invasion(0);
+        // Exercise loose world pickups in isolation. Live boss rounds borrow a fixed kit.
+        g.setup_raid(0);
         assert!(
             g.raid.briefing_open,
             "intro briefing should open on scene entry"

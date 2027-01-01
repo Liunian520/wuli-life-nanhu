@@ -224,7 +224,7 @@ impl Depot {
                 compare: is_key_down(KeyCode::C),
                 dt: get_frame_time().min(0.1),
             },
-            is_key_pressed,
+            crate::controls::command_pressed,
         )
     }
     #[cfg(test)]

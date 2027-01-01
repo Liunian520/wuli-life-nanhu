@@ -134,17 +134,17 @@ const PAGES: &[Lesson] = &[
             (
                 "左键",
                 "开火，集中攻击弱点",
-                "右键开镜，Q/E 探头，F5 激光，T 红外，Tab 切枪。",
+                "1 主武器，2 狙击，3 切刀，R 换弹，I 检视。",
             ),
             (
                 "E / Q",
                 "释放专业技能与合击",
-                "关镜后按 E 解救同学，能量满按 Q。绿色十字箱自动补弹。",
+                "按 E 解救同学，能量满按 Q。绿色十字箱自动补弹。",
             ),
             (
-                "1 - 6",
+                "4 - 9",
                 "呼叫支援",
-                "1 护楼，2 破甲，3 减速，4 补给，5 增伤，6 分身。",
+                "4 护楼，5 破甲，6 减速，7 补给，8 增伤，9 分身。",
             ),
         ],
     },
@@ -155,9 +155,9 @@ const PAGES: &[Lesson] = &[
         intro: "先用物理攻击削减护甲。破甲倒计时出现后，集中火力打出爆发。",
         rows: [
             (
-                "5 / 6",
+                "8 / 9",
                 "先锁定，再用分身",
-                "按4最多回40血，老师每9.5秒最多回14血。",
+                "按7最多回40血，老师每9.5秒最多回14血。",
             ),
             (
                 "空格",
@@ -249,7 +249,7 @@ pub fn input(page: usize, click: bool) -> Option<usize> {
     if click && let Some(i) = (0..PAGES.len()).find(|&i| tab(i).contains(mouse)) {
         return Some(i);
     }
-    if is_key_pressed(Enter) || (click && NEXT.contains(mouse)) {
+    if crate::controls::command_pressed(Enter) || (click && NEXT.contains(mouse)) {
         return (page + 1 < PAGES.len()).then_some(page + 1);
     }
     if pressed(Up, W) || pressed(Left, A) {

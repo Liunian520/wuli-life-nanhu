@@ -1,4 +1,28 @@
 use super::*;
+
+/// Match discrete commands on either keyboard block. Keep text input and
+/// movement on the original events so IME composition and held keys are intact.
+pub(crate) fn command_pressed(key: KeyCode) -> bool {
+    use KeyCode::*;
+    if is_key_pressed(key) {
+        return true;
+    }
+    is_key_pressed(match key {
+        Enter => KpEnter,
+        Key0 => Kp0,
+        Key1 => Kp1,
+        Key2 => Kp2,
+        Key3 => Kp3,
+        Key4 => Kp4,
+        Key5 => Kp5,
+        Key6 => Kp6,
+        Key7 => Kp7,
+        Key8 => Kp8,
+        Key9 => Kp9,
+        _ => return false,
+    })
+}
+
 #[cfg(target_os = "windows")]
 mod focus;
 #[cfg(target_os = "windows")]
@@ -537,7 +561,17 @@ impl Controls {
                                 *hide = !*hide;
                             }
                         }
-                        if g.raid.extracting() && !g.bike && is_key_pressed(KeyCode::F) {
+                        if g.raid.field_weapons()
+                            && !g.bike
+                            && !g.driving
+                            && !g.bird
+                            && !g.motion.dive.submerged()
+                            && is_key_pressed(if g.raid.extracting() {
+                                KeyCode::F
+                            } else {
+                                KeyCode::I
+                            })
+                        {
                             g.raid.inspect_gun();
                         }
                         let size = pt(screen_width(), screen_height());

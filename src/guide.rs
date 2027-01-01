@@ -319,7 +319,7 @@ pub fn shortcut() -> Option<usize> {
         return Some(zhiyuan::BRIDGE);
     }
     ROWS.iter()
-        .find(|(k, _)| is_key_pressed(*k))
+        .find(|(k, _)| controls::command_pressed(*k))
         .map(|(_, i)| *i)
 }
 pub fn overlay(g: &Game, font: &Font) {

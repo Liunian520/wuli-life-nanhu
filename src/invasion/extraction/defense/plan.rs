@@ -292,7 +292,7 @@ impl Raid {
             }
             return;
         }
-        if is_key_pressed(KeyCode::Enter) {
+        if crate::controls::command_pressed(KeyCode::Enter) {
             d.command(Action::Start);
             return;
         }

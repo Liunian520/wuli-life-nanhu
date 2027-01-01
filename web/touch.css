@@ -275,3 +275,27 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad.raid.pickup #action {right:auto; left:50%; transform:translateX(-50%); bottom:23%; background:#126555; color:white}
 #pad.solo.mounted #play > .bottom button:not(#ride), #pad.solo.mounted #crouch {display:none}
 #pad.solo.mounted #spells [data-code="KeyF"] {display:none}
+
+/* Separate pedals allow accelerating, cornering and braking with several fingers. */
+#pad:not([data-race]) #race-pad, #pad:not([data-mode="1"]) #race-pad,
+#pad[data-race] #play, #pad:not([data-race="grid"]) .grid-only,
+#pad:not([data-race="run"]) .run-only,
+#pad:not(:is([data-race="run"],[data-race="grid"])) .race-drive,
+#pad:not(:is([data-race="quiz"],[data-race="brief"])) .race-answers,
+#pad[data-race="brief"] .race-answers button:not([data-code="Enter"]),
+#pad[data-race="quiz"] .race-answers [data-code="Enter"] {display:none}
+#race-pad > div {position:absolute;display:flex;gap:clamp(5px,1.4vmin,11px);bottom:calc(4% + var(--bottom))}
+#race-pad .race-wheel {left:calc(3% + var(--left))}
+#race-pad .race-pedals {right:calc(3% + var(--right));display:grid;grid-template-columns:repeat(2,1fr)}
+#race-pad .race-tools, #race-pad .race-answers {left:50%;transform:translateX(-50%)}
+#race-pad .race-tools {top:calc(20% + var(--top));bottom:auto}
+#race-pad button {border-radius:13px;font-size:clamp(12px,3vmin,16px);padding:3px 9px;background:#0b2039bd}
+#race-pad .race-drive button, #race-pad .race-answers button {width:clamp(50px,15vmin,85px);height:clamp(41px,12.8vmin,68px)}
+#race-pad .race-wheel button {height:clamp(56px,18vmin,92px);font-size:20px}
+#race-pad .race-pedals [data-code="KeyW"] {background:#116959e6;border-color:#77ffda}
+#race-pad .race-pedals [data-code="ShiftLeft"] {color:#ffd775}
+#race-pad .race-answers [data-code="Enter"] {width:auto}
+#pad #race-pad button.active {background:#ffd171;color:#081e34;transform:scale(.96)}
+
+/* Keep the performance meter clear of both the course and the pedals. */
+#stage:has(#pad[data-race][data-mode="1"]) #fps {top:45%}

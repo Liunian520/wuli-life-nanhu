@@ -11,6 +11,7 @@ enum Page {
     Workshop(PlayMode),
     Pause,
     Modes(Option<usize>),
+    Circuits,
     Notice(Option<usize>, PlayMode),
     Extraction,
     Majors,
@@ -76,7 +77,8 @@ impl Page {
             Leaderboard => 5,
             Settings => 13,
             Guide => 1,
-            Modes(None) => 5,
+            Modes(None) => 6,
+            Circuits => race::TRACKS.len() + 1,
             Modes(Some(_)) => 3,
             Majors => 11,
             Update => 3,
@@ -88,7 +90,7 @@ impl Page {
         match self {
             About => 920.,
             Leaderboard => 660.,
-            Modes(_) | Notice(..) | Guide => 600.,
+            Modes(_) | Circuits | Notice(..) | Guide => 600.,
             Majors => 504.,
             Update if cfg!(target_arch = "wasm32") => 1100.,
             Update | Extraction => 486.,
@@ -114,6 +116,9 @@ impl Page {
             Modes(None) if i + 1 < self.count() => {
                 let pitch = 344. / (self.count() - 1) as f32;
                 Rect::new(0., 196. + i as f32 * pitch, self.width(), pitch - 5.)
+            }
+            Circuits if i < race::TRACKS.len() => {
+                Rect::new(0., 194. + i as f32 * 98., self.width(), 89.)
             }
             Extraction => Rect::new([0., 174., 366.][i], 548., [158., 175., 116.][i], 56.),
             Modes(_) if i + 1 < self.count() => {
@@ -186,6 +191,7 @@ impl Page {
 enum Launch {
     Roam(PlayMode, Option<usize>),
     Activity(PlayMode),
+    Circuit(usize),
     Invasion(usize),
     Library(Mission, usize),
 }
@@ -338,13 +344,14 @@ impl Menu {
             Modes(Some(_)) => self.change(self.from, 0),
             Workshop(_) => self.change(Title, WORKSHOP_ROW),
             Extraction => self.change(Modes(None), 3),
+            Circuits => self.change(Modes(None), 4),
             Notice(route, mode) => self.change(
                 Modes(route),
                 match mode {
                     PlayMode::Sightseeing => 0,
                     PlayMode::Daily => 1,
                     PlayMode::Invasion => 2,
-                    PlayMode::Race => 1,
+                    PlayMode::Race => 4,
                 },
             ),
             Majors if self.from == Pause => self.change(Pause, 0),
@@ -366,6 +373,11 @@ impl Menu {
                 if let Some(i) = route {
                     g.start_campus_route(&scene.walls, i);
                 }
+                Action::Play
+            }
+            Launch::Circuit(track) => {
+                g.journal.workshop.track = track;
+                g.start_race();
                 Action::Play
             }
             Launch::Activity(mode) => {
@@ -442,7 +454,8 @@ impl Menu {
                     g.lb.cancel_edit();
                 } else {
                     g.lb.accept_name_input(composing);
-                    if (!composing && is_key_pressed(Enter)) || (click && confirm) {
+                    if (!composing && crate::controls::command_pressed(Enter)) || (click && confirm)
+                    {
                         g.lb.edit_name();
                     }
                     #[cfg(target_arch = "wasm32")]
@@ -514,7 +527,7 @@ impl Menu {
             }
             return Action::Stay;
         }
-        if self.page == Title && is_key_pressed(KeyCode::Key7) {
+        if self.page == Title && controls::command_pressed(KeyCode::Key7) {
             self.selected = WORKSHOP_ROW;
             self.open(TITLE_ROWS[WORKSHOP_ROW].0);
             return Action::Stay;
@@ -556,7 +569,7 @@ impl Menu {
         }
         if self.page == Extraction && self.mission == Mission::Defend {
             for (key, relaxed) in [(KeyCode::Key1, false), (KeyCode::Key2, true)] {
-                if is_key_pressed(key) || click && pace_button(relaxed).contains(pos) {
+                if controls::command_pressed(key) || click && pace_button(relaxed).contains(pos) {
                     self.relaxed = relaxed;
                     self.replace_until = 0.;
                     return Action::Stay;
@@ -597,7 +610,7 @@ impl Menu {
         {
             self.slider = Some(i);
         }
-        let enter = is_key_pressed(Enter) || is_key_pressed(KeyCode::KpEnter);
+        let enter = crate::controls::command_pressed(Enter);
         if let Some(i) = self.slider {
             self.adjust(
                 i,
@@ -697,7 +710,7 @@ impl Menu {
                 self.glow = 0.;
             }
             self.glow = (self.glow + get_frame_time() * 6.).min(1.);
-            let confirm = is_key_pressed(Enter) || is_key_pressed(Space) || click && hit.is_some();
+            let confirm = enter || is_key_pressed(Space) || click && hit.is_some();
             if !confirm {
                 return Action::Stay;
             }
@@ -752,7 +765,7 @@ impl Menu {
                 self.glow = 0.;
             }
             self.glow = (self.glow + get_frame_time() * 6.).min(1.);
-            let confirm = is_key_pressed(Enter) || (click && hit.is_some());
+            let confirm = enter || (click && hit.is_some());
             if !confirm {
                 return Action::Stay;
             }
@@ -766,7 +779,15 @@ impl Menu {
             }
             return Action::Stay;
         }
-        let pair = matches!(self.page, Return | Exit | Notice(..) | About)
+        if self.page == Circuits
+            && let Some(i) = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]
+                .into_iter()
+                .position(controls::command_pressed)
+        {
+            self.selected = i;
+            return self.dress_before_start(g, Launch::Circuit(i));
+        }
+        let pair = matches!(self.page, Return | Exit | Notice(..) | About | Circuits)
             || (self.page == Update && notice_len <= 1);
         if is_key_pressed(Up) || is_key_pressed(W) || tab && reverse || pair && left {
             self.selected = (self.selected + self.page.count() - 1) % self.page.count();
@@ -826,6 +847,13 @@ impl Menu {
                 // or the armory keeps both the selected mission and drop.
                 self.mission = Mission::Defend;
                 self.open_extraction();
+            }
+            (Modes(None), 4) => self.change(
+                Circuits,
+                g.journal.workshop.track.min(race::TRACKS.len() - 1),
+            ),
+            (Circuits, i) if i < race::TRACKS.len() => {
+                return self.dress_before_start(g, Launch::Circuit(i));
             }
             (Extraction, 0) => {
                 if g.guard.wallet_pending() {
@@ -1007,6 +1035,7 @@ mod tests {
             Settings,
             Leaderboard,
             Modes(None),
+            Circuits,
             Modes(Some(0)),
             Notice(None, PlayMode::Daily),
             Guide,
@@ -1099,6 +1128,7 @@ mod tests {
             Pause,
             Guide,
             Modes(None),
+            Circuits,
             Modes(Some(1)),
             Notice(None, PlayMode::Invasion),
             Extraction,

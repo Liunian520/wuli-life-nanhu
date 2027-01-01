@@ -39,7 +39,7 @@ async function run(browser,origin,width,height) {
   const load = async () => {await page.goto(origin);await menu('title');await wait();};
   const enter = async () => {
     await hit(116,307);await menu('panel');await shot('modes');
-    await hit(138,493,600);await menu('library');await shot('library');
+    await hit(138,435,600);await menu('library');await shot('library');
   };
   const depot = async () => {await hit(244,575,486);await menu('depot');await shot('depot');};
   const read = () => page.evaluate(key=>localStorage.getItem(key),bank);

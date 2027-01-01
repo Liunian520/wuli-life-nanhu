@@ -1145,7 +1145,7 @@ impl Raid {
             ui.text("防卫提示", rx + 14., 222., 17., overlay::SUN);
             ui.text("K 收起", rx + 155., 222., 14., overlay::MUTED);
             ui.text(
-                "右键开镜  Q/E探头  F5激光",
+                "右键开镜  [,] [.] 探头  F5 激光",
                 rx + 14.,
                 249.,
                 15.,
@@ -1328,7 +1328,7 @@ impl Raid {
             return;
         }
         use overlay::{Mark, Slot};
-        let keys = ["E", "1", "2", "3", "4", "5", "6"];
+        let keys = ["E", "4", "5", "6", "7", "8", "9"];
         let art = [
             Mark::Star,
             Mark::Shield,
@@ -1386,6 +1386,17 @@ impl Raid {
         ui.surface(22., bottom, 185., 76.);
         if let Some(fk) = self.equipped_firearm_info() {
             let (cur, max) = self.firearm_ammo(fk);
+            let label = self
+                .gun_id(fk)
+                .map_or_else(|| fk.label(), |id| crate::armory::GUNS[id].name);
+            let rounds = if self.magazine.reloading() {
+                "换弹中".into()
+            } else if self.field_weapons() {
+                let (loaded, reserve) = self.round_counts(fk);
+                format!("{loaded} / {reserve}")
+            } else {
+                format!("{cur} / {max}")
+            };
             draw_icon(
                 icons,
                 overlay::weapon_icon(fk),
@@ -1394,16 +1405,19 @@ impl Raid {
                 47. * l.k,
                 WHITE,
             );
-            ui.text(fk.label(), 85., bottom + 30., 16., overlay::PAPER);
+            ui.center(label, 138., bottom + 30., 16., overlay::PAPER, 118.);
             ui.text(
-                &format!("{cur} / {max}"),
+                &rounds,
                 85.,
                 bottom + 57.,
                 19.,
                 if cur * 10 <= max { RED } else { MINT },
             );
         } else {
-            ui.center(group.weapon, 115., bottom + 31., 17., overlay::PAPER, 165.);
+            let name = self
+                .blade_pose()
+                .map_or(group.weapon, |b| crate::armory::KNIVES[usize::from(b.kind)]);
+            ui.center(name, 115., bottom + 31., 17., overlay::PAPER, 165.);
             ui.center("Tab  切换武器", 115., bottom + 57., 14., MINT, 165.);
         }
         let (left, count) = self.remaining_crates();
@@ -1412,9 +1426,13 @@ impl Raid {
             Some(VehicleKind::Bike) => "F  下车".into(),
             Some(VehicleKind::Scooter) => "X  下车".into(),
             None if self.dodging() => "侧闪中".into(),
-            None => self
-                .supply_hint()
-                .unwrap_or_else(|| format!("Tab 切枪  F6 讲解  {left}/{count}箱")),
+            None => self.supply_hint().unwrap_or_else(|| {
+                if self.field_weapons() {
+                    "1/2 切枪  3 切刀  R 换弹".into()
+                } else {
+                    format!("Tab 切枪  F6 讲解  {left}/{count}箱")
+                }
+            }),
         };
         ui.surface(22., bottom - 42., 185., 34.);
         ui.center(&hint, 114., bottom - 19., 14., overlay::MUTED, 173.);

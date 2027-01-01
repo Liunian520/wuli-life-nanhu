@@ -84,7 +84,7 @@
     reload.textContent = next.loading ? '装填中' : '换弹';
     reload.disabled = next.loading || !next.kind || !next.reserve;
     reload.classList.toggle('busy', next.loading);
-    const item = flags & 32 && next.kind ? soloItem : null;
+    const item = next.kind ? soloItem : null;
     weapon.firstElementChild.textContent = item?.name ?? names[next.kind] ?? '近战';
     weapon.lastElementChild.textContent = next.intro ? '准备中' : blade ? '近战' : next.kind ? next.loaded + ' / ' + (item?.reserve ?? next.reserve) : '无限';
     if (next.ended || flags & 15) {
@@ -401,6 +401,18 @@
     },
     soloItem(item) { soloItem = item; itemChanged = true; },
     state(flags) {
+      // Never release the throttle between lights-out and the running lap.
+      // Drop all held pedals before a quiz, finish, or return to walking.
+      if (flags <= -20 && flags >= -25) {
+        const phase = ['', 'grid', 'run', 'brief', 'quiz', 'finish'][-20 - flags];
+        if (phase !== (pad.dataset.race || '')) {
+          const old = pad.dataset.race;
+          if (phase) pad.dataset.race = phase;
+          else delete pad.dataset.race;
+          if (enabled && !(old === 'grid' && phase === 'run')) queueMicrotask(cancel);
+        }
+        return enabled ? 1 : 0;
+      }
       // A separate message preserves the packed raid ammo and menu flags.
       if (flags === -13 || flags === -14) {
         const swim = flags === -13;

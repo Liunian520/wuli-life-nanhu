@@ -64,7 +64,7 @@ impl BoltPose {
     }
 }
 pub(super) fn hardware(batch: &mut VfxBatch, raid: &Raid, kind: FirearmKind, pose: &WeaponPose) {
-    if kind != FirearmKind::SniperRifle || !raid.extracting() {
+    if kind != FirearmKind::SniperRifle || !raid.field_weapons() {
         return;
     }
     let b = BoltPose::new(raid, kind);

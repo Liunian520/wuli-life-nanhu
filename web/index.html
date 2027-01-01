@@ -114,6 +114,27 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
     <button data-code="KeyB" class="solo-only">仓库</button>
     <button data-code="Enter" id="retry-round">再来一局</button>
   </div>
+  <div id="race-pad" role="group" aria-label="武理飞车驾驶">
+    <div class="race-tools">
+      <button data-code="Escape">暂停</button>
+      <button data-code="KeyT" class="grid-only">换赛道</button>
+      <button data-code="KeyF" class="run-only">复位 +3s</button>
+      <button data-code="KeyR">重开</button>
+      <button data-code="Backspace">结束</button>
+    </div>
+    <div class="race-wheel race-drive">
+      <button data-code="KeyA" aria-label="左转">◀</button>
+      <button data-code="KeyD" aria-label="右转">▶</button>
+    </div>
+    <div class="race-pedals race-drive">
+      <button data-code="Space">手刹</button><button data-code="ShiftLeft">氮气</button>
+      <button data-code="KeyS">刹车</button><button data-code="KeyW">油门</button>
+    </div>
+    <div class="race-answers">
+      <button data-code="Enter">开始答题</button>
+      <button data-code="Digit1">1</button><button data-code="Digit2">2</button><button data-code="Digit3">3</button>
+    </div>
+  </div>
   <div id="play">
     <button id="skip-loot" data-code="Enter" hidden>提前整备</button>
     <div class="row top">
@@ -147,9 +168,10 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
       <button class="solo-only" data-code="Digit3">近战</button>
       <button class="solo-only" data-code="KeyF">检视</button>
       <button class="defense-only" data-code="Digit6">广播</button>
-      <button data-code="Digit1">晶盾</button><button data-code="Digit2">冲锋</button>
-      <button data-code="Digit3">潮汐</button><button data-code="Digit4">补给</button>
-      <button data-code="Digit5">锁定</button><button data-code="Digit6">分身</button>
+      <button data-code="Digit4">晶盾</button><button data-code="Digit5">冲锋</button>
+      <button data-code="Digit6">潮汐</button><button data-code="Digit7">补给</button>
+      <button data-code="Digit8">锁定</button><button data-code="Digit9">分身</button>
+      <button data-code="Digit3">切刀</button><button data-code="KeyI">检视</button>
       <button data-code="KeyE">专业技</button><button data-code="KeyQ">合击</button>
     </div>
     <div id="extras" hidden>
@@ -180,7 +202,8 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
   <section id="guide" role="dialog" aria-modal="true" aria-labelledby="guide-heading" hidden>
     <div tabindex="0" role="group" aria-label="指南正文"><h2 id="guide-heading">触控指南</h2>
       <p>左手推摇杆移动，推到底加速。右手滑动画面转动视角，双指捏合调整远近。</p>
-      <p>奶蛙入侵中，按住攻击并滑动可转向，点开镜切换视野。点换弹装填备用弹药，弹匣打空后自动换弹。</p>
+      <p>武理飞车中，左手转向，右手踩油门。按住刹车，停稳后可倒车。弯前减速，出弯再用氮气。复位回到上一个计时门，罚时 3 秒。</p>
+      <p>奶蛙入侵中，按住攻击并滑动可转向，点开镜切换视野，点换弹装填备用弹药。点「技能」可直接切刀或检视武器。</p>
       <p>图书馆攻防中，点「装备」切枪或检视，点急救回血。按住下蹲可蹲行，前进时长按跳跃可翻越矮障碍。</p>
       <p>标准档双路齐攻，轻松档双路错峰。清场后有 20 秒捡包补弹，可提前整备。选工事可叠放，拖动换位，连点切换重叠工事。底部可快建。建好音响后，在「装备」里点广播震退来敌。整备时收入自动入仓并存档，建造使用仓库余额。准备页可续局或看守馆榜。</p>
       <p>点「更多」可换载具或进入全屏，点「下车」返回步行。</p>

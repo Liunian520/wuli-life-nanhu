@@ -765,7 +765,7 @@ impl Game {
         }
         if self.raid.dropping() {
             let skip = is_key_pressed(KeyCode::Space)
-                || is_key_pressed(KeyCode::Enter)
+                || crate::controls::command_pressed(KeyCode::Enter)
                 || (controls::touch_screen() && input.attack_pressed());
             self.step_insertion(dt, scene, skip);
             return;
@@ -773,7 +773,7 @@ impl Game {
         if self.mode == PlayMode::Invasion
             && self.raid.finished()
             && self.raid.restart_ready()
-            && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::R))
+            && (crate::controls::command_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::R))
         {
             if self.raid.extracting() && self.guard.wallet_pending() {
                 return;
@@ -793,7 +793,7 @@ impl Game {
         }
         self.damage_flash = (self.damage_flash - dt).max(0.);
         self.combat_fx.step(dt);
-        if self.step_ending(dt, is_key_pressed(KeyCode::Enter)) {
+        if self.step_ending(dt, crate::controls::command_pressed(KeyCode::Enter)) {
             return;
         }
         let start = life::traffic::Frame::capture(self);
@@ -987,10 +987,10 @@ impl Game {
         if self.pursuit.is_none() && is_key_pressed(KeyCode::O) {
             self.visit_garden();
         }
-        if self.pursuit.is_none() && is_key_pressed(KeyCode::I) {
+        if !invasion && self.pursuit.is_none() && is_key_pressed(KeyCode::I) {
             self.practice();
         }
-        if !invasion && is_key_pressed(KeyCode::Enter) {
+        if !invasion && crate::controls::command_pressed(KeyCode::Enter) {
             self.toggle_delivery();
         }
         if is_key_pressed(KeyCode::G) {
@@ -1002,7 +1002,11 @@ impl Game {
         if self.pursuit.is_none() && is_key_pressed(KeyCode::Z) {
             self.visit_zhiyuan();
         }
-        if self.can_travel() && is_key_pressed(KeyCode::R) {
+        // R belongs to the active weapon throughout combat, including reload
+        // and bolt animations. Keep the campus reset on a separate key.
+        let reset =
+            self.can_travel() && is_key_pressed(if invasion { KeyCode::Home } else { KeyCode::R });
+        if reset {
             self.clear_activity();
             self.reset_motion();
             self.dorm = None;
@@ -1059,17 +1063,13 @@ impl Game {
                 .into(),
             );
         }
-        let mouse = if self.can_travel() && is_key_pressed(KeyCode::R) {
-            Vec2::ZERO
-        } else {
-            input.mouse
-        };
+        let mouse = if reset { Vec2::ZERO } else { input.mouse };
         let armed = self.has_firearm_rig()
             && !self.bird
             && !self.driving
             && !self.bike
             && !self.vehicle_action_active();
-        let peek_ads = armed && self.raid.ads_toggled;
+        let peek_ads = armed && self.raid.ads_toggled && (!invasion || self.raid.extracting());
         if armed && is_key_pressed(KeyCode::F5) {
             self.raid.laser = !self.raid.laser;
         }
@@ -1142,6 +1142,7 @@ impl Game {
                 self.raid.toggle_ads();
             }
             if !self.raid.extracting()
+                && !self.raid.blade_active()
                 && (is_key_pressed(KeyCode::T) || is_mouse_button_pressed(MouseButton::Middle))
             {
                 self.raid.toggle_ir_scope();
@@ -1177,18 +1178,19 @@ impl Game {
         } else {
             self.pitch =
                 (self.pitch + tilt).clamp(if self.firearms_mode() { -0.82 } else { -0.57 }, 1.24);
-            if !(self.raid.extracting() || on_foot_invasion && self.raid.ir_active()) {
+            if !(self.raid.extracting() || on_foot_invasion && self.raid.field_weapons()) {
                 self.zoom = (self.zoom - wheel_y * 0.55).clamp(3., 14.);
             }
         }
         if self.p != sensed_at
-            || self.motion.solids.is_empty()
-                && (is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::T))
+            || self.motion.solids.is_empty() && (reset || is_key_pressed(KeyCode::T))
         {
             self.nearby_solids(scene);
         }
         if !self.can_dive() && self.raid.extracting() && !self.bike {
-            self.set_combat_crouch(input.combat_crouch());
+            // Ctrl+W is reserved by desktop browsers. C is free on foot in
+            // library combat, where car shortcuts are disabled.
+            self.set_combat_crouch(input.down(KeyCode::C) || input.combat_crouch());
         } else if !self.can_dive() && !self.bike && !self.driving {
             for (k, pose) in [
                 (KeyCode::J, traversal::Stance::Squat),
@@ -2929,7 +2931,7 @@ async fn main() {
                         #[cfg(target_arch = "wasm32")]
                         {
                             invasion::web_pack::RAID.ready().await;
-                            if g.raid.extracting() {
+                            if g.raid.field_weapons() {
                                 invasion::web_pack::FIELD.ready().await;
                             }
                         }
@@ -3045,6 +3047,8 @@ async fn main() {
                     | (i32::from(g.bird) << 3),
             );
         }
+        #[cfg(target_arch = "wasm32")]
+        controls::nanhu_touch(g.race.touch_state());
         #[cfg(target_arch = "wasm32")]
         controls::nanhu_touch(
             if g.can_dive() && !g.map && !controls.journal() && controls.lesson().is_none() {

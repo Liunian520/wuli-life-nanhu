@@ -220,7 +220,8 @@
       return;
     }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (mode === 1 && !e.repeat && eventActive && (e.code === 'Enter' || e.code === 'KeyR')) {
+    const confirmKey = e.code === 'Enter' || e.code === 'NumpadEnter';
+    if (mode === 1 && !e.repeat && eventActive && (confirmKey || e.code === 'KeyR')) {
       restoreLook();
     }
     if (retryAfterRespawn && !e.repeat && /^(Key[WASD]|Space|Arrow\w+)$/.test(e.code)) {
@@ -240,16 +241,16 @@
       updateCursor();
     }
     const leavingMap = (mode === 2 || mode === 3) &&
-      (/^(KeyM|KeyU|KeyZ|F3|F4|Digit[0-9])$/.test(e.code) || (mode === 3 && e.code === 'KeyL'));
-    const leavingJournal = mode === 4 && !screen.dataset.workshopGuide && (e.code === 'F2' || e.code === 'Enter' || e.code === 'Backspace');
+      (/^(KeyM|KeyU|KeyZ|F3|F4|(?:Digit|Numpad)[0-9])$/.test(e.code) || (mode === 3 && e.code === 'KeyL'));
+    const leavingJournal = mode === 4 && !screen.dataset.workshopGuide && (e.code === 'F2' || confirmKey || e.code === 'Backspace');
     const leavingLesson = mode === 6 && (e.code === 'F6' || e.code === 'KeyG');
     if ((leavingMap || leavingJournal || leavingLesson) && resumeLock && !e.repeat) {
       // The key gesture is needed to request capture again on browsers.
       request();
     }
-    if (e.code === 'Enter' && mode === 0) request();
+    if (confirmKey && mode === 0) request();
     if ((e.code === 'KeyP' || e.code === 'BracketRight' || e.code === 'Backslash') && mode > 0 && mode !== 5 && music.paused) playSong(true);
-    if (/^(Key[WASDQEMHFCRTBVZXGLPKIJNYOU]|F1|F2|F3|F4|F5|F6|F8|Comma|Period|Backspace|Backslash|BracketLeft|BracketRight|Digit[0-9]|Space|Enter|NumpadEnter|Tab|Arrow\w+|Shift\w+|Minus|Equal)$/.test(e.code)) e.preventDefault();
+    if (/^(Key[WASDQEMHFCRTBVZXGLPKIJNYOU]|F1|F2|F3|F4|F5|F6|F8|Comma|Period|Backspace|Backslash|BracketLeft|BracketRight|(?:Digit|Numpad)[0-9]|Space|Enter|NumpadEnter|Home|Tab|Arrow\w+|Shift\w+|Minus|Equal)$/.test(e.code)) e.preventDefault();
   },true);
   miniquad_add_plugin({
     name:'nanhu', version:1, register_plugin({env}) {
@@ -1001,14 +1002,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1860',
-            'X-App-Version-Name': '1.8.6',
+            'X-App-Version-Code': '1870',
+            'X-App-Version-Name': '1.8.7',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.8.6');
+          updVer = String(u.version_name || '1.8.7');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -1016,7 +1017,7 @@
           setNotices(data.announcements);
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1860) && updVer) {
+          if ((u.has_update || updCode > 1870) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -1206,8 +1207,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1860',
-          'X-App-Version-Name':'1.8.6',
+          'X-App-Version-Code':'1870',
+          'X-App-Version-Name':'1.8.7',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers

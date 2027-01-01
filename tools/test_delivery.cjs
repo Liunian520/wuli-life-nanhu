@@ -121,7 +121,7 @@ async function test() {
       await tap(116,307);
       await at('panel');
       assert(!downloads.some(f=>f.startsWith('field')));
-      await tap(138,493);
+      await tap(138,435);
       await at('library');
       await tap(244,575);
       await at('depot');

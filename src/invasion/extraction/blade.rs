@@ -1,5 +1,4 @@
-//! The blade shares the empty firearm slot with other modes, but only a
-//! deployed solo raid is allowed to use it. Sweep the dagger over the elapsed
+//! The third slot is a blade in both library and campus defense. Sweep the dagger over the elapsed
 //! animation interval. Other blades retain their original contact frames.
 use super::*;
 mod claw;
@@ -87,14 +86,14 @@ impl Raid {
         r
     }
     pub(crate) fn blade_active(&self) -> bool {
-        self.extracting() && self.equipped_firearm.is_none()
+        self.field_weapons() && self.equipped_firearm.is_none()
     }
 
     pub(in crate::invasion) fn blade_pose(&self) -> Option<Pose> {
         if self.equipped_firearm.is_some() {
             return None;
         }
-        let run = self.sortie.as_ref()?;
+        let run = self.rack()?;
         let blade = &run.blade;
         let kind = run.kit.blade;
         let flip = (blade.flip / timing(kind).0).min(1.);
@@ -124,18 +123,16 @@ impl Raid {
     pub(in crate::invasion) fn looping_inspect(&self) -> bool {
         self.blade_active()
             && self
-                .sortie
-                .as_ref()
+                .rack()
                 .is_some_and(|s| s.blade.inspect <= 0. && s.blade.duration <= 0.)
     }
     pub(crate) fn take_blade_sound(&mut self) -> u8 {
-        self.sortie
-            .as_mut()
+        self.rack_mut()
             .map_or(0, |run| std::mem::take(&mut run.blade.sound))
     }
 
     pub(super) fn step_blade(&mut self, dt: f32, input: Input) {
-        let run = self.sortie.as_mut().unwrap();
+        let run = self.sortie.as_mut().or(self.frog_kit.as_mut()).unwrap();
         let blade = &mut run.blade;
         let kind = run.kit.blade;
         blade.flourish(kind, dt, input.inspect);
@@ -211,7 +208,7 @@ impl Raid {
             }
             if (frog.floor() - self.player_h).abs() > 1.28
                 || (contact.y - origin.y).abs() > 1.45
-                || self.sortie.as_ref().is_some_and(|s| {
+                || self.rack().is_some_and(|s| {
                     !s.close_path_clear(self.player, frog.pos, self.mini_walls.as_ref())
                 })
                 || self.hall_hit(origin, contact).is_some()
@@ -224,6 +221,40 @@ impl Raid {
         targets.truncate(sweep.map_or(if style(kind) == 2 { 3 } else { 1 }, |s| s.remaining()));
         // Higher indices first: each kill can swap_remove from the live list.
         targets.sort_by_key(|t| std::cmp::Reverse(t.0));
+        // Check actual limbs at the contact frame, never the giant's centre.
+        // Keep one contact per dagger sweep, even at a high frame rate.
+        const GIANT: u32 = u32::MAX;
+        if targets.is_empty()
+            && self.frog_kit.is_some()
+            && sweep.is_none_or(|s| s.crosses_center(GIANT))
+        {
+            let end = origin + self.aim_ray().1 * if sweep.is_some() { 2.55 } else { reach };
+            if let Some(at) = naiwa::Targets::new(self).first_hit(origin, end)
+                && self.frog_kit.as_ref().unwrap().close_path_clear(
+                    self.player,
+                    at.xz(),
+                    self.mini_walls.as_ref(),
+                )
+                && (1..=5).all(|i| {
+                    self.hit_building_at(origin.lerp(at, i as f32 / 5.))
+                        .is_none()
+                })
+            {
+                if sweep.is_some() {
+                    self.frog_kit.as_mut().unwrap().blade.combo.mark(GIANT);
+                }
+                self.damage_typed(
+                    damage * self.weapon_bonus(),
+                    1.,
+                    DamageType::Physical,
+                    false,
+                );
+                self.hitmarker_timer = 0.18;
+                self.hitmarker_crit = false;
+                self.hit_sfx = self.hit_sfx.max(1);
+                self.spawn_hit_sparks(at, color, 4);
+            }
+        }
         if !targets.is_empty() {
             self.hitmarker_crit = false;
             self.hitmarker_timer = 0.18;
@@ -231,12 +262,8 @@ impl Raid {
         }
         for (i, _) in targets {
             if sweep.is_some() {
-                self.sortie
-                    .as_mut()
-                    .unwrap()
-                    .blade
-                    .combo
-                    .mark(self.mini_frogs[i].id);
+                let id = self.mini_frogs[i].id;
+                self.rack_mut().unwrap().blade.combo.mark(id);
             }
             let at = self.mini_frogs[i].center();
             let dead = self.damage_mini_frog(i, damage * self.weapon_bonus());
@@ -365,6 +392,36 @@ mod tests {
             fire: true,
             ..Default::default()
         }
+    }
+    #[test]
+    fn boss_loan_knife_hits_once_and_never_uses_ammo() {
+        let mut game = Game::default();
+        game.start_invasion(0);
+        let r = &mut game.raid;
+        r.time = INTRO + 1.;
+        r.player = pt(0., -133.);
+        r.player_h = ground(r.player);
+        r.aim_cam_fwd = Vec3::Z;
+        r.mini_frogs.clear();
+        add(r, 0., 1.5);
+        let ammo = r.ammo;
+        r.step_loadout(
+            0.1,
+            Input {
+                cast: Some(2),
+                ..Default::default()
+            },
+            1.,
+        );
+        assert!(r.blade_active() && !r.extracting());
+        r.firearm_cd = 0.;
+        r.step_loadout(0.18, light(), 1.);
+        assert_eq!(r.mini_frogs[0].hp, 60.);
+        r.step_loadout(0.18, light(), 1.);
+        assert_eq!(r.mini_frogs[0].hp, 6.);
+        r.step_loadout(0.14, light(), 1.);
+        assert_eq!(r.mini_frogs[0].hp, 6.);
+        assert_eq!(ammo, r.ammo);
     }
     #[test]
     fn contact_happens_once_at_the_swing_not_on_press() {

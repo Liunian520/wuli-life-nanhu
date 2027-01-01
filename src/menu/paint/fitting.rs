@@ -59,6 +59,7 @@ impl Launch {
             Self::Activity(_) => "创意工坊",
             Self::Invasion(_) => PlayMode::Invasion.label(),
             Self::Library(mission, _) => mission.name(),
+            Self::Circuit(i) => race::track(i).name,
         }
     }
 }
@@ -197,7 +198,7 @@ impl Fitting {
     }
     pub(in crate::menu) fn update(&mut self, g: &mut Game) -> FitAction {
         use KeyCode::*;
-        let pressed = is_key_pressed;
+        let pressed = crate::controls::command_pressed;
         let pos = layout(screen_width(), screen_height()).local(mouse_position().into());
         let down = is_mouse_button_pressed(MouseButton::Left);
         let hit = |r: Rect| down && r.contains(pos);

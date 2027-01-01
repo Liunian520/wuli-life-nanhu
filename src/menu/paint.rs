@@ -610,6 +610,7 @@ impl Menu {
             About => "关于项目",
             Settings => "游戏设置",
             Modes(_) => "选择模式",
+            Circuits => "武理飞车",
             Notice(_, mode) => mode.label(),
             Extraction => LIBRARY_TITLE,
             Majors => "选择专业",
@@ -902,6 +903,12 @@ impl Menu {
                 "也可选择单人搜打撤，在 8 分钟内带着物资撤离。",
                 9,
             ),
+            (
+                PlayMode::Race.label(),
+                "三条校园赛道，第一人称驾驶，挑战最佳圈速。",
+                "通过全部计时门，连续完成三圈。",
+                0,
+            ),
         ]
         .into_iter()
         .take(self.page.count() - 1)
@@ -911,6 +918,31 @@ impl Menu {
             let active = self.selected == i;
             let ink = if active { c(NAVY) } else { WHITE };
             let accent = if active { ink } else { c(SUN) };
+            // Keep the mode titles legible on a landscape phone.
+            if route.is_none() {
+                l.option(r, active);
+                let cy = r.y + r.h * 0.5;
+                l.icon(icon, 27., cy, accent);
+                l.fit(font, title, pt(53., cy + 7.), 22., 125., ink);
+                let summary = match i {
+                    0 => "自由漫游，关闭攻击与碰撞伤害。",
+                    1 => "校园互动、设施损坏与追捕。",
+                    2 => "选择专业，与同学一起守卫南湖。",
+                    3 => "守卫图书馆或单人搜打撤。",
+                    4 => "三条赛道，第一人称三圈计时赛。",
+                    _ => first,
+                };
+                l.fit(
+                    font,
+                    summary,
+                    pt(187., cy + 6.),
+                    18.,
+                    360.,
+                    if active { ink } else { c(PALE) },
+                );
+                l.chevron(r.w - 25., cy, 1., accent);
+                continue;
+            }
             let compact = r.h < 96.;
             l.option(r, active);
             let cy = r.y + if compact { 19. } else { 25. };
@@ -954,6 +986,73 @@ impl Menu {
         };
         let y = if route.is_some() { 451. } else { 563. };
         l.fit(font, hint, pt(3., y), l.body() - 1., 590., c(PALE));
+        self.button(l, font, self.page.count() - 1, "返回", None);
+    }
+    fn circuits(&self, l: &Layout, font: &Font) {
+        l.fit(
+            font,
+            "选择赛道    /    三圈计时    /    依次通过全部计时门",
+            pt(2., 178.),
+            18.,
+            590.,
+            c(PALE),
+        );
+        for (i, t) in race::TRACKS.iter().enumerate() {
+            let r = self.page.row(i);
+            let active = i == self.selected;
+            let ink = if active { c(NAVY) } else { WHITE };
+            let accent = if active { ink } else { c(SUN) };
+            l.option(r, active);
+            let mid = pt(61., r.y + r.h * 0.5);
+            let lo = t.pts.iter().copied().reduce(Vec2::min).unwrap();
+            let hi = t.pts.iter().copied().reduce(Vec2::max).unwrap();
+            let map = |p: Vec2| mid + (p - (lo + hi) * 0.5) * (60. / (hi - lo).max_element());
+            for j in 0..t.pts.len() {
+                l.line(
+                    map(t.pts[j]),
+                    map(t.pts[(j + 1) % t.pts.len()]),
+                    2.7,
+                    accent,
+                );
+            }
+            let pin = map(t.gates[0].at);
+            l.rect(
+                Rect::new(pin.x - 3., pin.y - 3., 6., 6.),
+                if active { WHITE } else { c(0x60ead0) },
+            );
+            l.text(font, t.name, 122., r.y + 35., 24., ink);
+            l.fit(
+                font,
+                t.blurb,
+                pt(122., r.y + 67.),
+                17.,
+                409.,
+                if active { ink } else { c(PALE) },
+            );
+            l.text(
+                font,
+                &format!("{} 个计时门", t.gates.len()),
+                427.,
+                r.y + 34.,
+                17.,
+                accent,
+            );
+            l.chevron(573., mid.y, 1., accent);
+        }
+        let tips = if controls::touch_screen() {
+            [
+                "左手控制方向，右手加速、倒车或拉手刹。",
+                "每场有三次氮气加速。错过计时门时可复位，罚时 3 秒。",
+            ]
+        } else {
+            [
+                "W 加速    S 制动与倒车    A / D 转向    空格 手刹    Shift 氮气",
+                "1 / 2 / 3 选赛道    F 复位并罚时 3 秒    R 重开    Esc 暂停",
+            ]
+        };
+        for (i, tip) in tips.iter().enumerate() {
+            l.fit(font, tip, pt(2., 517. + i as f32 * 29.), 18., 593., c(PALE));
+        }
         self.button(l, font, self.page.count() - 1, "返回", None);
     }
     fn mission_picker(&self, l: &Layout, font: &Font) {
@@ -1087,7 +1186,7 @@ impl Menu {
             ]
         } else {
             [
-                "WASD 移动   Shift 跑   Ctrl 蹲   左键开火   按住右键瞄准",
+                "WASD 移动   Shift 跑   C/Ctrl 蹲   左键开火   按住右键瞄准",
                 "1 主武器   2 狙击   3 刀   F 检视   R 换弹   H 急救   F1 视角",
                 "轻按空格跳跃，前进时按住空格翻越矮障碍。",
             ]
@@ -1256,7 +1355,7 @@ impl Menu {
                 if controls::touch_screen() {
                     "点开镜切换视角，按住攻击时可滑动转向。"
                 } else {
-                    "单击右键持续开镜，T / 中键切换红外热成像（滚轮调倍率）。"
+                    "1/2 切枪，3 切刀，R 换弹，右键开镜，4-9 支援，E/Q 技能。"
                 },
             ],
             PlayMode::Race | PlayMode::Daily => [
@@ -1281,7 +1380,7 @@ impl Menu {
                 (
                     "守卫南湖    /    虚构事件",
                     "左手移动，右手滑动转向，点技能选择专业技或合击。",
-                    "点下方切换武器或换弹，弹药用完后可找补给箱。",
+                    "点下方切换武器或换弹，点「技能」可切刀或检视。",
                 )
             } else {
                 (
@@ -2233,6 +2332,7 @@ impl Menu {
             About => self.about(&l, font),
             Settings => self.settings(&l, font, g, controls, music),
             Modes(route) => self.modes(&l, font, route),
+            Circuits => self.circuits(&l, font),
             Notice(_, mode) => self.notice(&l, font, mode),
             Extraction => self.extraction(&l, font, g),
             Majors => self.majors(&l, font),

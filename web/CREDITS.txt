@@ -43,6 +43,12 @@ https://creativecommons.org/publicdomain/zero/1.0/
 图书馆攻防与守馆布防贡献者
 Blueberry（Blueb1rry） · https://github.com/Blueb1rry
 https://github.com/Liunian520/wuli-life-nanhu/pull/29
+https://github.com/Liunian520/wuli-life-nanhu/pull/77
+https://github.com/Liunian520/wuli-life-nanhu/pull/80
+
+武理飞车与南湖赛道贡献者
+AHhugfd1764 · https://github.com/AHhugfd1764
+https://github.com/Liunian520/wuli-life-nanhu/pull/81
 
 # 南湖四枪模型及表面贴图
 

@@ -182,7 +182,9 @@ impl Game {
             if is_key_pressed(Down) || is_key_pressed(S) {
                 *i = (*i + 1) % CAMPUS.len();
             }
-            return is_key_pressed(Enter) || is_key_pressed(Space) || click && p.button();
+            return crate::controls::command_pressed(Enter)
+                || is_key_pressed(Space)
+                || click && p.button();
         }
         let entries = workshop::entries();
         let page = w.selected / PAGE;
@@ -225,7 +227,7 @@ impl Game {
         if is_key_pressed(Left) {
             w.preview = (w.preview + count - 1) % count;
         }
-        is_key_pressed(Enter) || click && p.button()
+        crate::controls::command_pressed(Enter) || click && p.button()
     }
 
     fn campus_panel(&self, p: &Paper, f: &Font, i: usize, launch: bool) {

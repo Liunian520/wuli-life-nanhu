@@ -208,8 +208,13 @@ fn solo_round_keeps_roam_options_and_normal_invasion_intact() {
     g.start_extraction();
     g.start_invasion(0);
     assert!(!g.raid.extracting() && !g.eye_view());
-    assert_eq!(g.raid.equipped_firearm, Some(FirearmKind::AssaultRifle));
-    assert!(!g.raid.pickups.is_empty());
+    assert_eq!(g.raid.equipped_firearm, Some(WEAPONS[0]));
+    assert!(g.raid.pickups.is_empty());
+    assert!(g.raid.field_weapons() && !g.raid.defending());
+    assert_eq!(
+        g.raid.gun_id(WEAPONS[0]),
+        Some(crate::armory::DEFAULT_GUNS[0])
+    );
 }
 
 #[test]
@@ -1106,4 +1111,101 @@ fn drowning_uses_combat_life_and_separate_defeat_reason() {
             assert_eq!(g.extraction_bank, 1620);
         }
     }
+}
+
+#[test]
+fn boss_loan_is_the_guard_loadout_without_library_costs_or_legacy_crates() {
+    let mut g = Game::default();
+    g.store.guns[23] = 1;
+    g.store.equip(23);
+    g.store.blade = 1;
+    let before = g.store;
+    let wallet = g.extraction_bank;
+    let expected = before.defense_bag();
+    for _ in 0..2 {
+        g.start_invasion(3);
+        let r = &mut g.raid;
+        assert!(r.sortie.is_none() && !r.defending() && !r.extracting());
+        assert_eq!(r.rack().unwrap().kit.blade, expected.blade);
+        assert_eq!(r.gun_id(WEAPONS[0]), Some(23));
+        for (k, gun) in WEAPONS.into_iter().zip(expected.guns) {
+            assert_eq!(r.gun_id(k), gun);
+        }
+        assert_eq!(r.unlocked.iter().filter(|v| **v).count(), 2);
+        assert!(r.pickups.is_empty());
+        r.time = INTRO + 1.;
+        r.step(
+            0.02,
+            Input {
+                fire: true,
+                ..Default::default()
+            },
+        );
+        let k = WEAPONS[0];
+        let left = r.ammo[k.index()];
+        assert_eq!(u32::from(left) + 1, expected.supplies[0]);
+        r.step(
+            0.02,
+            Input {
+                reload: true,
+                ..Default::default()
+            },
+        );
+        assert!(r.magazine.reloading());
+        r.step(
+            0.02,
+            Input {
+                cast: Some(2),
+                ..Default::default()
+            },
+        );
+        assert!(r.blade_active() && !r.magazine.reloading() && !r.ads_toggled);
+        assert_eq!(r.casts, [0.; 6]);
+        assert_eq!(r.ammo[k.index()], left);
+        r.step(
+            0.02,
+            Input {
+                support: Some(0),
+                ..Default::default()
+            },
+        );
+        assert!(r.blade_active() && r.casts[0] > 0.);
+        r.step(
+            0.02,
+            Input {
+                cast: Some(1),
+                ..Default::default()
+            },
+        );
+        assert_eq!(r.equipped_firearm, Some(WEAPONS[1]));
+        r.outcome = Result::Won;
+        g.settle_bag();
+        assert_eq!(g.store, before);
+        assert_eq!(g.extraction_bank, wallet);
+    }
+}
+
+#[test]
+fn boss_empty_guns_leave_the_knife_and_station_restores_only_the_loan() {
+    let mut g = Game::default();
+    g.start_invasion(0);
+    let r = &mut g.raid;
+    r.time = INTRO + 1.;
+    r.ammo.fill(0);
+    r.handle_empty_firearm(WEAPONS[0]);
+    assert!(r.blade_active());
+    r.player = AMMO_STATIONS[0];
+    r.player_h = ground(r.player);
+    r.step_firearms(0.01, 60);
+    assert!(r.ammo[WEAPONS[0].index()] > 0);
+    assert_eq!(r.ammo.iter().filter(|&&n| n > 0).count(), 2);
+    r.step(
+        0.01,
+        Input {
+            cycle_weapon: true,
+            cycle_dir: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(r.equipped_firearm, Some(WEAPONS[0]));
 }

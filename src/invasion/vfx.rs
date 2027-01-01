@@ -3236,7 +3236,7 @@ impl VfxAssets {
 
         // Live Firearm tracer streaks, sniper hyper-trails, flame streams & rocket exhaust plumes.
         for pr in &raid.firearm_projs {
-            if raid.extracting() && pr.kind == FirearmKind::SniperRifle {
+            if raid.field_weapons() && pr.kind == FirearmKind::SniperRifle {
                 sprites.billboard(
                     pr.pos,
                     cam_right,

@@ -833,8 +833,9 @@ impl Music {
         let reload = g.raid.take_reload_sounds();
         let blade = g.raid.take_blade_sound();
         let roof = g.raid.take_roof_sound();
-        let bolt = if solo { g.raid.take_bolt_sound() } else { 0 };
-        let sniper_cue = solo && matches!(hit_sfx, SNIPER_HIT | SNIPER_KILL | SNIPER_SURFACE);
+        let bolt = g.raid.take_bolt_sound();
+        let sniper_cue =
+            g.raid.field_weapons() && matches!(hit_sfx, SNIPER_HIT | SNIPER_KILL | SNIPER_SURFACE);
         let laugh = std::mem::take(&mut g.raid.laugh_audio);
         let muffled = g.raid.laugh_muffled;
         let hits = std::mem::take(&mut g.suspension.thumps);
@@ -931,7 +932,7 @@ impl Music {
                     output.thump(blade_cue(blade, gain));
                 }
                 if let Some(kind) = shot {
-                    if solo && let Some(id) = g.raid.gun_id(kind) {
+                    if let Some(id) = g.raid.gun_id(kind) {
                         let (indoors, _) = g.raid.sniper_report();
                         let variant = g.raid.ammo[kind.index()];
                         output.thump(arsenal::shot(id, gain, indoors, variant));

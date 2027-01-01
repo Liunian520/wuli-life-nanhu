@@ -262,7 +262,7 @@ impl Game {
                 j.page = (j.page + 1) % 3;
             }
         }
-        if is_key_pressed(Enter) || click && p.button() {
+        if crate::controls::command_pressed(Enter) || click && p.button() {
             let topic = j.selected;
             self.begin_activity(topic);
             return true;

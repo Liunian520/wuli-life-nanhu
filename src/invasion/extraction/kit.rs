@@ -175,7 +175,7 @@ impl Game {
 }
 impl Raid {
     pub(super) fn apply_kit(&mut self, bag: Bag) {
-        let run = self.sortie.as_mut().unwrap();
+        let run = self.sortie.as_mut().or(self.frog_kit.as_mut()).unwrap();
         run.kit = FieldKit {
             bag: Some(bag),
             blade: bag.blade,
@@ -197,13 +197,12 @@ impl Raid {
         }
     }
     pub(crate) fn outfit(&self) -> (u8, u8) {
-        self.sortie
-            .as_ref()
+        self.rack()
             .and_then(|s| s.kit.bag)
             .map_or((0, 0), |bag| (bag.glove, bag.skin))
     }
     pub(crate) fn gun_id(&self, kind: FirearmKind) -> Option<usize> {
-        let run = self.sortie.as_ref()?;
+        let run = self.rack()?;
         let i = WEAPONS.iter().position(|&k| k == kind)?;
         Some(
             run.kit
@@ -242,13 +241,13 @@ impl Raid {
         {
             return;
         }
-        if let Some(r) = &mut self.sortie {
+        if let Some(r) = self.rack_mut() {
             r.kit.inspect = if r.kit.inspect > 0. { 0. } else { 2.1 };
         }
     }
     pub(super) fn advance_inspect(&mut self, dt: f32, cancel: bool) {
         let cancel = cancel || self.ads_toggled || self.magazine.reloading();
-        if let Some(r) = &mut self.sortie {
+        if let Some(r) = self.rack_mut() {
             r.kit.timer = (r.kit.timer - dt).max(0.);
             r.kit.inspect = if cancel {
                 0.
@@ -258,7 +257,7 @@ impl Raid {
         }
     }
     pub(in crate::invasion) fn inspection(&self) -> f32 {
-        self.sortie.as_ref().map_or(0., |r| r.kit.inspect)
+        self.rack().map_or(0., |r| r.kit.inspect)
     }
 }
 #[cfg(test)]

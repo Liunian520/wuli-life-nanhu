@@ -384,16 +384,14 @@ impl Raid {
         let next = WEAPONS.get(slot).copied();
         if let Some(k) = next {
             if !self.unlocked[k.index()] {
-                self.sortie
-                    .as_mut()
-                    .unwrap()
-                    .notify("未携带这把枪 · 3 切刀");
+                self.rack_mut().unwrap().notify("未携带这把枪 · 3 切刀");
                 return;
             }
             if self.ammo[k.index()] == 0 {
                 let id = self.gun_id(k);
-                let run = self.sortie.as_mut().unwrap();
-                if !self.magazine.reloading() {
+                let can_change = !self.magazine.reloading();
+                let run = self.rack_mut().unwrap();
+                if can_change {
                     run.sniper.empty_selection = id;
                 }
                 run.notify("弹药耗尽 · 3 切刀");
@@ -404,21 +402,23 @@ impl Raid {
             return;
         }
         let old = self.sortie_slot();
-        let run = self.sortie.as_mut().unwrap();
-        run.stowed_cd[old] = self.firearm_cd;
+        let old_cd = self.firearm_cd;
+        let run = self.rack_mut().unwrap();
+        run.stowed_cd[old] = old_cd;
         let draw = if next.is_none() { 0.21 } else { 0.17 };
-        self.firearm_cd = std::mem::take(&mut run.stowed_cd[slot]).max(draw);
+        let new_cd = std::mem::take(&mut run.stowed_cd[slot]).max(draw);
         run.blade = Default::default();
         if next.is_none() {
             run.blade.draw(run.kit.blade);
         }
+        self.firearm_cd = new_cd;
         self.equipped_firearm = next;
         self.equip_anim = 0.;
         self.cancel_weapon_actions();
         self.ads = 0.;
     }
     fn cancel_weapon_actions(&mut self) {
-        if let Some(run) = self.sortie.as_mut() {
+        if let Some(run) = self.rack_mut() {
             run.sniper.cancel_cycle();
             run.sniper.empty_selection = None;
         }
@@ -599,6 +599,92 @@ impl Raid {
             run.notify("撤离中断 · 重新停留 4 秒");
         }
     }
+    // Both paths operate on one weapon rack. The borrowed rack never enters
+    // sortie-only code (currency, mission timers, AI, construction, extraction).
+    fn rack(&self) -> Option<&Sortie> {
+        self.sortie.as_deref().or(self.frog_kit.as_deref())
+    }
+
+    fn rack_mut(&mut self) -> Option<&mut Sortie> {
+        self.sortie.as_deref_mut().or(self.frog_kit.as_deref_mut())
+    }
+
+    pub(crate) fn field_weapons(&self) -> bool {
+        self.rack().is_some()
+    }
+
+    pub(super) fn borrow_weapons(&mut self, bag: crate::armory::Bag) {
+        let mut rack = Sortie::new(0, false);
+        rack.loot.clear();
+        self.frog_kit = Some(Box::new(rack));
+        self.pickups.clear();
+        self.unlocked.fill(false);
+        self.ammo.fill(0);
+        self.apply_kit(bag);
+    }
+
+    // Magazine, bolt, inspection, melee and stowed cooldowns have a single
+    // update path. Mission objectives, loot and settlement remain independent.
+    pub(super) fn step_loadout(&mut self, dt: f32, input: Input, carry: f32) {
+        let run = self.rack_mut().unwrap();
+        for cd in &mut run.stowed_cd {
+            *cd = (*cd - dt).max(0.);
+        }
+        run.notice_time = (run.notice_time - dt).max(0.);
+        run.blade_staggers.retain_mut(|(_, left)| {
+            *left -= dt;
+            *left > 0.
+        });
+        let requested_for = self.equipped_firearm;
+        let reload = self.update_sniper(dt, input.reload);
+        if input.cycle_weapon {
+            self.select_sortie_weapon(self.next_sortie_slot(input.cycle_dir as i32), false);
+        } else if input.cast.is_some() {
+            self.select_sortie_weapon(input.cast, false);
+        }
+        if let Some(rack) = &mut self.frog_kit
+            && rack.notice_time > 0.
+        {
+            let notice = rack.notice;
+            rack.notice_time = 0.;
+            self.tell(notice);
+        }
+        if self.blade_active() && !self.player_in_vehicle {
+            self.step_blade(dt, input);
+        }
+        let kind = self.equipped_firearm;
+        let total = kind.map_or(0, |k| self.ammo[k.index()]);
+        let reload = reload && kind == requested_for;
+        let was_reloading = self.magazine.reloading();
+        let loaded = !self.cycling_bolt() && self.magazine.advance(kind, total, dt, reload);
+        if let Some(m) = self.reload_motion() {
+            self.equip_anim = 1. - 0.13 * (std::f32::consts::PI * m.progress()).sin().clamp(0., 1.);
+        } else if was_reloading {
+            self.equip_anim = 1.;
+        }
+        // Ballistics samples the posed muzzle. Cancel inspection before
+        // that sample so the first round follows the grip shown on screen.
+        self.advance_inspect(
+            dt,
+            input.fire || input.reload || input.cycle_weapon || input.cast.is_some(),
+        );
+        if let Some(k) = kind
+            && loaded
+            && input.fire
+            && self.firearm_cd <= 0.
+        {
+            self.fire_firearm(k);
+            if self.defending() {
+                self.feed_reserve(k);
+            }
+            // The last round can auto-select the next weapon. Never apply
+            // the outgoing burst's fractional time to its draw animation.
+            if self.equipped_firearm == Some(k) {
+                self.firearm_cd = (self.firearm_cd - carry).max(0.);
+            }
+        }
+    }
+
     pub(super) fn step_sortie(&mut self, dt: f32, input: Input, cap: usize) {
         if self.planning() {
             return;
@@ -609,14 +695,6 @@ impl Raid {
             run.remaining = (run.remaining - dt).max(0.);
         }
         self.stride += self.speed * dt * 1.5;
-        for cd in &mut run.stowed_cd {
-            *cd = (*cd - dt).max(0.);
-        }
-        run.notice_time = (run.notice_time - dt).max(0.);
-        run.blade_staggers.retain_mut(|(_, left)| {
-            *left -= dt;
-            *left > 0.
-        });
         if run.remaining <= 0. || self.life <= 0. {
             if defending {
                 self.finish_defense(false);
@@ -647,47 +725,7 @@ impl Raid {
         ] {
             *timer = (*timer - dt).max(0.);
         }
-        let requested_for = self.equipped_firearm;
-        let reload = self.update_sniper(dt, input.reload);
-        if input.cycle_weapon {
-            self.select_sortie_weapon(self.next_sortie_slot(input.cycle_dir as i32), false);
-        } else if input.cast.is_some() {
-            self.select_sortie_weapon(input.cast, false);
-        }
-        if self.blade_active() {
-            self.step_blade(dt, input);
-        }
-        let kind = self.equipped_firearm;
-        let total = kind.map_or(0, |k| self.ammo[k.index()]);
-        let reload = reload && kind == requested_for;
-        let was_reloading = self.magazine.reloading();
-        let loaded = !self.cycling_bolt() && self.magazine.advance(kind, total, dt, reload);
-        if let Some(m) = self.reload_motion() {
-            self.equip_anim = 1. - 0.13 * (std::f32::consts::PI * m.progress()).sin().clamp(0., 1.);
-        } else if was_reloading {
-            self.equip_anim = 1.;
-        }
-        // Ballistics samples the posed muzzle. Cancel inspection before
-        // that sample so the first round follows the grip shown on screen.
-        self.advance_inspect(
-            dt,
-            input.fire || input.reload || input.cycle_weapon || input.cast.is_some(),
-        );
-        if let Some(k) = kind
-            && loaded
-            && input.fire
-            && self.firearm_cd <= 0.
-        {
-            self.fire_firearm(k);
-            if defending {
-                self.feed_reserve(k);
-            }
-            // The last round can auto-select the next weapon. Never apply
-            // the outgoing burst's fractional time to its draw animation.
-            if self.equipped_firearm == Some(k) {
-                self.firearm_cd = (self.firearm_cd - carry).max(0.);
-            }
-        }
+        self.step_loadout(dt, input, carry);
         self.step_running(dt, input);
         self.step_firearms(dt, cap);
         if defending {

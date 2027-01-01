@@ -60,13 +60,13 @@ impl Sniper {
 
 impl Raid {
     pub(in crate::invasion) fn begin_bolt(&mut self) {
-        if let Some(run) = &mut self.sortie {
+        if let Some(run) = self.rack_mut() {
             run.sniper.cycle = Some(0.);
             run.sniper.sound = 0;
         }
     }
     pub(in crate::invasion) fn bolt_age(&self) -> Option<f32> {
-        self.sortie.as_ref()?.sniper.cycle
+        self.rack()?.sniper.cycle
     }
     pub(in crate::invasion) fn cycling_bolt(&self) -> bool {
         self.bolt_age().is_some()
@@ -88,7 +88,7 @@ impl Raid {
         let weapon = self.equipped_firearm;
         let id = weapon.and_then(|k| self.gun_id(k));
         let inspecting = self.inspection() > 0.;
-        let r = &mut self.sortie.as_mut()?.sniper;
+        let r = &mut self.sortie.as_mut().or(self.frog_kit.as_mut())?.sniper;
         if let Some(id) = r.empty_selection.take() {
             return Some((id, DryFire));
         }
@@ -118,22 +118,22 @@ impl Raid {
     }
     /// Bits 0/1 are open/close. A single long frame may cross both.
     pub(crate) fn take_bolt_sound(&mut self) -> u8 {
-        self.sortie
-            .as_mut()
+        self.rack_mut()
             .map_or(0, |run| std::mem::take(&mut run.sniper.sound))
     }
     pub(in crate::invasion) fn sniper_wakes(&self) -> &[Wake] {
-        self.sortie
-            .as_ref()
-            .map_or(&[], |run| run.sniper.stopped.as_slice())
+        self.rack().map_or(&[], |run| run.sniper.stopped.as_slice())
     }
     pub(in crate::invasion) fn stop_wake(&mut self, wake: Wake) {
-        if let Some(run) = &mut self.sortie {
+        if let Some(run) = self.rack_mut() {
             run.sniper.stopped.push(wake);
         }
     }
     pub(in crate::invasion) fn sniper_hit(&mut self, at: Vec3, killed: bool) {
-        let Some(run) = &mut self.sortie else { return };
+        let range = xyz(self.player, self.player_eye_h).distance(at);
+        let Some(run) = self.rack_mut() else {
+            return;
+        };
         let sniper = &mut run.sniper;
         if killed {
             sniper.combo = if sniper.window > 0. {
@@ -145,14 +145,14 @@ impl Raid {
         }
         run.impact = Some(Impact {
             age: 0.,
-            range: xyz(self.player, self.player_eye_h).distance(at),
+            range,
             killed,
             streak: sniper.combo,
         });
         self.hitmarker_timer = if killed { 0.20 } else { 0.15 };
     }
     pub(super) fn update_sniper(&mut self, dt: f32, reload: bool) -> bool {
-        let Some(run) = &mut self.sortie else {
+        let Some(run) = self.sortie.as_mut().or(self.frog_kit.as_mut()) else {
             return reload;
         };
         if let Some(impact) = &mut run.impact {
@@ -398,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn faster_sniper_rounds_are_limited_to_library_modes() {
+    fn field_sniper_rounds_share_speed_and_range_in_all_three_modes() {
         let mut g = Game::default();
         for mode in 0..3 {
             match mode {
@@ -411,7 +411,7 @@ mod tests {
             r.ammo[k.index()] = 5;
             r.fire_firearm(k);
             let p = r.firearm_projs[0];
-            let speed = if mode == 0 { 225. } else { 900. };
+            let speed = 900.;
             assert!((p.vel.length() - speed).abs() < 0.001);
             assert!((p.vel.length() * p.life - 371.25).abs() < 0.001);
         }
