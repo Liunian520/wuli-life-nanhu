@@ -1,5 +1,6 @@
 //! Stable outfits follow walkers through their ordinary walk and reaction poses.
 use super::*;
+mod civilian_face;
 
 #[derive(Clone, Copy)]
 pub enum Walker {
@@ -886,6 +887,7 @@ pub(super) fn head(
         let clock = s.actor_time + walker.map_or(0., Walker::offset);
         let blink = (1. - ((clock % 3.83) - 2.65).abs() / 0.088).max(0.);
         let open = 1. - blink * blink;
+        let civilian = walker.is_some() && !lecturer;
         for a in [-1., 1.] {
             s.ball(
                 vec3(a * 0.096, 1.609, -0.042),
@@ -897,6 +899,10 @@ pub(super) fn head(
                 vec3(0.006, 0.017, 0.011),
                 dim_hex(skin, 0.79),
             );
+            if civilian {
+                civilian_face::eye(s, &profile, a, skin, hair, open);
+                continue;
+            }
             let eye = vec3(a * 0.039, 1.635, -0.164);
             if open > 0.12 {
                 s.ball(eye, vec3(0.019, 0.009 * open, 0.006), 0xfff4de);
@@ -978,11 +984,15 @@ pub(super) fn head(
                 0x1b1615,
             );
         }
-        s.ball(
-            vec3(0., 1.555, -0.174),
-            vec3(0.016, 0.0034, 0.0034),
-            0xc77e68,
-        );
+        if civilian {
+            civilian_face::mouth(s, &profile, skin);
+        } else {
+            s.ball(
+                vec3(0., 1.555, -0.174),
+                vec3(0.016, 0.0034, 0.0034),
+                0xc77e68,
+            );
+        }
         s.loft(
             0.,
             &[
@@ -995,7 +1005,11 @@ pub(super) fn head(
         );
         if (faculty && id != 3 && !lecturer) || matches!(walker,Some(Walker::Student(i)) if i%5==1)
         {
-            glasses(s);
+            if civilian {
+                civilian_face::glasses(s);
+            } else {
+                glasses(s);
+            }
         }
     } else {
         for a in [-1., 1.] {
