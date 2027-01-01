@@ -60,6 +60,12 @@
 
 在允许传送的模式中，按 O 轮换至博学主楼后再按一次即可到伯乐山入口。运行 `nanhu.exe --survey target/bole --bole` 可检查入口、题名石、平台、坡脚、环岛和俯视等十六个角度。用 west_walk、east_walk、east_path 核对两侧树池和通路，用 lakeside、grove、footpath 核对梅岭路两侧及临湖分岔。
 
+## 公共景观植物外观复核
+
+- [学校 2024 年绿化报道](https://news.whut.edu.cn/zhxw/202403/t20240312_986601.shtml)说明梅岭有宫粉梅、绿萼梅，龙韵湖有垂柳、竹和菱叶。绿萼梅仅在既有梅树造型中加淡绿花萼及冷白花瓣；替换既有湖岸装饰灌木的一小部分为竹形叶簇，并在已有水面装饰样本内加入菱形浮叶，均不增加新碰撞结构。
+- [学校 2016 年花木组图](https://news.whut.edu.cn/xysh/201604/t20160406_838428.shtml)记录白色、淡紫红色玉兰与红白杜鹃。保留既有植株位置，改善玉兰杯状花瓣与色阶，给既有灌丛加入稀疏红白花点。不增加地理坐标、路线或出入口。
+- 以上照片与报道只用作物种组合及观赏外观依据，非逐株实测或当日花期证明；不据历史花田报道推断当前常设花田。竹样本以 27 面替代原灌木球 28 面；其余细节需在新主线复测渲染及几何预算，不将结构指标称作 FPS。
+
 ## 复核
 
 桌面构建后运行 `nanhu.exe --survey target/science --science` 可输出 45 个视角。bank、turn、upper 对照挡墙和上层路，inward、outward 对照院内树列，garden、landing、descent、link、reverse 对照草坪和短阶，access、branches 对照环岛过街。先看 twin、phys、mech，再看 lane、bridge、under、shelter。opposite 对照东楼路口，fork、path、crest、hillplan 对照梅岭。另用 `--park` 检查原有观景点。

@@ -436,6 +436,30 @@ fn banks(s: &mut Scene) {
     }
 }
 
+// Water chestnut leaves have a pointed, diamond-like rosette, not the
+// round lily-pad silhouette. This decorative sample stays on the existing
+// water surface; its positions are procedural rather than field-surveyed.
+fn chestnut_rosette(s: &mut Scene, p: Vec2, yaw: f32) {
+    const SURFACE: f32 = 0.054;
+    for i in 0..6 {
+        let d = dir(yaw + i as f32 * TAU / 6.);
+        let side = d.perp();
+        let shape = [
+            p + d * 0.035,
+            p + d * 0.21 + side * 0.115,
+            p + d * 0.37,
+            p + d * 0.21 - side * 0.115,
+        ];
+        if shape.iter().any(|&q| depth(q) < 0.055) {
+            continue;
+        }
+        let mut verts = shape.map(|q| xyz(q, SURFACE));
+        verts[2].y += 0.013;
+        let tone = [0x527f38, 0x5d903d, 0x718b3e][i % 3];
+        s.face(verts, c(tone));
+    }
+}
+
 pub fn build(s: &mut Scene) {
     water(s);
     banks(s);
@@ -471,6 +495,11 @@ pub fn build(s: &mut Scene) {
                     vec3(r, r * 0.47, r * 0.83),
                     [0x8f8b75, 0x756d5b, 0xaca18b][i % 3],
                 );
+                if i % 9 == 4 {
+                    // Adapt only an existing procedural ornament sample,
+                    // on the waterward side. No access or terrain changes.
+                    chestnut_rosette(s, q - Vec2::Y * (j * 1.35), i as f32 * 0.37);
+                }
                 for _ in 0..4 {
                     let a = xyz(q + pt(rng.signed() * 0.4, j * 0.45), 0.);
                     let b = a + vec3(
@@ -491,6 +520,30 @@ pub fn build(s: &mut Scene) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chestnut_leaves_stay_on_water_without_colliders() {
+        let mut s = Scene::stage();
+        let x = CENTER.x + WIDTH + 10.;
+        let edges = section(x);
+        let p = pt(x, edges.x + 2.);
+        chestnut_rosette(&mut s, p, 0.3);
+        assert_eq!(
+            s.parts.iter().map(|m| m.vertices.len()).sum::<usize>(),
+            6 * 4
+        );
+        assert!(s.walls.is_empty() && s.solids.as_ref().unwrap().is_empty());
+        assert!(
+            s.parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| depth(v.position.xz()) >= 0.055
+                    && v.position.y > 0.024
+                    && v.position.is_finite())
+        );
+        let mut outside = Scene::stage();
+        chestnut_rosette(&mut outside, Vec2::ZERO, 0.3);
+        assert!(outside.parts.is_empty());
+    }
     #[test]
     fn both_end_walks_join_the_bridge_without_crossing_planting_or_water() {
         let scene = world();

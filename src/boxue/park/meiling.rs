@@ -5,6 +5,9 @@ use super::*;
 
 const ROCK: Vec2 = Vec2::new(312., -326.);
 const BARK: u32 = 0x584033;
+// The university describes both pink and green-calyx plum cultivars.
+// This is a decorative palette variant, not a surveyed tree inventory.
+const GREEN_CALYX: u32 = 0xf5f5e4;
 
 fn magnolia(s: &mut Scene, p: Vec2, seed: &mut Seed, hue: u32) {
     let base = xyz(p, height(p) - 0.08);
@@ -31,10 +34,24 @@ fn magnolia(s: &mut Scene, p: Vec2, seed: &mut Seed, hue: u32) {
                 for n in 0..4 {
                     let u = xyz(dir(n as f32 * PI * 0.5), 0.);
                     let v = vec3(-u.z, 0., u.x) * 0.076;
-                    let b = bud + u * 0.058 + Vec3::Y * 0.135;
-                    s.face(
-                        [bud, b + v, b + Vec3::Y * 0.113 + u * 0.063, b - v],
-                        shade(hue, 0.88 + n as f32 * 0.066),
+                    let b = bud + u * 0.073 + Vec3::Y * 0.135;
+                    // The magnolia is an upright cup, with a tapered base
+                    // and lighter tips rather than four flat, pointed flags.
+                    let petal = [bud, b + v, b + Vec3::Y * 0.092 + u * 0.036, b - v];
+                    let normal = (petal[1] - petal[0])
+                        .cross(petal[2] - petal[0])
+                        .normalize_or_zero();
+                    let edge = shade(hue, 0.91 + n as f32 * 0.036);
+                    s.emit_colored_quad(
+                        petal,
+                        [
+                            shade(hue, 0.73).into(),
+                            edge.into(),
+                            shade(hue, 1.04).into(),
+                            edge.into(),
+                        ],
+                        0.,
+                        [normal; 4],
                     );
                 }
             }
@@ -71,6 +88,13 @@ fn plum(s: &mut Scene, p: Vec2, seed: &mut Seed, hue: u32) {
             let center = tip.lerp(twig, 0.27);
             let spur = center + xyz(d * j * 0.58, 0.38 + lean.y * 0.32) * k;
             s.rod(twig, spur, 0.021, 0.007, BARK, 3);
+            if hue == GREEN_CALYX {
+                // A tiny pale green calyx at the branch tip; keep white
+                // petals rather than painting the entire blossom green.
+                let d = xyz(d, 0.) * 0.058 * k;
+                let v = Vec3::Y * 0.052 * k;
+                s.face([spur - d, spur - v, spur + d, spur + v], c(0x9cb386));
+            }
             for side in 0..3 {
                 let a = dir(i as f32 * 2.4 + side as f32 * 1.14 + j);
                 let u = xyz(a, seed.signed() * 0.28) * k * 0.98;
@@ -489,7 +513,7 @@ pub(super) fn build(s: &mut Scene) {
     {
         let p = pt(x, z);
         if margin(&s.roads, p, 1.24) && clear(&s.walls, p, 2.68) {
-            plum(s, p, &mut seed, [0xef8bae, 0xe47d96, 0xfff7e8][j % 3]);
+            plum(s, p, &mut seed, [0xef8bae, 0xe47d96, GREEN_CALYX][j % 3]);
         }
     }
     let mut n = 0;
@@ -510,7 +534,13 @@ pub(super) fn build(s: &mut Scene) {
                 continue;
             }
             let color = [
-                0xed859b, 0xffb7c3, 0xffe6da, 0xd65c7e, 0xfffbee, 0xf29eaf, 0xda658c,
+                0xed859b,
+                0xffb7c3,
+                0xffe6da,
+                0xd65c7e,
+                GREEN_CALYX,
+                0xf29eaf,
+                0xda658c,
             ][n % 7];
             plum(s, p, &mut seed, color);
             n += 1;
@@ -535,7 +565,7 @@ pub(super) fn build(s: &mut Scene) {
             plum(s, q, &mut seed, hue);
         }
     }
-    for (x, z) in [
+    for (i, (x, z)) in [
         (308., -323.),
         (312., -322.),
         (315., -324.),
@@ -543,7 +573,92 @@ pub(super) fn build(s: &mut Scene) {
         (299., -342.),
         (264., -356.),
         (233., -256.),
-    ] {
-        thicket(s, pt(x, z), 1.29, 0x7a993e, &mut seed);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = pt(x, z);
+        thicket(s, p, 1.29, 0x7a993e, &mut seed);
+        azalea_accent(s, p, 1.29, i);
+    }
+}
+
+// The older university flower photographs show red and white azalea
+// scattered among hill greenery. Reuse the existing decorative shrub
+// footprint; petals do not enter the navigation or collision scene.
+fn azalea_accent(s: &mut Scene, p: Vec2, scale: f32, variant: usize) {
+    let hue = [0xd34c63, 0xf5e8e6, 0xb82f55][variant % 3];
+    for i in 0..3 {
+        let a = variant as f32 + i as f32 * TAU / 3.;
+        let d = dir(a);
+        let q = p + d * scale * 0.48;
+        let o = xyz(q, height(q) + scale * (0.64 + 0.07 * i as f32));
+        let u = xyz(d.perp(), 0.);
+        let v = (Vec3::Y + xyz(d, 0.) * 0.52).normalize();
+        for j in 0..5 {
+            let a = j as f32 * TAU / 5.;
+            let (sin, cos) = a.sin_cos();
+            let tip = (u * cos + v * sin) * scale * 0.13;
+            let side = (v * cos - u * sin) * scale * 0.056;
+            s.face(
+                [o, o + tip * 0.76 - side, o + tip, o + tip * 0.76 + side],
+                shade(hue, 0.88 + j as f32 * 0.035),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod flora_tests {
+    use super::*;
+    #[test]
+    fn green_calyx_variant_preserves_seed_and_collision_budget() {
+        let mut normal = Scene::stage();
+        let mut green = Scene::stage();
+        let (mut a, mut b) = (Seed(17), Seed(17));
+        plum(&mut normal, Vec2::ZERO, &mut a, 0xfffbee);
+        plum(&mut green, Vec2::ZERO, &mut b, GREEN_CALYX);
+        assert_eq!(a.0, b.0);
+        assert_eq!(normal.walls.len(), green.walls.len());
+        assert_eq!(
+            normal.solids.as_ref().unwrap().len(),
+            green.solids.as_ref().unwrap().len()
+        );
+        let count = |s: &Scene| s.parts.iter().map(|m| m.vertices.len()).sum::<usize>();
+        assert_eq!(count(&green) - count(&normal), 6 * 2 * 4);
+    }
+    #[test]
+    fn magnolia_petals_keep_the_original_quad_budget() {
+        let mut s = Scene::stage();
+        magnolia(&mut s, Vec2::ZERO, &mut Seed(18), 0xcd83ae);
+        let tinted = s
+            .parts
+            .iter()
+            .flat_map(|m| m.vertices.as_chunks::<4>().0)
+            .filter(|q| q[0].color != q[2].color)
+            .count();
+        assert_eq!(tinted, 8 * 3 * 3 * 4);
+        assert!(
+            s.parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| v.position.is_finite() && v.normal.is_finite())
+        );
+    }
+    #[test]
+    fn azalea_petals_are_finite_and_non_colliding() {
+        let mut s = Scene::stage();
+        azalea_accent(&mut s, Vec2::ZERO, 1.29, 1);
+        assert!(s.walls.is_empty() && s.solids.as_ref().unwrap().is_empty());
+        assert_eq!(
+            s.parts.iter().map(|m| m.vertices.len()).sum::<usize>(),
+            3 * 5 * 4
+        );
+        assert!(
+            s.parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| v.position.is_finite() && v.normal.is_finite())
+        );
     }
 }

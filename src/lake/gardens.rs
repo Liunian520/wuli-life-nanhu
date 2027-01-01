@@ -59,6 +59,30 @@ fn row(s: &mut Scene, points: &[(f32, f32)], spacing: f32, size: f32) {
     }
 }
 
+// Replace one generic decorative shrub ball with a compact bamboo sample.
+// Three five-sided canes and twelve narrow leaf cards use 27 faces versus
+// the original ball's 28. Thin stems intentionally add no collider.
+fn bamboo(s: &mut Scene, p: Vec3, yaw: f32) {
+    for (i, tone) in [0x52783a, 0x6b9842, 0x83a552].into_iter().enumerate() {
+        let a = yaw + i as f32 * TAU / 3.;
+        let d = xyz(dir(a), 0.);
+        let root = p + d * 0.18 - Vec3::Y * 0.68;
+        let top = root + Vec3::Y * (1.46 + i as f32 * 0.09) + d * 0.13;
+        s.rod(root, top, 0.028, 0.019, tone, 5);
+        for j in 0..4 {
+            let d = xyz(dir(a + j as f32 * 2.4), 0.);
+            let base = root.lerp(top, 0.53 + j as f32 * 0.11);
+            let side = d.cross(Vec3::Y) * 0.064;
+            let tip = base + d * (0.32 + j as f32 * 0.032) + Vec3::Y * 0.13;
+            let mid = base.lerp(tip, 0.53);
+            s.face(
+                [base, mid + side, tip, mid - side],
+                c([0x436d2f, 0x659143][j % 2]),
+            );
+        }
+    }
+}
+
 fn courtyard(s: &mut Scene) {
     // Rectangular lawns on either side of the covered walk. Narrow paths
     // link the ends of the building with the bridge landing and ring road.
@@ -126,11 +150,15 @@ fn courtyard(s: &mut Scene) {
             let p = pt(k * x, z);
             for i in 0..5 {
                 let q = xyz(p + dir(i as f32 * 2.4) * 1.3, 0.78);
-                s.ball(
-                    q,
-                    vec3(1.46, 0.91, 1.32),
-                    [0x466337, 0x566f32, 0x415a2e][i % 3],
-                );
+                if i == 0 {
+                    bamboo(s, q, k);
+                } else {
+                    s.ball(
+                        q,
+                        vec3(1.46, 0.91, 1.32),
+                        [0x466337, 0x566f32, 0x415a2e][i % 3],
+                    );
+                }
             }
         }
         // Crescent lawn edge below the north entrance.
@@ -515,6 +543,7 @@ fn north_approach(s: &mut Scene) {
         campus::lamp(s, x, -421.);
     }
 }
+
 pub(super) fn build(s: &mut Scene) {
     north_approach(s);
     courtyard(s);
@@ -522,4 +551,25 @@ pub(super) fn build(s: &mut Scene) {
     boulevard(s);
     lookout(s);
     groves(s);
+}
+
+#[cfg(test)]
+mod flora_tests {
+    use super::*;
+    #[test]
+    fn bamboo_keeps_the_shrub_face_budget_and_no_colliders() {
+        let mut s = Scene::stage();
+        bamboo(&mut s, vec3(0., 0.78, 0.), 0.7);
+        let mut old = Scene::stage();
+        old.ball(vec3(0., 0.78, 0.), vec3(1.46, 0.91, 1.32), 0x466337);
+        let count = |s: &Scene| s.parts.iter().map(|m| m.vertices.len()).sum::<usize>();
+        assert!(count(&s) <= count(&old));
+        assert!(s.walls.is_empty() && s.solids.as_ref().unwrap().is_empty());
+        assert!(
+            s.parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| v.position.is_finite() && v.normal.is_finite())
+        );
+    }
 }
