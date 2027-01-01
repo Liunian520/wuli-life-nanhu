@@ -434,18 +434,24 @@ impl<'a> SceneryBatch<'a> {
         &mut self,
         pos: Vec3,
         size: Vec2,
-        yaw: f32,
+        basis: &[CardBasis; 3],
         uv: [f32; 4],
         col: Color,
         sway: f32,
     ) {
         let sunk = pos - Vec3::Y * (size.y * 0.08);
-        for offset in [0.0, 1.05, 2.1] {
-            let a = yaw + offset;
-            let right = vec3(a.cos(), 0.0, a.sin());
-            let side = vec3(-a.sin(), 0.0, a.cos());
-            let n = (side * 0.34 + Vec3::Y * 0.94).normalize();
-            self.upright_card(sunk, right, size.x, size.y, uv, col, n, sway, 0.0);
+        for card in basis {
+            self.upright_card(
+                sunk,
+                card.right(),
+                size.x,
+                size.y,
+                uv,
+                col,
+                card.normal,
+                sway,
+                0.0,
+            );
         }
     }
 
@@ -553,12 +559,40 @@ impl GardenKind {
     }
 }
 
+// Only immutable card orientation is baked. Culling, per-frame batch
+// emission and the shader's original wind weights remain unchanged.
+#[derive(Clone, Copy)]
+struct CardBasis {
+    axis: Vec2,
+    normal: Vec3,
+}
+
+impl CardBasis {
+    fn new(yaw: f32, side: f32, up: f32) -> Self {
+        let axis = direction(yaw);
+        let normal = (vec3(-axis.y, 0.0, axis.x) * side + Vec3::Y * up).normalize();
+        Self { axis, normal }
+    }
+
+    fn right(self) -> Vec3 {
+        vec3(self.axis.x, 0.0, self.axis.y)
+    }
+}
+
+fn direction(yaw: f32) -> Vec2 {
+    vec2(yaw.cos(), yaw.sin())
+}
+
+fn card_bases<const N: usize>(yaw: f32, angles: [f32; N], side: f32, up: f32) -> [CardBasis; N] {
+    angles.map(|offset| CardBasis::new(yaw + offset, side, up))
+}
+
 #[derive(Clone, Copy)]
 struct FloraSpot {
     pos: Vec3,
     w: f32,
     h: f32,
-    yaw: f32,
+    basis: [CardBasis; 3],
     kind: GardenKind,
     tint: u32,
 }
@@ -567,7 +601,7 @@ struct FloraSpot {
 struct LotusSpot {
     pos: Vec2,
     radius: f32,
-    yaw: f32,
+    axis: Vec2,
     has_bloom: bool,
 }
 
@@ -576,7 +610,7 @@ struct ReedSpot {
     pos: Vec2,
     w: f32,
     h: f32,
-    yaw: f32,
+    basis: [CardBasis; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -584,7 +618,7 @@ struct WillowSpot {
     anchor: Vec3,
     w: f32,
     drop: f32,
-    yaw: f32,
+    basis: [CardBasis; 2],
 }
 
 const WALK_LAMP_HEIGHT: f32 = 5.55;
@@ -682,7 +716,7 @@ impl SceneryData {
                 pos,
                 w,
                 h,
-                yaw,
+                basis: card_bases(yaw, [0.0, 1.05, 2.1], 0.34, 0.94),
                 kind,
                 tint,
             });
@@ -966,7 +1000,7 @@ impl SceneryData {
                         lotuses.push(LotusSpot {
                             pos: p,
                             radius: 1.05 + hash_unit(seed + 3) * 0.85,
-                            yaw: hash_unit(seed + 4) * TAU,
+                            axis: direction(hash_unit(seed + 4) * TAU),
                             has_bloom: i % 2 == 0 || ring == 0,
                         });
                     }
@@ -997,7 +1031,7 @@ impl SceneryData {
                         pos: p,
                         w: 1.15 + hash_unit(seed + 2) * 0.75,
                         h: 1.25 + hash_unit(seed + 3) * 0.72,
-                        yaw: hash_unit(seed + 4) * TAU,
+                        basis: card_bases(hash_unit(seed + 4) * TAU, [0.0, 1.42], 0.35, 0.94),
                     });
                 }
                 z += 5.5;
@@ -1034,7 +1068,7 @@ impl SceneryData {
                     anchor: xyz(p, 4.7 + hash_unit(seed + 2) * 0.9),
                     w: 1.85 + hash_unit(seed + 3) * 0.85,
                     drop: 2.55 + hash_unit(seed + 4) * 1.05,
-                    yaw: a + FRAC_PI_2,
+                    basis: card_bases(a + FRAC_PI_2, [0.0, 1.25], 0.32, 0.95),
                 });
             }
         }
@@ -1773,7 +1807,7 @@ fn emit_garden(
         b.crossed_flora(
             f.pos,
             vec2(f.w, f.h),
-            f.yaw,
+            &f.basis,
             f.kind.uv(),
             Color::from_hex(f.tint),
             0.065,
@@ -1796,8 +1830,8 @@ fn emit_lake_flora(
             continue;
         }
         let r = l.radius;
-        let rx = vec3(l.yaw.cos(), 0.0, l.yaw.sin()) * r;
-        let rz = vec3(-l.yaw.sin(), 0.0, l.yaw.cos()) * r;
+        let rx = vec3(l.axis.x, 0.0, l.axis.y) * r;
+        let rz = vec3(-l.axis.y, 0.0, l.axis.x) * r;
         b.quad(
             [p3 - rx - rz, p3 + rx - rz, p3 + rx + rz, p3 - rx + rz],
             [
@@ -1811,7 +1845,7 @@ fn emit_lake_flora(
             0.035,
         );
         if l.has_bloom {
-            let right = vec3(l.yaw.cos(), 0.0, l.yaw.sin());
+            let right = vec3(l.axis.x, 0.0, l.axis.y);
             b.upright_card(
                 vec3(l.pos.x, WATER_Y + 0.015, l.pos.y),
                 right,
@@ -1837,12 +1871,18 @@ fn emit_lake_flora(
         ) {
             continue;
         }
-        for offset in [0.0_f32, 1.42] {
-            let a = rd.yaw + offset;
-            let right = vec3(a.cos(), 0.0, a.sin());
-            let side = vec3(-a.sin(), 0.0, a.cos());
-            let n = (side * 0.35 + Vec3::Y * 0.94).normalize();
-            b.upright_card(p3, right, rd.w, rd.h, UV_REED, WHITE, n, 0.14, 0.0);
+        for card in rd.basis {
+            b.upright_card(
+                p3,
+                card.right(),
+                rd.w,
+                rd.h,
+                UV_REED,
+                WHITE,
+                card.normal,
+                0.14,
+                0.0,
+            );
         }
     }
     // Hanging weeping willow curtains anchored at upper boughs (stem top stays fixed, tips sway).
@@ -1857,11 +1897,9 @@ fn emit_lake_flora(
         ) {
             continue;
         }
-        for offset in [0.0_f32, 1.25] {
-            let a = w.yaw + offset;
-            let right = vec3(a.cos(), 0.0, a.sin()) * (w.w * 0.5);
-            let side = vec3(-a.sin(), 0.0, a.cos());
-            let n_v = (side * 0.32 + Vec3::Y * 0.95).normalize();
+        for card in w.basis {
+            let right = card.right() * (w.w * 0.5);
+            let n_v = card.normal;
             let top = w.anchor;
             let bot = w.anchor - Vec3::Y * w.drop;
             let p = [bot - right, bot + right, top + right, top - right];
@@ -2210,6 +2248,54 @@ fn emit_petals(
 mod tests {
     use super::*;
 
+    fn check_old_bases<const N: usize>(angles: [f32; N], side: f32, up: f32) {
+        for i in 0..2048 {
+            let yaw = hash_unit(i) * TAU;
+            let cached = card_bases(yaw, angles, side, up);
+            for (offset, basis) in angles.into_iter().zip(cached) {
+                let a = yaw + offset;
+                let right = vec3(a.cos(), 0.0, a.sin());
+                let side_axis = vec3(-a.sin(), 0.0, a.cos());
+                let normal = (side_axis * side + Vec3::Y * up).normalize();
+                assert_eq!(basis.right(), right);
+                assert_eq!(basis.normal, normal);
+            }
+        }
+    }
+
+    #[test]
+    fn baked_garden_card_bases_match_original() {
+        check_old_bases([0.0, 1.05, 2.1], 0.34, 0.94);
+    }
+
+    #[test]
+    fn baked_lotus_card_axis_matches_original() {
+        for i in 0..2048 {
+            let yaw = hash_unit(i) * TAU;
+            let radius = 1.05 + hash_unit(i + 1) * 0.85;
+            let axis = direction(yaw);
+            assert_eq!(
+                vec3(axis.x, 0.0, axis.y) * radius,
+                vec3(yaw.cos(), 0.0, yaw.sin()) * radius
+            );
+            assert_eq!(
+                vec3(-axis.y, 0.0, axis.x) * radius,
+                vec3(-yaw.sin(), 0.0, yaw.cos()) * radius
+            );
+            assert_eq!(vec3(axis.x, 0.0, axis.y), vec3(yaw.cos(), 0.0, yaw.sin()));
+        }
+    }
+
+    #[test]
+    fn baked_reed_card_bases_match_original() {
+        check_old_bases([0.0, 1.42], 0.35, 0.94);
+    }
+
+    #[test]
+    fn baked_willow_card_bases_match_original() {
+        check_old_bases([0.0, 1.25], 0.32, 0.95);
+    }
+
     fn assert_vec3_finite(v: Vec3, label: &str) {
         assert!(
             v.x.is_finite() && v.y.is_finite() && v.z.is_finite(),
@@ -2306,7 +2392,12 @@ mod tests {
 
         for f in &data.flora {
             check_dry_clear(f.pos, "flora");
-            assert!(f.w > 0.0 && f.h > 0.0 && f.yaw.is_finite());
+            assert!(f.w > 0.0 && f.h > 0.0);
+            assert!(
+                f.basis
+                    .iter()
+                    .all(|b| b.axis.is_finite() && b.normal.is_finite())
+            );
         }
         for &base in &data.walk_lamps {
             check_dry_clear(base, "walk lamp");

@@ -4,6 +4,7 @@ mod ambient;
 mod arsenal;
 mod foley;
 mod footsteps;
+mod life_foley;
 mod map_foley;
 mod roaming_foley;
 use foley::recording;
@@ -555,6 +556,7 @@ pub struct Music {
     footsteps: footsteps::Tracker,
     map_foley: map_foley::Tracker,
     roaming_foley: roaming_foley::Tracker,
+    life_foley: life_foley::Tracker,
     ambient: ambient::Tracker,
     roaming_playing: bool,
 }
@@ -572,6 +574,7 @@ impl Music {
             footsteps: footsteps::Tracker::default(),
             map_foley: map_foley::Tracker::default(),
             roaming_foley: roaming_foley::Tracker::default(),
+            life_foley: life_foley::Tracker::default(),
             ambient: ambient::Tracker::default(),
             roaming_playing: false,
             tried_output: scripted || has_track,
@@ -670,8 +673,13 @@ impl Music {
             matches!(g.mode, PlayMode::Sightseeing | PlayMode::Daily),
             !paused && !self.mix.muted,
         );
-        let roaming_audible = roaming_foley::roaming(g) && !paused && !self.mix.muted && !g.map;
+        let roaming_audible = roaming_foley::roaming(g)
+            && !paused
+            && !self.mix.muted
+            && !g.map
+            && controls::focused();
         let roaming_cues = self.roaming_foley.observe(g, roaming_audible);
+        let life_cue = self.life_foley.observe(g, roaming_audible);
         if !roaming_audible {
             self.stop_roaming();
         }
@@ -679,7 +687,7 @@ impl Music {
         // and leaving ordinary roaming immediately release it; library entry fades.
         let environment = self.ambient.step(
             get_frame_time(),
-            roaming_audible && (!self.tried_output || self.output.is_some()) && controls::focused(),
+            roaming_audible && (!self.tried_output || self.output.is_some()),
             ambient::indoors(g),
             || ambient::context(g),
         );
@@ -688,6 +696,7 @@ impl Music {
         if !self.tried_output
             && (map_fold.is_some()
                 || roaming_cues.iter().any(Option::is_some)
+                || life_cue.is_some()
                 || environment.event.is_some())
         {
             self.tried_output = true;
@@ -755,6 +764,10 @@ impl Music {
             }
             for cue in roaming_cues.into_iter().flatten() {
                 output.play_roaming(roaming_foley::samples(cue, self.mix.volume as f32 * 0.012));
+                self.roaming_playing = true;
+            }
+            if let Some(cue) = life_cue {
+                output.play_roaming(life_foley::samples(cue, self.mix.volume as f32 * 0.012));
                 self.roaming_playing = true;
             }
             if let Some(contact) = footsteps::step(g, &mut self.footsteps, fx) {

@@ -2,6 +2,7 @@
 use super::*;
 use zhiyuan::PLACES;
 mod board;
+mod photo_pixels;
 mod records;
 #[derive(Default, Clone, Copy)]
 pub struct Records {
@@ -40,9 +41,15 @@ pub struct Journal {
     pub records: Records,
     pub photos: [Option<Texture2D>; 3],
     pub pending_photo: Option<usize>,
+    photo_serial: u32, // Session-only audio observation, not a record or reward.
     pub focus: f32,
     pub flash: f32,
     page: usize,
+}
+impl Journal {
+    pub(crate) fn observation_foley_state(&self) -> (u32, u8) {
+        (self.photo_serial, self.leaves)
+    }
 }
 struct Lap {
     start: f32,
@@ -112,23 +119,16 @@ impl Game {
         if w == 0 || h == 0 {
             return;
         }
-        // Framebuffer rows are bottom-up, unlike uploaded photo textures.
-        let mut pixels = Vec::with_capacity(480 * 270 * 4);
-        let scale = (w as f32 / 480.).min(h as f32 / 270.);
-        for y in 0..270 {
-            for x in 0..480 {
-                let u = (w as f32 * 0.5 + (x as f32 - 239.5) * scale) as usize;
-                let v = (h as f32 * 0.5 + (y as f32 - 134.5) * scale) as usize;
-                let at = ((h - 1 - v.min(h - 1)) * w + u.min(w - 1)) * 4;
-                pixels.extend_from_slice(&image.bytes[at..at + 4]);
-            }
-        }
+        let Some(pixels) = photo_pixels::center_crop(w, h, &image.bytes) else {
+            return;
+        };
         if let Some(photo) = &self.journal.photos[i] {
             photo.update_from_bytes(480, 270, &pixels);
         } else {
             self.journal.photos[i] = Some(Texture2D::from_rgba8(480, 270, &pixels));
         }
         self.journal.page = i;
+        self.journal.photo_serial = self.journal.photo_serial.wrapping_add(1);
     }
     pub fn update_awards(&mut self) {
         if !self.trial {
