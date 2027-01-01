@@ -239,6 +239,48 @@ fn walks(s: &mut Scene) {
     );
 }
 
+// Small dark fastener heads align with the two existing supports. They are
+// decorative faces, not new colliders or changes to the seat dimensions.
+fn bench_fasteners() -> [[Vec3; 4]; 16] {
+    std::array::from_fn(|i| {
+        let x = if i % 2 == 0 { -0.79 } else { 0.79 };
+        if i < 10 {
+            let p = vec3(x, 0.474, (i / 2) as f32 * 0.116 - 0.232);
+            let a = Vec3::X * 0.018;
+            let b = Vec3::Z * 0.014;
+            [p - a - b, p + a - b, p + a + b, p - a + b]
+        } else {
+            let p = vec3(x, 0.63 + ((i - 10) / 2) as f32 * 0.118, -0.186);
+            let a = Vec3::X * 0.018;
+            let b = Vec3::Y * 0.014;
+            [p - a - b, p + a - b, p + a + b, p - a + b]
+        }
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn bench_fasteners_remain_on_existing_slats_and_supports() {
+    for (i, face) in bench_fasteners().into_iter().enumerate() {
+        let p = face.into_iter().sum::<Vec3>() * 0.25;
+        assert!((p.x.abs() - 0.79).abs() < 1e-5);
+        assert!(
+            face.iter()
+                .all(|v| { v.is_finite() && v.x.abs() <= 1.08 && (v.x.abs() - 0.79).abs() < 0.04 })
+        );
+        assert!((face[1] - face[0]).cross(face[3] - face[0]).length() > 0.0009);
+        if i < 10 {
+            assert!((p.y - (0.43 + 0.036)).abs() < 0.009);
+            assert!((p.z - ((i / 2) as f32 - 2.) * 0.116).abs() < 1e-5);
+            assert!(face.iter().all(|v| (v.z - p.z).abs() < 0.049));
+        } else {
+            assert!((p.z - (-0.223 + 0.029)).abs() < 0.009);
+            assert!((p.y - (0.63 + ((i - 10) / 2) as f32 * 0.118)).abs() < 1e-5);
+            assert!(face.iter().all(|v| (v.y - p.y).abs() < 0.0495));
+        }
+    }
+}
+
 fn bench(s: &mut Scene, p: Vec2, yaw: f32) {
     s.origin = xyz(p, height(p));
     s.yaw = yaw;
@@ -259,6 +301,9 @@ fn bench(s: &mut Scene, p: Vec2, yaw: f32) {
             0.058,
             0xa46d40,
         );
+    }
+    for face in bench_fasteners() {
+        s.face(face, c(0x756d60));
     }
     s.oriented_wall(p, yaw, 2.16, 0.6);
     s.yaw = 0.;

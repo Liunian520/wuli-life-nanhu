@@ -1,6 +1,7 @@
 //! South campus residences, open dining halls, parcel services and street.
 use super::*;
 pub(crate) mod cycles;
+mod dining_detail;
 pub(crate) mod parking;
 pub(crate) mod traffic;
 use zhiyuan::{A1, CAINIAO, PLACES, Place, RESTAURANT};
@@ -209,6 +210,7 @@ fn food_racks(s: &mut Scene) {
                 color,
             );
             let top = 2. * y - if y > 1. { 1.02 } else { 0.48 };
+            dining_detail::paper_fold(s, x, y, if y > 1. { 1.02 } else { 0.48 }, top, color);
             s.cube(x, y + 0.03, 0.142, 0.102, 0.132, 0.006, 0xfff4d9);
             s.cube(x, y + 0.071, 0.146, 0.078, 0.015, 0.004, 0x446063);
             for k in [-1., 1.] {
@@ -692,6 +694,7 @@ fn table(s: &mut Scene, x: f32, z: f32, tint: u32) {
     }
     s.cube(x, 0.906, z, 0.24, 0.15, 0.15, CREAM);
     s.cube(x, 0.987, z, 0.14, 0.055, 0.035, LAMP);
+    dining_detail::table_holder(s, x, z);
 }
 pub(crate) fn counter_width(p: Place) -> f32 {
     ((p.width - 1.5) / 5.).min(5.9)
@@ -718,23 +721,19 @@ fn counter(s: &mut Scene, x: f32, z: f32, w: f32, name: &str, tint: u32) {
     for j in 0..7 {
         let u = x + (j as f32 - 3.) * 0.64;
         s.cube(u, 1.12, z + 0.07, 0.58, 0.13, 0.58, 0xc0b9a7);
-        s.cube(
-            u,
-            1.21,
-            z + 0.07,
-            0.5,
-            0.09,
-            0.48,
-            [
-                0xbc6e32, 0x65853b, 0xcf9d38, 0x995439, 0x6c953c, 0xab3f1e, 0xe4b86f,
-            ][j],
-        );
+        dining_detail::tray(s, u, z + 0.07);
+        let food = [
+            0xbc6e32, 0x65853b, 0xcf9d38, 0x995439, 0x6c953c, 0xab3f1e, 0xe4b86f,
+        ][j];
+        s.cube(u, 1.21, z + 0.07, 0.5, 0.09, 0.48, food);
+        dining_detail::food_surface(s, u, z + 0.07, food, j);
     }
     s.cube(x, 3., z, w - 0.22, 1.3, 0.49, IRON);
     s.board(name, vec3(x, 3., z + 0.26), w - 0.32, 1.14, tint);
     let terminal = x + w * 0.5 - 0.58;
     s.cube(terminal, 1.34, z + 0.42, 0.38, 0.46, 0.09, IRON);
     s.cube(terminal, 1.39, z + 0.48, 0.31, 0.25, 0.037, 0x62b697);
+    dining_detail::display(s, terminal, z);
 }
 pub(crate) fn menu(i: usize) -> (u32, [&'static str; 5]) {
     match i {

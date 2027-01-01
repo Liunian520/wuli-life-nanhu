@@ -146,6 +146,59 @@ fn coping(s: &mut Scene, x: f32, z: f32, y: f32, end: f32, top: f32) {
         s.face([v[0], v[2], v[3], v[5]], c(0xb8ab97));
     }
 }
+// Subdivide the existing sloped soil plane instead of stacking decals.
+// The shared vertices and low-contrast earth colors avoid coplanar overlap.
+fn soil_point(u: f32, v: f32) -> Vec3 {
+    vec3(-1.32 + 2.64 * u, 0.34 + 0.64 * v, 0.28 + 2.67 * v)
+}
+
+fn planter_soil() -> [([Vec3; 4], u32); 20] {
+    let us = [0., 0.18, 0.42, 0.65, 0.83, 1.];
+    let vs = [0., 0.24, 0.47, 0.72, 1.];
+    let palette = [0x846644, 0x856745, 0x806342, 0x886946, 0x816542];
+    std::array::from_fn(|i| {
+        let x = i % 5;
+        let z = i / 5;
+        let (u0, u1, v0, v1) = (us[x], us[x + 1], vs[z], vs[z + 1]);
+        (
+            [
+                soil_point(u0, v0),
+                soil_point(u1, v0),
+                soil_point(u1, v1),
+                soil_point(u0, v1),
+            ],
+            palette[(i * 7 + z * 3) % palette.len()],
+        )
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn planter_soil_tiles_cover_the_original_plane_without_overlap() {
+    let tiles = planter_soil();
+    let mut area = 0.;
+    for (i, (face, color)) in tiles.iter().enumerate() {
+        assert!([0x846644, 0x856745, 0x806342, 0x886946, 0x816542].contains(color));
+        for p in face {
+            assert!(p.is_finite() && p.x.abs() <= 1.32001);
+            assert!((0.27999..=2.95001).contains(&p.z));
+            assert!((p.y - (0.34 + (p.z - 0.28) / 2.67 * 0.64)).abs() < 1e-5);
+        }
+        if i % 5 < 4 {
+            assert_eq!(face[1], tiles[i + 1].0[0]);
+            assert_eq!(face[2], tiles[i + 1].0[3]);
+        }
+        if i / 5 < 3 {
+            assert_eq!(face[3], tiles[i + 5].0[0]);
+            assert_eq!(face[2], tiles[i + 5].0[1]);
+        }
+        area += (face[1].x - face[0].x) * (face[3].z - face[0].z);
+    }
+    assert!((area - 2.64 * 2.67).abs() < 1e-5);
+    assert!(tiles[0].0[0].distance(vec3(-1.32, 0.34, 0.28)) < 1e-6);
+    assert!(tiles[19].0[2].distance(vec3(1.32, 0.98, 2.95)) < 1e-6);
+}
+
 fn planter(s: &mut Scene) {
     s.cube(0., 0.19, 0.215, 2.98, 0.38, 0.22, 0xb59874);
     for i in 0..10 {
@@ -162,15 +215,9 @@ fn planter(s: &mut Scene) {
     for side in [-1., 1.] {
         coping(s, side * 1.39, 0.29, 0.408, 2.96, 1.04);
     }
-    s.face(
-        [
-            vec3(-1.32, 0.34, 0.28),
-            vec3(1.32, 0.34, 0.28),
-            vec3(1.32, 0.98, 2.95),
-            vec3(-1.32, 0.98, 2.95),
-        ],
-        c(0x846644),
-    );
+    for (face, color) in planter_soil() {
+        s.face(face, c(color));
+    }
     s.collider(vec3(0., 0.45, 1.52), vec3(3., 0.86, 2.94));
     for i in -1..=1 {
         for j in 0..3 {
