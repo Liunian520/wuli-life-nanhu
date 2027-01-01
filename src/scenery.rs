@@ -1352,6 +1352,9 @@ fn build_glow_texture() -> Texture2D {
     tex
 }
 
+mod ordinary_draw_cache;
+use ordinary_draw_cache::OrdinaryDraw;
+
 pub(crate) struct SceneryAssets {
     flora_garden: Texture2D,
     flora_lake: Texture2D,
@@ -1363,6 +1366,7 @@ pub(crate) struct SceneryAssets {
     blend_mat: Material,
     sky_mesh: Mesh,
     data: SceneryData,
+    ordinary_draw: std::cell::OnceCell<OrdinaryDraw>,
     scratch: RefCell<SceneryScratch>,
 }
 
@@ -1482,6 +1486,7 @@ impl SceneryAssets {
             blend_mat,
             sky_mesh,
             data,
+            ordinary_draw: std::cell::OnceCell::new(),
             scratch: RefCell::new(SceneryScratch {
                 vertices: Vec::with_capacity(MAX_VERTS),
                 indices: Vec::with_capacity(MAX_INDICES),
@@ -1505,6 +1510,7 @@ impl SceneryAssets {
 
     pub(crate) fn draw_campus(&self, cam: &Camera3D, g: &crate::Game, thermal: f32) {
         let (time, atmosphere, lite, calm) = (g.time, g.atmosphere, g.lite, g.calm);
+        let ordinary = OrdinaryDraw::select(&self.ordinary_draw, &self.data, g.mode, thermal);
         let raining = g.weather == crate::Weather::Rain;
         let view = cam.position.extend(time);
         let mood = atmosphere as f32;
@@ -1545,6 +1551,7 @@ impl SceneryAssets {
         let mut wild_b = SceneryBatch::new(Some(&self.wildlife), &mut scratch);
         emit_cutout_wildlife(
             &self.data,
+            ordinary,
             cam_pos,
             &planes,
             cam_right,
@@ -1571,7 +1578,7 @@ impl SceneryAssets {
 
         let mut koi_b = SceneryBatch::new(Some(&self.wildlife), &mut scratch);
         emit_koi(
-            &self.data, cam_pos, &planes, time, calm, cull_sq, &mut koi_b,
+            &self.data, ordinary, cam_pos, &planes, time, calm, cull_sq, &mut koi_b,
         );
         koi_b.flush();
 
@@ -1595,6 +1602,7 @@ impl SceneryAssets {
         let mut halo_b = SceneryBatch::new(Some(&self.glow), &mut scratch);
         emit_halos(
             &self.data,
+            ordinary,
             cam_pos,
             &planes,
             cam_right,
@@ -1892,6 +1900,7 @@ fn emit_lake_flora(
 #[allow(clippy::too_many_arguments)]
 fn emit_cutout_wildlife(
     data: &SceneryData,
+    ordinary: Option<&OrdinaryDraw>,
     cam_pos: Vec3,
     planes: &[Vec4; 6],
     cam_right: Vec3,
@@ -1907,22 +1916,24 @@ fn emit_cutout_wildlife(
 
     // 1. Gliding white egrets facing +u.
     let [eu0, ev0, eu1, ev1] = UV_EGRET;
-    for eg in &data.egrets {
+    for (i, eg) in data.egrets.iter().enumerate() {
+        let cached = ordinary.map(|o| &o.egrets[i]);
         let ang = t * eg.speed + eg.phase;
         let pos = vec3(
             eg.center.x + ang.cos() * eg.rx,
             eg.alt + (ang * 2.0 + eg.phase).sin() * 0.9,
             eg.center.y + ang.sin() * eg.rz,
         );
-        if !in_view(cam_pos, planes, pos, eg.size * 1.5, cull_sq) {
+        let bound = cached.map_or_else(|| eg.size * 1.5, |d| d.cull);
+        if !in_view(cam_pos, planes, pos, bound, cull_sq) {
             continue;
         }
         let vel = vec3(-ang.sin() * eg.rx, 0.0, ang.cos() * eg.rz).normalize_or_zero();
         let right = vel.cross(Vec3::Y).try_normalize().unwrap_or(cam_right);
         let bank = (ang * 1.5).sin() * 0.16;
         let up = (Vec3::Y * bank.cos() + right * bank.sin()).normalize();
-        let hl = vel * (eg.size * 0.95);
-        let hu = up * (eg.size * 0.62);
+        let hl = vel * cached.map_or_else(|| eg.size * 0.95, |d| d.length);
+        let hu = up * cached.map_or_else(|| eg.size * 0.62, |d| d.height);
         // Side-on flight silhouette with beak facing +u (`vel`).
         b.quad(
             [pos - hl - hu, pos + hl - hu, pos + hl + hu, pos - hl + hu],
@@ -1937,7 +1948,8 @@ fn emit_cutout_wildlife(
             0.0,
         );
         // Gently tilted secondary card so aerial/bird-view angles also catch the egret silhouette.
-        let hu2 = (right * 0.85 + up * 0.45).normalize() * (eg.size * 0.56);
+        let hu2 = (right * 0.85 + up * 0.45).normalize()
+            * cached.map_or_else(|| eg.size * 0.56, |d| d.cross_height);
         b.quad(
             [
                 pos - hl - hu2,
@@ -1962,14 +1974,16 @@ fn emit_cutout_wildlife(
     }
     // 2. Flapping swallowtail butterflies (BOTH wings sample BL u in [0.245, 0.485], v in [0.52, 0.96]).
     let [bu0, bv0, bu1, bv1] = UV_BUTTERFLY_WING;
-    for bf in &data.butterflies {
+    for (i, bf) in data.butterflies.iter().enumerate() {
+        let cached = ordinary.map(|o| &o.butterflies[i]);
         let a = t * bf.speed + bf.phase;
         let pos = vec3(
             bf.center.x + a.sin() * bf.radius,
             bf.center.y + (a * 2.3 + bf.phase).sin() * 0.42,
             bf.center.z + (a * 2.0).sin() * bf.radius * 0.58,
         );
-        if !in_view(cam_pos, planes, pos, bf.span * 2.0 + 0.3, cull_sq) {
+        let bound = cached.map_or_else(|| bf.span * 2.0 + 0.3, |d| d.cull);
+        if !in_view(cam_pos, planes, pos, bound, cull_sq) {
             continue;
         }
         let fwd = vec3(a.cos() * bf.radius, 0.0, (a * 2.0).cos() * bf.radius * 1.16)
@@ -1977,13 +1991,13 @@ fn emit_cutout_wildlife(
             .unwrap_or(Vec3::Z);
         let right = fwd.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
         let up = right.cross(fwd).try_normalize().unwrap_or(Vec3::Y);
-        let flap =
-            (time * (if calm { 4.2 } else { bf.flap_hz }) + bf.phase * 3.0).sin() * 1.02 + 0.14;
+        let phase = cached.map_or_else(|| bf.phase * 3.0, |d| d.phase);
+        let flap = (time * (if calm { 4.2 } else { bf.flap_hz }) + phase).sin() * 1.02 + 0.14;
         let (sf, cf) = flap.sin_cos();
-        let half_len = bf.span * 0.95;
+        let half_len = cached.map_or_else(|| bf.span * 0.95, |d| d.length);
         let spine_f = pos + fwd * half_len;
         let spine_b = pos - fwd * half_len;
-        let col = Color::from_hex(bf.tint);
+        let col = cached.map_or_else(|| Color::from_hex(bf.tint), |d| d.color);
         let r_ext = (right * cf + up * sf) * bf.span;
         let l_ext = (-right * cf + up * sf) * bf.span;
         // Right wing: spine pinned to u = 0.245, wingtip out to u = 0.485.
@@ -2017,14 +2031,16 @@ fn emit_cutout_wildlife(
     // 3. White campus doves soaring overhead (top-down split wings flapping gently).
     let [lu0, lv0, lu1, lv1] = UV_DOVE_L;
     let [ru0, rv0, ru1, rv1] = UV_DOVE_R;
-    for dv in &data.doves {
+    for (i, dv) in data.doves.iter().enumerate() {
+        let cached = ordinary.map(|o| &o.doves[i]);
         let a = t * dv.speed + dv.phase;
         let pos = vec3(
             dv.center.x + a.cos() * dv.rx,
             dv.alt + (a * 1.7 + dv.phase).sin() * 1.2,
             dv.center.y + a.sin() * dv.rz,
         );
-        if !in_view(cam_pos, planes, pos, dv.span * 1.6, cull_sq) {
+        let bound = cached.map_or_else(|| dv.span * 1.6, |d| d.cull);
+        if !in_view(cam_pos, planes, pos, bound, cull_sq) {
             continue;
         }
         let fwd = vec3(-a.sin() * dv.rx, 0.0, a.cos() * dv.rz)
@@ -2033,9 +2049,10 @@ fn emit_cutout_wildlife(
         let right = fwd.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
         let up = cam_up * 0.0 + Vec3::Y;
         let glide = ((t * 0.9 + dv.phase).sin() > -0.25) as i32 as f32;
-        let flap = (t * 6.4 + dv.phase * 2.1).sin() * (0.14 + 0.34 * glide) + 0.12;
+        let phase = cached.map_or_else(|| dv.phase * 2.1, |d| d.phase);
+        let flap = (t * 6.4 + phase).sin() * (0.14 + 0.34 * glide) + 0.12;
         let (sf, cf) = flap.sin_cos();
-        let hl = dv.span * 0.78;
+        let hl = cached.map_or_else(|| dv.span * 0.78, |d| d.length);
         let spine_f = pos + fwd * hl;
         let spine_b = pos - fwd * hl;
         let l_ext = (-right * cf + up * sf) * dv.span;
@@ -2069,8 +2086,10 @@ fn emit_cutout_wildlife(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_koi(
     data: &SceneryData,
+    ordinary: Option<&OrdinaryDraw>,
     cam_pos: Vec3,
     planes: &[Vec4; 6],
     time: f32,
@@ -2080,12 +2099,14 @@ fn emit_koi(
 ) {
     let t = time * if calm { 0.4 } else { 1.0 };
     let [u0, v0, u1, v1] = UV_KOI;
-    for k in &data.koi {
+    for (i, k) in data.koi.iter().enumerate() {
+        let cached = ordinary.map(|o| &o.koi[i]);
         let a = t * k.speed + k.phase;
         // Sinusoidal figure-8 path within deep pond pocket.
         let p2 = k.center + pt(a.sin() * k.ax, (a * 2.0).sin() * k.az * 0.55);
         let pos = vec3(p2.x, WATER_Y + 0.022, p2.y);
-        if !in_view(cam_pos, planes, pos, k.len + 0.5, cull_sq) {
+        let bound = cached.map_or_else(|| k.len + 0.5, |d| d.cull);
+        if !in_view(cam_pos, planes, pos, bound, cull_sq) {
             continue;
         }
         let vel = pt(a.cos() * k.ax, (a * 2.0).cos() * k.az * 1.1)
@@ -2093,16 +2114,16 @@ fn emit_koi(
             .unwrap_or(Vec2::X);
         let fwd = vec3(vel.x, 0.0, vel.y);
         let right = vec3(-vel.y, 0.0, vel.x);
-        let hw = k.len * 0.36;
-        let col = rgba_hex(k.tint, 0.86);
+        let hw = cached.map_or_else(|| k.len * 0.36, |d| d.width);
+        let col = cached.map_or_else(|| rgba_hex(k.tint, 0.86), |d| d.color);
 
         // Split into 2 segments so the tail gently undulates as the koi swims.
         let vm = (v0 + v1) * 0.5;
         let wag_m = (time * 6.8 + k.phase).sin() * k.len * 0.055;
         let wag_t = (time * 6.8 + k.phase - 1.5).sin() * k.len * 0.125;
-        let head = pos + fwd * (k.len * 0.5);
+        let head = pos + fwd * cached.map_or_else(|| k.len * 0.5, |d| d.length);
         let mid = pos + right * wag_m;
-        let tail = pos - fwd * (k.len * 0.5) + right * wag_t;
+        let tail = pos - fwd * cached.map_or_else(|| k.len * 0.5, |d| d.length) + right * wag_t;
 
         b.quad(
             [
@@ -2134,6 +2155,7 @@ fn emit_koi(
 #[allow(clippy::too_many_arguments)]
 fn emit_halos(
     data: &SceneryData,
+    ordinary: Option<&OrdinaryDraw>,
     cam_pos: Vec3,
     planes: &[Vec4; 6],
     cam_right: Vec3,
@@ -2148,7 +2170,13 @@ fn emit_halos(
         3 => 0.28,
         _ => 0.80,
     };
-    for h in &data.halos {
+    let mood_index = if atmosphere <= 3 {
+        atmosphere as usize
+    } else {
+        2
+    };
+    for (i, h) in data.halos.iter().enumerate() {
+        let cached = ordinary.map(|o| &o.halos[i]);
         if !in_view(cam_pos, planes, h.pos, h.size, cull_sq) {
             continue;
         }
@@ -2156,10 +2184,13 @@ fn emit_halos(
             h.pos,
             cam_right,
             cam_up,
-            Vec2::splat(h.size),
+            cached.map_or_else(|| Vec2::splat(h.size), |d| d.extent),
             0.0,
             FULL_UV,
-            rgba_hex(h.color, h.alpha * mood_scale),
+            cached.map_or_else(
+                || rgba_hex(h.color, h.alpha * mood_scale),
+                |d| d.colors[mood_index],
+            ),
         );
     }
 }
@@ -2401,6 +2432,7 @@ mod tests {
                 let mut wild = SceneryBatch::new(None, &mut scratch);
                 emit_cutout_wildlife(
                     &data,
+                    None,
                     cam_pos,
                     &open_planes,
                     cam_right,
@@ -2426,13 +2458,23 @@ mod tests {
                 assert_batch_valid(&wild, "wildlife");
 
                 let mut koi = SceneryBatch::new(None, &mut scratch);
-                emit_koi(&data, cam_pos, &open_planes, 4.2, calm, cull_sq, &mut koi);
+                emit_koi(
+                    &data,
+                    None,
+                    cam_pos,
+                    &open_planes,
+                    4.2,
+                    calm,
+                    cull_sq,
+                    &mut koi,
+                );
                 koi.flush();
                 assert_batch_valid(&koi, "koi");
 
                 let mut halos = SceneryBatch::new(None, &mut scratch);
                 emit_halos(
                     &data,
+                    None,
                     cam_pos,
                     &open_planes,
                     cam_right,
@@ -2481,6 +2523,7 @@ mod tests {
         let mut wb = SceneryBatch::new(None, &mut scratch);
         emit_cutout_wildlife(
             &bf_only,
+            None,
             cam_pos,
             &open_planes,
             cam_right,
