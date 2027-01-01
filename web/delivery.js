@@ -7,23 +7,87 @@
   const rail = document.getElementById('rail');
   const fill = document.getElementById('fill');
   const elapsed = document.getElementById('elapsed');
+  const boot = document.getElementById('boot');
+  const bootCanvas = document.getElementById('glcanvas');
+  let scrollFrame = 0;
+  function scheduleScrollCheck() {
+    if (!boot?.isConnected || bootCanvas?.hasAttribute('data-mode') || document.hidden || scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      if (!boot.isConnected || bootCanvas?.hasAttribute('data-mode')) return;
+      const overflow = boot.scrollHeight > boot.clientHeight + 1;
+      if (boot.hasAttribute('data-scroll') !== overflow) {
+        boot.toggleAttribute('data-scroll', overflow);
+        if (overflow) boot.tabIndex = 0;
+        else boot.removeAttribute('tabindex');
+      }
+    });
+  }
   // Percentages are a weighted startup plan. The detail line reports real
   // transfer sizes or task counts. A slow stage never advances on a timer.
   function show(label, value, note) {
     if (!phase?.isConnected) return;
-    if (phase.textContent !== label) phase.textContent = label;
-    detail.textContent = note;
-    const pct = Math.round(value);
-    amount.textContent = pct + '%';
-    rail.setAttribute('aria-valuenow', pct);
-    fill.style.width = pct + '%';
+    let changed = false;
+    if (phase.textContent !== label) { phase.textContent = label; changed = true; }
+    if (detail.textContent !== note) { detail.textContent = note; changed = true; }
+    const pct = String(Math.round(value));
+    const text = pct + '%';
+    if (amount.textContent !== text) { amount.textContent = text; changed = true; }
+    if (rail.getAttribute('aria-valuenow') !== pct) rail.setAttribute('aria-valuenow', pct);
+    if (fill.style.width !== text) fill.style.width = text;
+    if (changed) scheduleScrollCheck();
   }
   window.nanhuBoot = show;
-  if (elapsed) {
-    const timer = setInterval(() => {
-      if (!elapsed.isConnected) return clearInterval(timer);
-      if (!document.hidden) elapsed.textContent = (performance.now()/1000).toFixed(1) + ' s';
-    }, 200);
+  if (boot && elapsed) {
+    let timer = null;
+    let disposed = false;
+    const resizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(scheduleScrollCheck) : null;
+    const removalObserver = new MutationObserver(() => {
+      if (!boot.isConnected || !elapsed.isConnected || bootCanvas?.hasAttribute('data-mode')) dispose();
+    });
+    function stopClock() {
+      if (timer !== null) { clearInterval(timer); timer = null; }
+    }
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      stopClock();
+      boot.removeAttribute('data-scroll');
+      boot.removeAttribute('tabindex');
+      if (scrollFrame) { cancelAnimationFrame(scrollFrame); scrollFrame = 0; }
+      resizeObserver?.disconnect();
+      removalObserver.disconnect();
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('resize', scheduleScrollCheck);
+    }
+    function tick() {
+      if (!elapsed.isConnected) { dispose(); return; }
+      if (document.hidden) return;
+      const text = (performance.now()/1000).toFixed(1) + ' s';
+      if (elapsed.textContent !== text) elapsed.textContent = text;
+    }
+    function visibility(initial = false) {
+      if (!boot.isConnected || !elapsed.isConnected || bootCanvas?.hasAttribute('data-mode')) { dispose(); return; }
+      if (document.hidden) { stopClock(); return; }
+      if (initial !== true) tick();
+      if (timer === null) timer = setInterval(tick, 200);
+      scheduleScrollCheck();
+    }
+    // These nodes exist only during the startup presentation. Disconnect
+    // immediately when that surface or elapsed display is removed.
+    for (const node of [boot, boot.parentElement, boot.parentElement?.parentElement,
+      boot.parentElement?.parentElement?.parentElement, elapsed.parentElement,
+      elapsed.parentElement?.parentElement]) {
+      if (node) removalObserver.observe(node, {childList:true});
+    }
+    if (bootCanvas) removalObserver.observe(bootCanvas, {attributes:true, attributeFilter:['data-mode']});
+    for (const node of [boot, document.getElementById('signature'), document.getElementById('loading')]) {
+      if (node) resizeObserver?.observe(node);
+    }
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('resize', scheduleScrollCheck);
+    visibility(true);
   }
   const files = /*PUBLIC_ASSETS*/null;
   if (!files) return;
