@@ -4,4 +4,5 @@
 *.ttf binary
 *.mp3 binary
 *.pcm binary
+*.ulaw binary
 *.wasm binary

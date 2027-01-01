@@ -527,6 +527,19 @@ pub fn prepare_fps_shot(idx: usize, g: &mut Game, scene: &Scene) -> Camera3D {
     cam
 }
 
+// Use the same timestamps for the survey cameras and the live poses.
+const SONG_VIEWS: &[f32] = &[
+    0.20, 1.34, 1.86, 2.62, 4.30, 5.90, 7.43, 9.28, 11.94, 13.85, 15.1, 16.98, 17.84,
+];
+const CLIP_FPS: f32 = 24.;
+fn song_time(i: usize) -> f32 {
+    if std::env::args().any(|a| a == "--clip") {
+        i as f32 / CLIP_FPS
+    } else {
+        SONG_VIEWS[i]
+    }
+}
+
 pub fn invasion_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
     let Some(folder) = std::env::args().skip_while(|a| a != "--survey").nth(1) else {
         return Vec::new();
@@ -535,6 +548,25 @@ pub fn invasion_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
     g.start_invasion(0);
     g.bird = false;
     g.nearby_solids(scene);
+    if std::env::args().any(|a| a == "--frog-song") {
+        let frames = if std::env::args().any(|a| a == "--clip") {
+            (invasion::song::DURATION * CLIP_FPS).ceil() as usize
+        } else {
+            SONG_VIEWS.len()
+        };
+        let mut preview = invasion::Raid::default();
+        g.p = invasion::CENTER + pt(0., 62.);
+        g.h = campus::grade(g.p).max(boxue::grade(g.p));
+        g.atmosphere = 2;
+        return (0..frames)
+            .map(|i| {
+                (
+                    format!("{folder}/song-{i:04}.png"),
+                    preview.song_camera(song_time(i)),
+                )
+            })
+            .collect();
+    }
     // Advance cleanly past INTRO (4.4s) into active combat, then stage whole-campus showcase!
     const DT: f32 = 1. / 60.;
     for step in 0..336 {
@@ -688,6 +720,12 @@ pub fn invasion_shots(g: &mut Game, scene: &Scene) -> Vec<(String, Camera3D)> {
 }
 
 pub fn prepare_invasion_shot(idx: usize, g: &mut Game, scene: &Scene) {
+    if std::env::args().any(|a| a == "--frog-song") {
+        let t = song_time(idx);
+        g.time = t + 6.;
+        g.raid.song_camera(t);
+        return;
+    }
     if (10..=12).contains(&idx) {
         g.raid.setup_battle_showcase(false);
         if idx == 12 {
@@ -764,6 +802,64 @@ pub fn shots(scene: &Scene) -> Vec<(String, Camera3D)> {
         return Vec::new();
     };
     std::fs::create_dir_all(&folder).unwrap();
+    if std::env::args().any(|a| a == "--wuli-gang") {
+        use street::gang::world;
+        return [
+            (
+                "wuli-gang",
+                vec3(-0.43, 1.37, 2.50),
+                vec3(-0.10, 0.71, 0.08),
+                0.79,
+            ),
+            (
+                "portrait",
+                vec3(0.127, 1.305, 1.46),
+                vec3(0.112, 1.134, 0.08),
+                0.64,
+            ),
+            (
+                "face",
+                vec3(0.124, 1.31, 1.05),
+                vec3(0.124, 1.305, 0.04),
+                0.48,
+            ),
+            (
+                "profile",
+                vec3(-0.65, 1.30, 0.66),
+                vec3(0.12, 1.29, 0.04),
+                0.59,
+            ),
+            (
+                "inscription",
+                vec3(-0.70, 1.03, 1.15),
+                vec3(-0.70, 0.9, 0.01),
+                0.66,
+            ),
+            ("side", vec3(1.86, 1.43, 1.51), vec3(0.04, 0.82, 0.14), 0.76),
+            (
+                "square",
+                vec3(-3.8, 1.88, 3.55),
+                vec3(-0.08, 1.15, 0.1),
+                0.85,
+            ),
+        ]
+        .into_iter()
+        .map(|(name, eye, target, fovy)| {
+            (
+                format!("{folder}/{name}.png"),
+                Camera3D {
+                    position: world(eye),
+                    target: world(target),
+                    up: Vec3::Y,
+                    z_near: 0.035,
+                    z_far: 1200.,
+                    fovy,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    }
     if std::env::args().any(|a| a == "--collisions") {
         return (0..6)
             .map(|index| {

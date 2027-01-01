@@ -165,12 +165,14 @@ impl Scene {
     }
     fn oval(&mut self, x: f32, y: f32, z: f32, w: f32, d: f32, n: u32) {
         let p = vec3(x, y, z);
-        let f = |i: i32| {
-            let a = i as f32 * TAU / 32.;
-            p + vec3(w * a.cos(), 0., d * a.sin())
-        };
-        for i in (0..32).step_by(2) {
-            self.quad([p, f(i), f(i + 1), f(i + 2)], c(n), geometry::surface(n));
+        // Reuse the 32-segment ring (including the original TAU endpoint)
+        // for each contact patch, retaining both triangles and their order.
+        let mut rim = geometry::circle(32).map(|(sin, cos)| p + vec3(w * cos, 0., d * sin));
+        let mut prev = rim.next().unwrap();
+        let kind = geometry::surface(n);
+        while let (Some(mid), Some(end)) = (rim.next(), rim.next()) {
+            self.quad([p, prev, mid, end], c(n), kind);
+            prev = end;
         }
     }
     fn ball(&mut self, p: Vec3, r: Vec3, n: u32) {
@@ -2663,23 +2665,10 @@ async fn main() {
         loader.register_stage("正在准备主界面与音效…", 0.8);
     }
     loader.show_initial().await;
-    let (notice_font, mut scene) = loader
-        .run("正在铺设南湖地形与路网…", 1.2, || {
-            #[cfg(target_os = "windows")]
-            let notice_font: Option<Font> = [
-                "C:\\Windows\\Fonts\\Deng.ttf",
-                "C:\\Windows\\Fonts\\simhei.ttf",
-            ]
-            .into_iter()
-            .find_map(|p| {
-                std::fs::read(p)
-                    .ok()
-                    .and_then(|b| load_ttf_font_from_bytes(&b).ok())
-            });
-            #[cfg(not(target_os = "windows"))]
-            let notice_font: Option<Font> = None;
-            (notice_font, campus::world_stage_terrain())
-        })
+    #[cfg(target_os = "windows")]
+    let finish_notice_font = loading::start_notice_font();
+    let mut scene = loader
+        .run("正在铺设南湖地形与路网…", 1.2, campus::world_stage_terrain)
         .await;
     loader
         .run("正在构建主楼与地标建筑…", 1.4, || {
@@ -2730,6 +2719,10 @@ async fn main() {
             scenery::SceneryAssets::new(light.cloud_noise())
         })
         .await;
+    #[cfg(target_os = "windows")]
+    let notice_font = finish_notice_font();
+    #[cfg(not(target_os = "windows"))]
+    let notice_font: Option<Font> = None;
     let mut g = Game {
         atmosphere,
         weather,
@@ -2928,6 +2921,7 @@ async fn main() {
                                 invasion::web_pack::FIELD.ready().await;
                             }
                         }
+                        let finish_equipped = invasion::vfx::prepare_equipped(&g.raid);
                         inv_loader
                             .pause_step("正在同步南湖校区场景…", 1.0, 0.28)
                             .await;
@@ -2948,6 +2942,7 @@ async fn main() {
                         if let Some(vfx) = &invasion_vfx {
                             vfx.warm_invasion();
                         }
+                        finish_equipped();
                         inv_loader
                             .pause_step("正在部署物资和奶蛙…", 1.0, 0.28)
                             .await;
@@ -3178,7 +3173,8 @@ async fn main() {
                 hud(&g, &scene, &font);
             } else if g.mode == PlayMode::Invasion
                 && (fps_survey || matches!(frame / 2, 0 | 4 | 7))
-                && !std::env::args().any(|a| matches!(a.as_str(), "--gait" | "--student"))
+                && !std::env::args()
+                    .any(|a| matches!(a.as_str(), "--gait" | "--student" | "--frog-song"))
             {
                 let vfx = invasion_vfx.get_or_insert_with(invasion::vfx::VfxAssets::new);
                 g.raid.hud_with_traits(

@@ -4,6 +4,31 @@
 use macroquad::prelude::*;
 use std::f32::consts::TAU;
 
+// The Windows notice font has a much larger glyph set than the bundled UI
+// font. Parse it while building the campus, then create its atlas on the
+// render thread before the first menu frame. Never send a GL handle to a worker.
+#[cfg(target_os = "windows")]
+pub(crate) fn start_notice_font() -> impl FnOnce() -> Option<Font> {
+    use macroquad::text::PreparedFont;
+    fn read() -> Option<PreparedFont> {
+        [r"C:\Windows\Fonts\Deng.ttf", r"C:\Windows\Fonts\simhei.ttf"]
+            .into_iter()
+            .find_map(|path| PreparedFont::from_bytes(&std::fs::read(path).ok()?).ok())
+    }
+    let worker = std::thread::Builder::new()
+        .name("notice-font".into())
+        .spawn(read);
+    move || {
+        // A thread limit must not change the font selection. Missing fonts
+        // retain the existing bundled UI fallback in the menu.
+        match worker {
+            Ok(handle) => handle.join().ok().flatten(),
+            Err(_) => read(),
+        }
+        .map(PreparedFont::into_font)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadTheme {
     Campus,

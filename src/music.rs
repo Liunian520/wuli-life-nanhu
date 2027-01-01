@@ -67,6 +67,7 @@ impl Mix {
 struct Output {
     sink: rodio::Sink,
     active_track: u8,
+    vocal: Option<(rodio::Sink, f32)>,
     motor: Option<rodio::Sink>,
     wind: Option<rodio::Sink>,
     handle: rodio::OutputStreamHandle,
@@ -92,6 +93,7 @@ impl Output {
             sink.append(rodio::Decoder::new_looped(std::io::Cursor::new(bytes)).ok()?);
         }
         Some(Self {
+            vocal: None,
             motor: rodio::Sink::try_new(&handle).ok(),
             wind: None,
             handle,
@@ -99,6 +101,37 @@ impl Output {
             active_track: track % TRACK_COUNT,
             _stream: stream,
         })
+    }
+    fn vocal(&mut self, cue: Option<(f32, f32)>) {
+        use invasion::song::{RATE, recording};
+        // One controllable source. Joining halfway, muted frames, freeze and
+        // reconnects must resume at the boss's current syllable, never at zero.
+        if let Some((sink, start)) = &self.vocal {
+            if let Some((t, gain)) = cue
+                && (start + sink.get_pos().as_secs_f32() - t).abs() < 0.14
+            {
+                sink.set_volume(gain);
+                return;
+            }
+            sink.stop();
+            self.vocal = None;
+        }
+        if let Some((t, gain)) = cue
+            && let Ok(sink) = rodio::Sink::try_new(&self.handle)
+        {
+            let offset = (t * RATE as f32) as usize;
+            if let Some(tail) = recording().get(offset..)
+                && !tail.is_empty()
+            {
+                sink.set_volume(gain);
+                sink.append(rodio::buffer::SamplesBuffer::new(
+                    1,
+                    RATE,
+                    vocal_samples(tail, offset),
+                ));
+                self.vocal = Some((sink, t));
+            }
+        }
     }
     fn wind(&mut self, gain: f32) {
         use rodio::Source;
@@ -189,6 +222,7 @@ impl Output {
 
 #[cfg(target_arch = "wasm32")]
 struct Output {
+    vocal: Vec<f32>,
     motor: Vec<f32>,
     wind: Vec<f32>,
 }
@@ -196,6 +230,7 @@ struct Output {
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
     fn nanhu_music(gain: f32, enabled: i32, track: i32) -> i32;
+    fn nanhu_vocal(data: *const f32, count: usize, rate: u32, gain: f32, offset: f32);
     fn nanhu_thump(data: *const f32, count: usize, rate: u32);
     fn nanhu_wind(data: *const f32, count: usize, rate: u32, gain: f32);
     fn nanhu_motor(data: *const f32, count: usize, rate: u32, gain: f32, speed: f32);
@@ -204,11 +239,24 @@ unsafe extern "C" {
 impl Output {
     fn open(_track: u8) -> Option<Self> {
         Some(Self {
+            vocal: Vec::new(),
             motor: Vec::new(),
             wind: Vec::new(),
         })
     }
     fn switch_track(&mut self, _track: u8, _gain: f32) {}
+    fn vocal(&mut self, cue: Option<(f32, f32)>) {
+        use invasion::song::{RATE, recording};
+        if self.vocal.is_empty() {
+            if cue.is_none() {
+                return;
+            }
+            self.vocal = vocal_samples(recording(), 0);
+        }
+        let (t, gain) = cue.unwrap_or_default();
+        // The browser copies the slice synchronously when starting a voice.
+        unsafe { nanhu_vocal(self.vocal.as_ptr(), self.vocal.len(), RATE, gain, t) }
+    }
     fn wind(&mut self, gain: f32) {
         if self.wind.is_empty() {
             if gain <= 0. {
@@ -289,6 +337,35 @@ fn decode_ulaw(bytes: &[u8], gain: f32, muffled: bool) -> Vec<f32> {
         out.push(x.clamp(-1.0, 1.0));
     }
     out
+}
+
+// A short irregular air flutter sits underneath the supplied vocal. Both use
+// the absolute sample index, so walking back in never retriggers a burst.
+fn vocal_samples(bytes: &[u8], offset: usize) -> Vec<f32> {
+    use invasion::song::{RATE, pulse};
+    let mut samples = decode_ulaw(bytes, 1., false);
+    // One envelope evaluation per 5 ms. The onset curves take at least 80 ms.
+    let span = RATE as usize / 200;
+    for (i, block) in samples.chunks_mut(span).enumerate() {
+        let start = offset + i * span;
+        let t = start as f32 / RATE as f32;
+        let a = pulse(t);
+        let b = pulse(t + 0.005);
+        if a + b == 0. {
+            continue;
+        }
+        for (k, x) in block.iter_mut().enumerate() {
+            let n = (start + k) as u32;
+            let t = n as f32 / RATE as f32;
+            let flutter = t * 376. + 2.35 * (t * 46.).sin() + 0.62 * (t * 122.).sin();
+            let air = (n.wrapping_mul(747796405).rotate_left(9) >> 16) as f32 / 32768. - 1.;
+            let pressure =
+                (flutter.sin() + 0.32 * (2.16 * flutter).sin() + 0.16 * air).clamp(-0.69, 0.69);
+            let amt = a + (b - a) * k as f32 / span as f32;
+            *x = (*x * (1. - 0.09 * amt) + pressure * 0.16 * amt).clamp(-1., 1.);
+        }
+    }
+    samples
 }
 
 fn laugh_samples(full: bool, gain: f32, muffled: bool) -> Vec<f32> {
@@ -576,6 +653,7 @@ pub struct Music {
     drive_voice: DriveVoice,
     footsteps: footsteps::Tracker,
     wind_gain: f32,
+    duck: f32,
     hit_take: usize,
 }
 impl Music {
@@ -591,6 +669,7 @@ impl Music {
             drive_voice: DriveVoice::Electric,
             footsteps: footsteps::Tracker::default(),
             wind_gain: 0.,
+            duck: 0.,
             hit_take: 0,
             tried_output: scripted || has_track,
             mix: Mix::default(),
@@ -640,7 +719,7 @@ impl Music {
             self.tried_output = true;
             self.output = Output::open(self.track);
         }
-        let old = self.mix.gain;
+        let old = self.mix.gain * (1. - self.duck);
         let switched = !paused && is_key_pressed(KeyCode::Backslash);
         if switched {
             self.next_track();
@@ -717,13 +796,21 @@ impl Music {
                     output.drive(gain, speed, motor_loop);
                 }
             }
+            let vocal = if g.mode == PlayMode::Invasion && !g.map && self.mix.gain > 0. {
+                g.raid.nearby_song()
+            } else {
+                None
+            };
+            output.vocal(vocal.map(|(t, g)| (t, g * (self.mix.gain * 2.65).min(0.66))));
+            // Lower only the backing track. Leave weapons, footsteps and impact cues alone.
+            let target = vocal.map_or(0., |(_, g)| g * 0.84);
+            let ramp = get_frame_time().clamp(0., 0.1) * 3.;
+            self.duck += (target - self.duck).clamp(-ramp, ramp);
+            let backing = self.mix.gain * (1. - self.duck);
             if has_track
-                && (self.mix.gain != old
-                    || key.is_some()
-                    || switched
-                    || cfg!(target_arch = "wasm32"))
+                && (backing != old || key.is_some() || switched || cfg!(target_arch = "wasm32"))
             {
-                self.available = output.play(self.mix.gain, self.track);
+                self.available = output.play(backing, self.track);
             }
             if let Some(contact) = foot {
                 output.thump(contact);
@@ -833,6 +920,22 @@ impl Music {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frog_vocal_keeps_sample_position_when_entering_earshot() {
+        use invasion::song::{DURATION, RATE, recording};
+        let clip = recording();
+        assert!((clip.len() as f32 / RATE as f32 - DURATION).abs() < 0.04);
+        let all = vocal_samples(clip, 0);
+        assert!(all.iter().all(|s| s.is_finite() && s.abs() <= 1.));
+        let n = RATE as usize * 7 + 83;
+        let late = vocal_samples(&clip[n..], n);
+        assert!(
+            late.iter()
+                .zip(&all[n..])
+                .all(|(a, b)| (a - b).abs() < 0.002)
+        );
+    }
+
     #[test]
     fn courtyard_loop_survives_the_seam_and_ducks_inside() {
         let sound = wind_loop();

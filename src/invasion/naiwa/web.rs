@@ -118,6 +118,7 @@ struct Uniforms {
     legs: [[[f32; 3]; 2]; 2],
     inverse: [f32; 16],
     portrait: [f32; 4],
+    expression: [f32; 4],
     light: [f32; 3],
     camera: [f32; 3],
     flash: f32,
@@ -150,6 +151,7 @@ impl Skin {
         uniforms.extend([
             UniformDesc::new("WorldToNaiwa", Mat4),
             UniformDesc::new("Portrait", Float4),
+            UniformDesc::new("Expression", Float4),
             UniformDesc::new("LightDir", Float3),
             UniformDesc::new("CamPos", Float3),
             UniformDesc::new("HitFlash", Float1),
@@ -286,6 +288,7 @@ impl Skin {
             legs,
             inverse: inverse.to_cols_array(),
             portrait: portrait.to_array(),
+            expression: rig.song.expression.to_array(),
             light: sunlight.to_array(),
             camera: cam.position.to_array(),
             flash: rig.hit_flash,

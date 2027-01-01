@@ -32,6 +32,10 @@ const CAMPUS: Rect = Rect::new(0., 1664., 1504., 160.);
 const POST: Rect = Rect::new(1504., 1664., 544., 160.);
 const NOTICE: Rect = Rect::new(0., 1824., 1024., 224.);
 const BO: Rect = Rect::new(1024., 1824., 1024., 224.);
+// The free strip between the flags and the two guides fits the inscription
+// when packed sideways. Keep the entire image and reuse the campus sign batch.
+const GANG_CHAT: Rect = Rect::new(406., 784., 340., 720.);
+const GANG_NAME: Rect = Rect::new(16., 1544., 720., 112.);
 fn fill(r: Rect, n: u32) {
     draw_rectangle(r.x, r.y, r.w, r.h, c(n));
 }
@@ -58,6 +62,30 @@ fn atlas() -> RenderTarget {
     let mut print = |s: &str, x: f32, y: f32, size: f32, color: u32| {
         words.push((s.to_string(), x, y, size, color))
     };
+    let chat = Texture2D::from_file_with_format(
+        include_bytes!("../assets/wuli-gang.png"),
+        Some(ImageFormat::Png),
+    );
+    let center = GANG_CHAT.center();
+    draw_texture_ex(
+        &chat,
+        center.x - GANG_CHAT.h * 0.5,
+        center.y - GANG_CHAT.w * 0.5,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(pt(GANG_CHAT.h, GANG_CHAT.w)),
+            rotation: PI * 0.5,
+            ..Default::default()
+        },
+    );
+    fill(GANG_NAME, 0x193432);
+    let title = GANG_NAME.center();
+    for side in [-1., 1.] {
+        let x = title.x + side * 212.;
+        draw_line(x, title.y, x + side * 112., title.y, 3., c(0xd6ad69));
+        draw_poly(x, title.y, 4, 8., 0., c(0xffda8b));
+    }
+    print("武理之岗", title.x, title.y + 31., 88., 0xffdf98);
     #[cfg(not(local_marks))]
     let emblem = |x: f32, y: f32, w: f32| {
         // An original lake-and-bridge pictogram for public builds.
@@ -598,6 +626,28 @@ impl Signs {
             }
         }
     }
+    fn gang_plaque(&mut self) {
+        use street::gang::{CHAT, NAME, WIDTH, world};
+        self.panel(
+            GANG_NAME,
+            world(NAME),
+            -PI * 0.5,
+            WIDTH,
+            WIDTH * GANG_NAME.h / GANG_NAME.w,
+        );
+        let start = self.mesh.vertices.len();
+        self.panel(
+            GANG_CHAT,
+            world(CHAT),
+            -PI * 0.5,
+            WIDTH,
+            WIDTH * 679. / 1440.,
+        );
+        // The two vertices at each end are ordered top, bottom.
+        for (i, vertex) in self.mesh.vertices[start..].iter_mut().enumerate() {
+            vertex.uv = uv(GANG_CHAT, 1. - (i % 2) as f32, (i / 2) as f32);
+        }
+    }
     fn build() -> Self {
         let mut out = Self {
             mesh: Mesh {
@@ -608,6 +658,7 @@ impl Signs {
             flags: vec![],
             _atlas: None,
         };
+        out.gang_plaque();
         let base = xyz(landmarks::SOUTH, 0.);
         for front in [0., PI] {
             let normal = axis(front).cross(Vec3::Y);
@@ -702,6 +753,26 @@ impl Signs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn west_bench_inscription_is_upright_below_its_title() {
+        use street::gang::{CHAT, NAME, WIDTH, world};
+        let mut signs = Signs::build();
+        signs.mesh.vertices.clear();
+        signs.mesh.indices.clear();
+        signs.gang_plaque();
+        let (title, photo) = signs.mesh.vertices.split_at(4);
+        let center = |v: &[Vertex]| (v[0].position + v[3].position) * 0.5;
+        assert!(center(title).distance(world(NAME)) < 0.0001);
+        assert!(center(photo).distance(world(CHAT)) < 0.0001);
+        assert!(title[1].position.y > photo[0].position.y);
+        assert_eq!(photo[0].uv, uv(GANG_CHAT, 1., 0.));
+        assert_eq!(photo[3].uv, uv(GANG_CHAT, 0., 1.));
+        assert!((photo[0].position.z - photo[2].position.z - WIDTH).abs() < 0.0001);
+        assert!((photo[0].position.y - photo[1].position.y - WIDTH * 679. / 1440.).abs() < 0.0001);
+        for rect in FLAG.into_iter().chain(GUIDE).chain([SCREEN, STUDY, CAMPUS]) {
+            assert!(!GANG_NAME.overlaps(&rect) && !GANG_CHAT.overlaps(&rect));
+        }
+    }
     #[test]
     fn one_batch_has_valid_sign_surfaces() {
         let signs = Signs::build();

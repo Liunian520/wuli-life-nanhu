@@ -549,6 +549,26 @@ mod tests {
     }
 
     #[test]
+    fn oval_preserves_contact_patch_corners_and_triangle_order() {
+        let mut s = Scene::render_only();
+        s.oval(0., 0.013, -0.55, 0.093, 0.176, 0x515d62);
+        let center = vec3(0., 0.013, -0.55);
+        let rim = |i: usize| {
+            let a = i as f32 * TAU / 32.;
+            center + vec3(0.093 * a.cos(), 0., 0.176 * a.sin())
+        };
+        let mesh = &s.parts[0];
+        assert_eq!((mesh.vertices.len(), mesh.indices.len()), (64, 96));
+        for (i, face) in mesh.vertices.as_chunks::<4>().0.iter().enumerate() {
+            let j = 2 * i;
+            assert_eq!(
+                face.map(|v| v.position),
+                [center, rim(j), rim(j + 1), rim(j + 2)]
+            );
+        }
+    }
+
+    #[test]
     fn circle_preserves_seams_and_uncached_resolutions() {
         for sides in [3, 7, 12, 20, 24, 28, 32, 40] {
             let original = (0..=sides).map(|i| {

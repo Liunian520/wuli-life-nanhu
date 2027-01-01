@@ -29,7 +29,13 @@
   }
   let mode = -1, eventActive = false, showingResult = false, drag = false, last = null, pending = false, serial = 0;
   let dx = 0, dy = 0, dragHeld = false, preferDrag = false, resumeLock = false;
-  let effects, motor, wind;
+  let effects, motor, wind, vocal;
+  function stopVocal() {
+    if (!vocal) return;
+    vocal.source.stop();
+    vocal.level.disconnect();
+    vocal = null;
+  }
   function stopWind() {
     wind?.source.stop();
     wind = undefined;
@@ -124,6 +130,7 @@
   function leave() {
     stopMotor();
     stopWind();
+    stopVocal();
     ++serial;
     pending = drag = false;
     reset();
@@ -148,7 +155,7 @@
     reload.focus({preventScroll:true});
   }, {once:true});
   window.addEventListener('blur', () => { pauseSong(); leave(); });
-  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopWind(); });
+  window.addEventListener('pagehide', () => { pauseSong(); stopMotor(); stopWind(); stopVocal(); });
   // Keep the gesture, but re-anchor in the new viewport on the next move.
   window.addEventListener('resize', resetMotion);
   document.addEventListener('visibilitychange', () => { if(document.hidden) { pauseSong(); leave(); } });
@@ -747,6 +754,21 @@
         motor.level.gain.setTargetAtTime(gain, effects.currentTime, 0.03);
         motor.source.playbackRate.setTargetAtTime(speed, effects.currentTime, 0.025);
       };
+      env.nanhu_vocal = (ptr, count, rate, gain, offset) => {
+        if (gain <= 0 || mode !== 1 || !active() || effects?.state !== 'running') return stopVocal();
+        const now = effects.currentTime;
+        if (vocal && Math.abs(now - vocal.start - offset) > 0.14) stopVocal();
+        if (!vocal) {
+          const source = sound(ptr, count, rate);
+          const level = effects.createGain();
+          level.gain.value = 0;
+          source.connect(level);
+          level.connect(effects.destination);
+          source.start(0, offset);
+          vocal = {source, level, start: now - offset};
+        }
+        vocal.level.gain.setTargetAtTime(gain, now, 0.018);
+      };
       env.nanhu_thump = (ptr, count, rate) => {
         if (mode !== 1 || !active() || effects?.state !== 'running') return;
         const hit = sound(ptr, count, rate);
@@ -818,6 +840,7 @@
         if (mode === 5 && value !== 5) closeReader();
         mode = value;
         touch?.mode(value);
+        if (mode !== 1) stopVocal();
         if (mode === 0 || mode === 5) pauseSong();
         screen.dataset.mode = ['paused','playing','map','map','journal','menu','lesson','planning'][mode];
         reset();
@@ -957,14 +980,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1840',
-            'X-App-Version-Name': '1.8.4',
+            'X-App-Version-Code': '1850',
+            'X-App-Version-Name': '1.8.5',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.8.4');
+          updVer = String(u.version_name || '1.8.5');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -972,7 +995,7 @@
           setNotices(data.announcements);
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1840) && updVer) {
+          if ((u.has_update || updCode > 1850) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -1162,8 +1185,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1840',
-          'X-App-Version-Name':'1.8.4',
+          'X-App-Version-Code':'1850',
+          'X-App-Version-Name':'1.8.5',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers

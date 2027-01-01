@@ -1165,7 +1165,7 @@ impl Raid {
         }
         // Center warning & live Stagger/Break / Sonic Laugh Bar during Boss mechanics.
         // Keep the warning between the two sidebars even at high DPI.
-        let wide = self.sonic_laugh_active();
+        let wide = self.sonic_laugh_active() || self.singing();
         let max_width = if wide {
             504.
         } else if self.charging() {
@@ -1193,7 +1193,23 @@ impl Raid {
             };
             ui.center(msg, x / l.k, y / l.k, size * k / l.k, n, width * k / l.k);
         };
-        if wide {
+        if let Some(t) = self.song.elapsed.filter(|_| self.singing()) {
+            card(mid, warn_y, 504., 56.);
+            text(
+                "奶蛙放屁 · 远离黄绿色气团，躲到建筑物后",
+                mid,
+                warn_y + 25. * k,
+                15.,
+                0xe0ec73,
+            );
+            bar(
+                mid - 216. * k,
+                warn_y + 39. * k,
+                432. * k,
+                t / song::DURATION,
+                0xc6d752,
+            );
+        } else if wide {
             let u = self.sonic_laugh_progress().clamp(0., 1.);
             let covered = self.in_building_cover();
             card(mid, warn_y, 504., 56.);

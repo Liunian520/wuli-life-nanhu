@@ -61,16 +61,42 @@ impl std::fmt::Debug for Font {
     }
 }
 
-impl Font {
-    pub(crate) fn load_from_bytes(atlas: Arc<Mutex<Atlas>>, bytes: &[u8]) -> Result<Font, Error> {
-        Ok(Font {
-            font: Arc::new(fontdue::Font::from_bytes(
-                bytes,
-                fontdue::FontSettings::default(),
-            )?),
+/// CPU-only result of parsing a font. No atlas or graphics context lives here.
+pub struct PreparedFont(fontdue::Font);
+
+impl PreparedFont {
+    /// May run on a worker. Uses the same parser as the synchronous API.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Ok(Self(fontdue::Font::from_bytes(
+            bytes,
+            fontdue::FontSettings::default(),
+        )?))
+    }
+
+    fn with_atlas(self, atlas: Arc<Mutex<Atlas>>) -> Font {
+        Font {
+            font: Arc::new(self.0),
             characters: Arc::new(Mutex::new(HashMap::new())),
             atlas,
-        })
+        }
+    }
+
+    /// Complete the normal atlas setup on the rendering thread.
+    pub fn into_font(self) -> Font {
+        let atlas = Arc::new(Mutex::new(Atlas::new(
+            get_quad_context(),
+            miniquad::FilterMode::Linear,
+        )));
+        let mut font = self.with_atlas(atlas);
+        font.populate_font_cache(&Font::ascii_character_list(), 15);
+        font.set_filter(get_context().default_filter_mode);
+        font
+    }
+}
+
+impl Font {
+    pub(crate) fn load_from_bytes(atlas: Arc<Mutex<Atlas>>, bytes: &[u8]) -> Result<Font, Error> {
+        Ok(PreparedFont::from_bytes(bytes)?.with_atlas(atlas))
     }
 
     pub(crate) fn set_atlas(&mut self, atlas: Arc<Mutex<Atlas>>) {
@@ -285,20 +311,7 @@ pub async fn load_ttf_font(path: &str) -> Result<Font, Error> {
 /// let font = load_ttf_font_from_bytes(include_bytes!("font.ttf"));
 /// ```
 pub fn load_ttf_font_from_bytes(bytes: &[u8]) -> Result<Font, Error> {
-    let atlas = Arc::new(Mutex::new(Atlas::new(
-        get_quad_context(),
-        miniquad::FilterMode::Linear,
-    )));
-
-    let mut font = Font::load_from_bytes(atlas.clone(), bytes)?;
-
-    font.populate_font_cache(&Font::ascii_character_list(), 15);
-
-    let ctx = get_context();
-
-    font.set_filter(ctx.default_filter_mode);
-
-    Ok(font)
+    Ok(PreparedFont::from_bytes(bytes)?.into_font())
 }
 
 /// Draw text with given font_size

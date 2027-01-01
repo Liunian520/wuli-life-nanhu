@@ -27,6 +27,7 @@ mod mini_walls;
 mod naiwa;
 mod navigation;
 pub(crate) mod reload;
+pub(crate) mod song;
 mod support;
 mod touch;
 pub(crate) mod vfx;
@@ -1172,6 +1173,7 @@ pub(crate) struct Raid {
     pressure_hits: f32,
     pub(crate) laugh_audio: f32,
     pub(crate) laugh_muffled: bool,
+    song: song::Chorus,
     sonic_laugh_timer: f32,
     sonic_laugh_cd: f32,
     sonic_pulses_fired: u8,
@@ -1365,6 +1367,7 @@ impl Default for Raid {
             pressure_hits: 0.,
             laugh_audio: 0.,
             laugh_muffled: false,
+            song: song::Chorus::default(),
             sonic_laugh_timer: 0.,
             sonic_laugh_cd: 9.0,
             sonic_pulses_fired: 0,
@@ -1969,6 +1972,7 @@ impl Raid {
         if self.sonic_laugh_timer > 0. || self.finished() {
             return;
         }
+        self.song.stop();
         self.sonic_laugh_timer = SONIC_LAUGH_DUR;
         self.sonic_pulses_fired = 0;
         self.sonic_laugh_cd = if self.enraged() { 13.5 } else { 17.5 };
@@ -3814,7 +3818,7 @@ impl Raid {
             b.broken = true;
             if !by_player {
                 self.laugh_timer = 1.6;
-                if self.sonic_laugh_timer <= 0. {
+                if self.sonic_laugh_timer <= 0. && !self.singing() {
                     self.laugh_audio = self.laugh_audio.max(0.45);
                     self.laugh_muffled = self.in_cover;
                 }
@@ -3906,6 +3910,7 @@ impl Raid {
         if kind == BossMobility::None {
             return;
         }
+        self.song.stop();
         self.mobility = kind;
         self.mobility_from = self.frog_pos;
         self.mobility_to = self.footing.landing(self.frog_pos, to);
@@ -5888,6 +5893,8 @@ impl Raid {
                 self.push_particle(p, cap);
             }
         }
+        // Keep the sung syllables locked to playback through momentary hitstop.
+        let performance_dt = dt;
         // Brief tactile hitstop slows world simulation slightly on crits/armor breaks while keeping camera/input smooth.
         let dt = if self.hitstop > 0. {
             self.hitstop = (self.hitstop - dt).max(0.);
@@ -5913,6 +5920,7 @@ impl Raid {
         // Proactively cast signature 捧腹魔笑 · 毁灭音波!
         if rate > 0.
             && self.time > INTRO + 9.0
+            && !self.singing()
             && self.sonic_laugh_cd <= 0.
             && self.sonic_laugh_timer <= 0.
             && self.mobility == BossMobility::None
@@ -5921,7 +5929,8 @@ impl Raid {
         {
             self.start_sonic_laugh();
         }
-        if self.sonic_laugh_timer > 0. {
+        self.step_song(performance_dt, walls, rate > 0.);
+        if self.sonic_laugh_timer > 0. || self.singing() {
             if self.hp <= 0. {
                 self.outcome = Result::Won;
             } else if self.life <= 0.

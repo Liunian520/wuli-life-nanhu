@@ -1,24 +1,42 @@
 //! Licensed field models. See web/CREDITS.txt. The offline exporter splits
 //! by rigid part and by the smaller of the WebGL and native batch limits.
 use super::*;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
+// Splits at UV seams and batch boundaries repeat positions and directions.
+// Index each attribute independently, but only within one rigid part.
 struct Point {
-    pos: Vec3,
-    normal: Vec3,
-    tangent: Vec3,
+    pos: u16,
+    normal: u16,
+    tangent: u16,
     sign: u8,
     uv: Vec2,
 }
 struct Chunk {
-    part: u8,
     points: Vec<Point>,
     indices: Vec<u16>,
 }
+#[derive(Default)]
+struct Part {
+    id: u8,
+    pos: Vec<Vec3>,
+    normal: Vec<Vec3>,
+    tangent: Vec<Vec3>,
+    chunks: Vec<Chunk>,
+}
+
+#[derive(Default)]
+struct Transformed {
+    pos: Vec<Vec3>,
+    normal: Vec<Vec3>,
+    tangent: Vec<[u8; 3]>,
+}
+
 struct Model {
     geometry: fn() -> &'static [u8],
     atlas: fn() -> &'static [u8],
-    chunks: OnceLock<Vec<Chunk>>,
+    parts: OnceLock<Vec<Part>>,
 }
 
 // Keep the asset calls literal for the public Web manifest. Resolve them
@@ -27,22 +45,22 @@ static MODELS: [Model; 4] = [
     Model {
         geometry: || raid_asset!("field/23.mesh.z"),
         atlas: || raid_asset!("field/23.webp"),
-        chunks: OnceLock::new(),
+        parts: OnceLock::new(),
     },
     Model {
         geometry: || raid_asset!("field/24.mesh.z"),
         atlas: || raid_asset!("field/24.webp"),
-        chunks: OnceLock::new(),
+        parts: OnceLock::new(),
     },
     Model {
         geometry: || raid_asset!("field/12.mesh.z"),
         atlas: || raid_asset!("field/12.webp"),
-        chunks: OnceLock::new(),
+        parts: OnceLock::new(),
     },
     Model {
         geometry: || raid_asset!("field/31.mesh.z"),
         atlas: || raid_asset!("field/31.webp"),
-        chunks: OnceLock::new(),
+        parts: OnceLock::new(),
     },
 ];
 fn index(id: usize) -> Option<usize> {
@@ -56,18 +74,64 @@ fn index(id: usize) -> Option<usize> {
 }
 thread_local! {
     static MAPS: [std::cell::OnceCell<Texture2D>;4] = const { [const {std::cell::OnceCell::new()};4] };
+    static SCRATCH: std::cell::RefCell<Transformed> = std::cell::RefCell::default();
 }
+fn parts(i: usize) -> &'static [Part] {
+    let model = &MODELS[i];
+    model.parts.get_or_init(|| decode((model.geometry)()))
+}
+
+fn pixels(i: usize) -> image::RgbaImage {
+    // Take ownership of an existing RGBA plane instead of copying the atlas.
+    image::load_from_memory_with_format((MODELS[i].atlas)(), ImageFormat::WebP)
+        .expect("verified field atlas")
+        .into_rgba8()
+}
+
+fn upload(img: image::RgbaImage) -> Texture2D {
+    let tex = Texture2D::from_rgba8(img.width() as u16, img.height() as u16, img.as_raw());
+    tex.set_filter(FilterMode::Linear);
+    tex
+}
+
 fn atlas(i: usize) -> Texture2D {
-    MAPS.with(|maps| {
-        maps[i]
-            .get_or_init(|| {
-                let tex =
-                    Texture2D::from_file_with_format((MODELS[i].atlas)(), Some(ImageFormat::WebP));
-                tex.set_filter(FilterMode::Linear);
-                tex
+    MAPS.with(|maps| maps[i].get_or_init(|| upload(pixels(i))).clone())
+}
+
+// Only the equipped field weapon can block the first playable frame. Leave
+// other weapons lazy, including the entire pack for non-sortie modes.
+pub(crate) fn prepare_equipped(raid: &Raid) -> impl FnOnce() {
+    let selected = raid
+        .equipped_firearm
+        .and_then(|kind| raid.gun_id(kind))
+        .and_then(index)
+        .filter(|&i| !raid.planning() && MAPS.with(|maps| maps[i].get().is_none()));
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker = selected.and_then(|i| {
+        std::thread::Builder::new()
+            .name("field-model".into())
+            .spawn(move || {
+                parts(i);
+                pixels(i)
             })
-            .clone()
-    })
+            .ok()
+    });
+    move || {
+        let Some(i) = selected else { return };
+        // Upload only on the render thread. WebGL and thread-limited hosts
+        // use the same decoder during loading, after the field pack is ready.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(worker) = worker
+            && let Ok(img) = worker.join()
+        {
+            MAPS.with(|maps| {
+                maps[i].get_or_init(|| upload(img));
+            });
+            return;
+        }
+        parts(i);
+        atlas(i);
+    }
 }
 
 // The exporter stores each byte lane contiguously within one draw batch.
@@ -76,16 +140,49 @@ fn records<const N: usize>(data: &[u8], count: usize) -> impl Iterator<Item = [u
     (0..count).map(move |i| std::array::from_fn(|j| data[j * count + i]))
 }
 
-fn decode(compressed: &[u8]) -> Vec<Chunk> {
+// Use the exact exported bytes as keys, never quantize a second time.
+fn intern<const N: usize>(
+    ids: &mut HashMap<[u8; N], u16>,
+    values: &mut Vec<Vec3>,
+    key: [u8; N],
+    value: impl FnOnce() -> Vec3,
+) -> u16 {
+    *ids.entry(key).or_insert_with(|| {
+        let id = u16::try_from(values.len()).expect("field part index");
+        values.push(value());
+        id
+    })
+}
+
+fn decode(compressed: &[u8]) -> Vec<Part> {
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(compressed, 2 * 1024 * 1024)
         .expect("verified field mesh");
     let mut bytes = raw.as_slice();
-    let mut chunks = Vec::new();
+    let mut parts = Vec::<Part>::new();
+    let mut positions = HashMap::<[u8; 6], u16>::new();
+    let mut normals = HashMap::<[u8; 3], u16>::new();
+    let mut tangents = HashMap::<[u8; 3], u16>::new();
     while !bytes.is_empty() {
-        let part = bytes[0];
+        let id = bytes[0];
         let count = u16::from_le_bytes([bytes[1], bytes[2]]) as usize;
         let size = u16::from_le_bytes([bytes[3], bytes[4]]) as usize;
         assert!(count <= MAX_BATCH_VERTS && size <= MAX_BATCH_INDICES);
+        // Future exports may exceed 64k points across multiple chunks.
+        // Start another table at a chunk boundary without splitting triangles.
+        if parts.last().is_none_or(|p| {
+            p.id != id
+                || p.pos.len().max(p.normal.len()).max(p.tangent.len()) + count
+                    > u16::MAX as usize + 1
+        }) {
+            positions.clear();
+            normals.clear();
+            tangents.clear();
+            parts.push(Part {
+                id,
+                ..Part::default()
+            });
+        }
+        let part = parts.last_mut().unwrap();
         let (data, rest) = bytes[5..].split_at(17 * count);
         let points = records::<17>(data, count)
             .map(|v| {
@@ -99,24 +196,73 @@ fn decode(compressed: &[u8]) -> Vec<Chunk> {
                 };
                 let coord = |i: usize| u16::from_le_bytes([v[i], v[i + 1]]) as f32 / 65535.;
                 Point {
-                    pos: vec3(short(0), short(2), short(4)) / 16000.,
-                    normal: axis(6),
-                    tangent: axis(9),
+                    pos: intern(
+                        &mut positions,
+                        &mut part.pos,
+                        v[0..6].try_into().unwrap(),
+                        || vec3(short(0), short(2), short(4)) / 16000.,
+                    ),
+                    normal: intern(
+                        &mut normals,
+                        &mut part.normal,
+                        v[6..9].try_into().unwrap(),
+                        || axis(6),
+                    ),
+                    tangent: intern(
+                        &mut tangents,
+                        &mut part.tangent,
+                        v[9..12].try_into().unwrap(),
+                        || axis(9),
+                    ),
                     sign: if v[12] == 1 { 255 } else { 0 },
-                    uv: vec2(coord(13), coord(15)),
+                    uv: vec2(3. + coord(13), coord(15)),
                 }
             })
             .collect();
         let (data, remainder) = rest.split_at(size * 2);
         let indices = records::<2>(data, size).map(u16::from_le_bytes).collect();
-        chunks.push(Chunk {
-            part,
-            points,
-            indices,
-        });
+        part.chunks.push(Chunk { points, indices });
         bytes = remainder;
     }
-    chunks
+    for part in &mut parts {
+        part.pos.shrink_to_fit();
+        part.normal.shrink_to_fit();
+        part.tangent.shrink_to_fit();
+    }
+    parts
+}
+
+impl Transformed {
+    fn draw(&mut self, batch: &mut VfxBatch, part: &Part, rotate: Quat, base: Vec3, scale: f32) {
+        // Recompute for every pose, including magazine and bolt animation.
+        // Only storage is reused between frames, never a stale transform.
+        self.pos.clear();
+        self.pos
+            .extend(part.pos.iter().map(|&p| base + rotate * (p * scale)));
+        self.normal.clear();
+        self.normal.extend(part.normal.iter().map(|&n| rotate * n));
+        self.tangent.clear();
+        self.tangent.extend(part.tangent.iter().map(|&v| {
+            let t = rotate * v * 127. + Vec3::splat(127.5);
+            [t.x as u8, t.y as u8, t.z as u8]
+        }));
+        for chunk in &part.chunks {
+            batch.reserve(chunk.points.len(), chunk.indices.len());
+            let first = batch.vertices.len() as u16;
+            batch.vertices.extend(chunk.points.iter().map(|p| {
+                let [r, g, b] = self.tangent[p.tangent as usize];
+                Vertex {
+                    position: self.pos[p.pos as usize],
+                    uv: p.uv,
+                    color: [r, g, b, p.sign],
+                    normal: self.normal[p.normal as usize].extend(0.),
+                }
+            }));
+            batch
+                .indices
+                .extend(chunk.indices.iter().map(|&x| x + first));
+        }
+    }
 }
 
 pub(in crate::invasion::vfx) fn tip(id: usize) -> Vec3 {
@@ -137,8 +283,7 @@ pub(in crate::invasion::vfx) fn draw(
     let Some(i) = index(id) else {
         return paint(batch, pose, id, load);
     };
-    let model = &MODELS[i];
-    let chunks = model.chunks.get_or_init(|| decode((model.geometry)()));
+    let parts = parts(i);
     let live = batch.texture.is_some();
     batch.flush();
     let previous = if live {
@@ -161,25 +306,14 @@ pub(in crate::invasion::vfx) fn draw(
             -Vec3::Y * (0.007 * load.map_or(0., release)),
         ),
     ];
-    for chunk in chunks {
-        let (spin, delta) = moves[chunk.part as usize];
-        let rotate = pose.rot * spin;
-        let base = pose.origin + pose.rot * (delta * pose.scale);
-        batch.reserve(chunk.points.len(), chunk.indices.len());
-        let first = batch.vertices.len() as u16;
-        batch.vertices.extend(chunk.points.iter().map(|p| {
-            let t = rotate * p.tangent * 127. + Vec3::splat(127.5);
-            Vertex {
-                position: base + rotate * (p.pos * pose.scale),
-                uv: vec2(3. + p.uv.x, p.uv.y),
-                color: [t.x as u8, t.y as u8, t.z as u8, p.sign],
-                normal: (rotate * p.normal).extend(0.),
-            }
-        }));
-        batch
-            .indices
-            .extend(chunk.indices.iter().map(|&x| x + first));
-    }
+    SCRATCH.with_borrow_mut(|scratch| {
+        for part in parts {
+            let (spin, delta) = moves[part.id as usize];
+            let rotate = pose.rot * spin;
+            let base = pose.origin + pose.rot * (delta * pose.scale);
+            scratch.draw(batch, part, rotate, base, pose.scale);
+        }
+    });
     batch.flush();
     batch.texture = previous;
 }
@@ -200,6 +334,76 @@ pub(in crate::invasion::vfx) fn studio(id: usize, meshes: &mut [Mesh]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_campus_does_not_need_the_field_pack_or_graphics_context() {
+        let game = Game::default();
+        prepare_equipped(&game.raid)();
+    }
+
+    #[test]
+    fn indexed_parts_match_the_original_per_vertex_transform() {
+        let mut scratch = Transformed::default();
+        for model in &MODELS {
+            let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+                (model.geometry)(),
+                2 * 1024 * 1024,
+            )
+            .unwrap();
+            let mut bytes = raw.as_slice();
+            for part in model.parts.get_or_init(|| decode((model.geometry)())) {
+                let rot =
+                    Quat::from_rotation_y(-0.72) * Quat::from_rotation_x(part.id as f32 * 0.31);
+                let base = vec3(1.2, -0.35, 3.);
+                let scale = 0.82;
+                let mut batch = VfxBatch::new_collector(None);
+                scratch.draw(&mut batch, part, rot, base, scale);
+                let mut output = batch
+                    .finish_collected()
+                    .into_iter()
+                    .flat_map(|m| m.vertices);
+                for chunk in &part.chunks {
+                    assert_eq!(bytes[0], part.id);
+                    let n = u16::from_le_bytes([bytes[1], bytes[2]]) as usize;
+                    let m = u16::from_le_bytes([bytes[3], bytes[4]]) as usize;
+                    assert_eq!((n, m), (chunk.points.len(), chunk.indices.len()));
+                    let (data, rest) = bytes[5..].split_at(n * 17);
+                    for v in records::<17>(data, n) {
+                        let short = |i: usize| i16::from_le_bytes([v[i], v[i + 1]]) as f32;
+                        let coord = |i: usize| u16::from_le_bytes([v[i], v[i + 1]]) as f32 / 65535.;
+                        let axis = |i: usize| {
+                            Vec3::from_array(std::array::from_fn(|j| v[i + j] as i8 as f32)) / 127.
+                        };
+                        let pos = vec3(short(0), short(2), short(4)) / 16000.;
+                        let t = rot * axis(9) * 127. + Vec3::splat(127.5);
+                        let actual = output.next().unwrap();
+                        assert_eq!(actual.position, base + rot * (pos * scale));
+                        assert_eq!(actual.normal, (rot * axis(6)).extend(0.));
+                        assert_eq!(actual.uv, vec2(3. + coord(13), coord(15)));
+                        assert_eq!(
+                            actual.color,
+                            [
+                                t.x as u8,
+                                t.y as u8,
+                                t.z as u8,
+                                if v[12] == 1 { 255 } else { 0 }
+                            ]
+                        );
+                    }
+                    let (indices, tail) = rest.split_at(m * 2);
+                    assert!(
+                        records::<2>(indices, m)
+                            .map(u16::from_le_bytes)
+                            .eq(chunk.indices.iter().copied())
+                    );
+                    bytes = tail;
+                }
+                assert!(output.next().is_none());
+            }
+            assert!(bytes.is_empty());
+        }
+    }
+
     #[test]
     fn field_mesh_partitions_keep_indices_maps_and_muzzle() {
         for id in [23, 24, 12, 31] {
@@ -271,11 +475,9 @@ mod tests {
                 "16eb0e0ccadedd847fc84e720fef49d5301bed852e33fd71558678f65a740736",
             ),
         ] {
-            let model = &MODELS[index(id).unwrap()];
-            let pixels = image::load_from_memory_with_format((model.atlas)(), ImageFormat::WebP)
-                .unwrap()
-                .into_rgba8();
-            assert_eq!(sha256_bytes(&pixels), rgba, "texture {id}");
+            let i = index(id).unwrap();
+            let model = &MODELS[i];
+            assert_eq!(sha256_bytes(&pixels(i)), rgba, "texture {id}");
             let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
                 (model.geometry)(),
                 2 * 1024 * 1024,

@@ -1,5 +1,6 @@
 //! Gameplay placements, in local metres. These are estimates, not a site survey.
 use super::*;
+pub(crate) mod gang;
 pub(crate) const RAID_RIDE_MULT: f32 = 1.55;
 const RISE: f32 = 0.062;
 const HALF: f32 = 0.265;
@@ -751,7 +752,35 @@ pub fn build(s: &mut Scene) {
         s.cube(0.21, 3.23, 0., 0.36, 0.13, 0.28, 0xab392c);
         s.origin = Vec3::ZERO;
     }
+    gang::build(s);
 }
+
+fn bench(s: &mut Scene) {
+    for leg in [-0.91, 0.91] {
+        s.cube(0., 0.24, leg, 0.63, 0.48, 0.11, 0x403f3d);
+    }
+    for j in 0..5 {
+        s.cube(
+            (j as f32 - 2.) * 0.122,
+            0.47,
+            0.,
+            0.104,
+            0.06,
+            2.4,
+            0x795443,
+        );
+        s.cube(
+            0.34,
+            0.68 + j as f32 * 0.094,
+            0.,
+            0.066,
+            0.079,
+            2.4,
+            0x795443,
+        );
+    }
+}
+
 pub fn signs(font: &Font) -> (Mesh, RenderTarget) {
     let (base, rt) = sign(font, "校   园   保   安", 1.56, 2.69, 2.87, 0.29);
     let mut mesh = Mesh {
@@ -809,6 +838,9 @@ pub struct Props {
     items: Vec<Prop>,
     pieces: Vec<Shard>,
 }
+const fn bench_position(side: f32, index: i32) -> Vec2 {
+    Vec2::new(side * (boxue::MAST_X - 1.36), -169. + 16. * index as f32)
+}
 impl Default for Props {
     fn default() -> Self {
         let mut items = vec![];
@@ -822,12 +854,11 @@ impl Default for Props {
         };
         for k in [-1., 1.] {
             for i in 0..6 {
-                add(
-                    k * (boxue::MAST_X - 1.36),
-                    -169. + 16. * i as f32,
-                    if k < 0. { PI } else { 0. },
-                    Kind::Bench,
-                );
+                // The west commemorative seat and its sculpture form one fixed landmark.
+                let p = bench_position(k, i);
+                if p != gang::PLACE {
+                    add(p.x, p.y, if k < 0. { PI } else { 0. }, Kind::Bench);
+                }
             }
         }
         for (x, z, a) in [
@@ -979,31 +1010,7 @@ impl Props {
             s.origin = xyz(item.p, 0.);
             s.yaw = item.yaw;
             match item.kind {
-                Kind::Bench => {
-                    for leg in [-0.91, 0.91] {
-                        s.cube(0., 0.24, leg, 0.63, 0.48, 0.11, 0x403f3d);
-                    }
-                    for j in 0..5 {
-                        s.cube(
-                            (j as f32 - 2.) * 0.122,
-                            0.47,
-                            0.,
-                            0.104,
-                            0.06,
-                            2.4,
-                            0x795443,
-                        );
-                        s.cube(
-                            0.34,
-                            0.68 + j as f32 * 0.094,
-                            0.,
-                            0.066,
-                            0.079,
-                            2.4,
-                            0x795443,
-                        );
-                    }
-                }
+                Kind::Bench => bench(s),
                 Kind::Cone => {
                     s.cube(0., 0.075, 0., 0.38, 0.095, 0.38, 0x333635);
                     for i in 0..5 {
@@ -1205,6 +1212,37 @@ pub fn draw_symbols(center: Vec2, k: f32, inside: impl Fn(Vec2) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn west_square_portrait_has_one_fixed_bench_and_a_clear_approach() {
+        let mut props = Props::default();
+        let p = gang::PLACE;
+        assert_eq!(
+            props
+                .items
+                .iter()
+                .filter(|i| matches!(i.kind, Kind::Bench))
+                .count(),
+            11
+        );
+        assert!(!props.strike(p + Vec2::X, p, -Vec2::X * 5., true));
+        let q = bench_position(-1., 2);
+        assert!(props.strike(q + Vec2::X, q, -Vec2::X * 5., true));
+        let mut scene = Scene::stage();
+        gang::build(&mut scene);
+        assert_eq!((scene.origin, scene.yaw), (Vec3::ZERO, 0.));
+        assert!(!clear(&scene.walls, p, 0.1));
+        assert!(clear(&scene.walls, p + Vec2::X * 1.4, 0.4));
+        assert!(
+            scene
+                .parts
+                .iter()
+                .flat_map(|m| &m.vertices)
+                .all(|v| v.position.is_finite()
+                    && v.normal.is_finite()
+                    && v.normal.truncate().length_squared() > 0.99)
+        );
+    }
 
     #[test]
     fn kerb_descent_has_flight_time_and_a_damped_landing() {

@@ -45,8 +45,10 @@ const window=new Bus();
 const wasm_memory={buffer:new Float32Array([0,0.25,-0.125]).buffer};
 const hits=[];
 const motors=[];
+const vocals=[];
 const param=()=>({setTargetAtTime(value){this.value=value;}});
 window.AudioContext=class {
+  currentTime=0;
   state='running';
   createBuffer(channels,count,rate){
     assert.equal(channels,1);
@@ -57,10 +59,10 @@ window.AudioContext=class {
       this.data=Array.from(samples);
     }};
   }
-  createGain(){return {connect(){},gain:param()};}
+  createGain(){return {connect(){},disconnect(){},gain:param()};}
   createBufferSource(){return {
     playbackRate:param(),connect(node){this.node=node;},
-    start(){if(this.loop) motors.push(this); else hits.push(this.buffer.data);},
+    start(when, offset){if(offset !== undefined){this.offset=offset;vocals.push(this);}else if(this.loop) motors.push(this); else hits.push(this.buffer.data);},
     stop(){this.stopped=true;}
   };}
 };
@@ -348,6 +350,19 @@ env.nanhu_wind(4,2,24000,0.05);
 assert.equal(motors.length,2);
 assert.equal(motors[1].node.gain.value,0.05);
 assert.equal(motors[0].node.gain.value,0.08);
+// A late listener hears the current verse. Ordinary attenuation changes
+// only adjust gain, while seeking and pausing never leave overlapping audio.
+env.nanhu_vocal(4,2,24000,0.12,4.2);
+env.nanhu_vocal(4,2,24000,0.07,4.25);
+assert.equal(vocals.length,1);
+assert.equal(vocals[0].offset,4.2);
+assert.equal(vocals[0].node.gain.value,0.07);
+env.nanhu_vocal(4,2,24000,0.08,8.6);
+assert.equal(vocals.length,2);
+assert.ok(vocals[0].stopped);
+env.nanhu_vocal(4,2,24000,0,0);
+assert.ok(vocals[1].stopped);
+env.nanhu_vocal(4,2,24000,0.09,10.8);
 assert.equal(env.nanhu_music(0.08),1);
 assert.equal(music.volume,0.08);
 music.currentTime=17;
@@ -364,6 +379,7 @@ assert.deepEqual(sample(),[19,4]);
 assert.deepEqual(sample(),[0,0]);
 move(8,9);
 env.nanhu_mode(2);
+assert.ok(vocals[2].stopped);
 assert.equal(motors[0].stopped,true);
 assert.equal(motors[1].stopped,true);
 env.nanhu_wind(4,2,24000,0.03);

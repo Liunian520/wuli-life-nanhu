@@ -175,7 +175,15 @@ impl Arm {
         let distance = target.distance(root).clamp(1., a + b - 0.01);
         let palm = root + axis * distance;
         let along = (a * a - b * b + distance * distance) / (2. * distance);
-        let pole = vec3(side, -0.10, if rig.belly_clutch { 0.54 } else { -0.15 });
+        let pole = vec3(
+            side,
+            -0.10,
+            if rig.belly_clutch {
+                0.54
+            } else {
+                -0.15 - 0.2 * rig.song.weight
+            },
+        );
         let elbow = root
             + axis * along
             + (pole - axis * axis.dot(pole)).normalize_or_zero()
@@ -229,7 +237,10 @@ impl<'a> Pose<'a> {
             yaw: rig.yaw_quat(),
             hip: rig.upper_point(Vec3::Y * 9.),
             feet: rig.lower_point(Vec3::ZERO),
-            breath: 1. + 0.013 * (rig.time * if rig.enraged { 4.2 } else { 2.7 }).sin(),
+            breath: 1.
+                + 0.013 * (rig.time * if rig.enraged { 4.2 } else { 2.7 }).sin()
+                + 0.042 * rig.song.weight
+                - 0.05 * rig.song.kick,
         }
     }
     pub fn vertex(&self, v: &BindVertex) -> Vertex {

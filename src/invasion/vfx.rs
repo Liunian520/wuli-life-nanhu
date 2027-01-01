@@ -6,7 +6,9 @@ mod blades;
 mod hands;
 mod sleeve;
 mod sniper;
+mod song_clouds;
 mod troops;
+pub(crate) use arsenal::field::prepare_equipped;
 pub(super) use blades::blade_grips;
 use hands::mantle::Mount;
 use macroquad::miniquad::{
@@ -91,6 +93,20 @@ uniform float Boost;
 varying vec2 v_uv;
 varying vec4 v_col;
 void main() {
+    // Gas puffs use U=3..4. Soft, sunlit lobes with a translucent edge,
+    // independent of the stylised explosion sprites in the same batch.
+    if (v_uv.x > 2.5) {
+        vec2 p=2.0*(v_uv-vec2(3.5,0.5));
+        float d=dot(p,p);
+        if(d>1.0) discard;
+        float z=sqrt(max(0.0,1.0-d));
+        float curl=sin(9.0*p.x+6.0*p.y)*sin(8.0*p.y-3.0*p.x);
+        float density=1.0-smoothstep(0.41,0.97,d+0.058*curl);
+        if(density*v_col.a<0.02) discard;
+        float shading=0.78+0.18*z-0.19*p.y-0.08*p.x+0.025*curl;
+        gl_FragColor=vec4(v_col.rgb*shading,density*v_col.a);
+        return;
+    }
     // Negative U is a procedural vapour cross-section. A translucent
     // cool edge keeps a hot core visible even on the sunlit paving.
     if (v_uv.x < -1.0) {
@@ -2416,6 +2432,7 @@ impl VfxAssets {
                 uniforms: vec![
                     UniformDesc::new("WorldToNaiwa", UniformType::Mat4),
                     UniformDesc::new("Portrait", UniformType::Float4),
+                    UniformDesc::new("Expression", UniformType::Float4),
                     UniformDesc::new("LightDir", UniformType::Float3),
                     UniformDesc::new("CamPos", UniformType::Float3),
                     UniformDesc::new("HitFlash", UniformType::Float1),
@@ -2531,7 +2548,9 @@ impl VfxAssets {
             rig.upper_point(Vec3::ZERO),
         )
         .inverse();
-        let open = if rig.laughing {
+        let open = if rig.song.weight > 0. {
+            rig.song.mouth
+        } else if rig.laughing {
             0.63 + 0.15 * rig.laugh_shudder
         } else if rig.beam_fire {
             0.69
@@ -2540,7 +2559,13 @@ impl VfxAssets {
         } else {
             0.
         };
-        let closed = if rig.blink || rig.staggered { 1. } else { 0. };
+        let closed = if rig.blink || rig.staggered {
+            1.
+        } else {
+            rig.song.lids
+        };
+        self.frog_skin_mat
+            .set_uniform("Expression", rig.song.expression);
         self.frog_skin_mat
             .set_uniform("WorldToNaiwa", world_to_local);
         self.frog_skin_mat.set_uniform(
@@ -4199,6 +4224,9 @@ impl VfxAssets {
         // 4. Soft alpha-blended billowing demolition dust / smoke clouds after additive passes
         // so smoke puffs cannot depth-cull flames, beams, or sparks behind them.
         let mut smoke_batch = VfxBatch::deferred(&mut scratch.general, Some(&self.smoke));
+        if raid.singing() {
+            song_clouds::draw(&mut smoke_batch, raid, &rig, cam, lite, thermal);
+        }
         if raid.extracting() {
             let flying = raid
                 .firearm_projs

@@ -37,6 +37,7 @@ pub(super) struct FrogRig {
     pub sonic_laugh_u: f32,
     pub laugh_bend: f32,
     pub laugh_shudder: f32,
+    pub song: song::Pose,
 }
 
 impl FrogRig {
@@ -75,7 +76,9 @@ impl FrogRig {
         let phase = self.walk_phase + if side > 0. { 0. } else { PI };
         let stride_z = phase.sin() * 2.85 * w;
         let lift = (-phase.cos()).max(0.) * 2.25 * w;
-        let splay = if self.belly_clutch {
+        let splay = if self.song.weight > 0. {
+            self.song.weight * 1.49
+        } else if self.belly_clutch {
             self.laugh_bend.clamp(0., 1.)
         } else {
             0.
@@ -86,11 +89,21 @@ impl FrogRig {
             0.05 + stride_z * 0.14,
         );
         let knee = vec3(
-            side * (3.08 + 0.95 * splay + 0.18 * w * phase.cos()),
-            4.9 + self.bob * 0.55 + lift * 0.72 - 0.85 * splay,
-            -0.36 + self.squat * 0.52 + 0.95 * splay + stride_z * 0.65 + lift * 0.35,
+            side * (3.08 + 0.95 * splay + self.song.weight * 0.92 + 0.18 * w * phase.cos()),
+            4.9 + self.bob * 0.55 + lift * 0.72 - 0.85 * splay
+                + 1.35 * self.song.weight
+                + 0.28 * self.song.dip,
+            -0.36 + self.squat * 0.52 + 0.95 * splay
+                - 1.42 * self.song.weight
+                - 0.26 * self.song.dip
+                + stride_z * 0.65
+                + lift * 0.35,
         );
-        let ankle = vec3(side * (3.70 + 0.85 * splay), 0.76 + lift, -0.62 + stride_z);
+        let ankle = vec3(
+            side * (3.70 + 0.85 * splay + 0.45 * self.song.weight),
+            0.76 + lift,
+            -0.62 + stride_z,
+        );
         (hip, knee, ankle)
     }
 
@@ -128,6 +141,7 @@ impl FrogRig {
 impl Raid {
     pub(super) fn frog_rig(&self) -> FrogRig {
         let t = self.time;
+        let song = self.song_pose();
         let won = self.outcome == Result::Won;
         let enraged = self.enraged();
         let staggered = self.stagger_timer > 0. || self.interrupted;
@@ -235,18 +249,25 @@ impl Raid {
 
         let intro_fall = 34. * (1. - unit(t / 1.25).powi(2));
         let intro_crouch = ease((t - 1.65) / 0.78) * (1. - ease((t - 2.45) / 1.13));
-        let w = if dash_active {
+        let w = if song.weight > 0. {
+            song.step
+        } else if dash_active {
             1.0
         } else {
             self.frog_walk_weight
         };
-        let wp = self.frog_walk_phase;
+        let wp = if song.weight > 0. {
+            song.yaw * 2.
+        } else {
+            self.frog_walk_phase
+        };
         let squat = 1.6 * (1. - unit((t - 1.25).abs() / 0.35))
             + 1.6 * smash_drop
             + 3.0 * intro_crouch
             + stomp_slam
             + mob_crouch
             + sonic_squat
+            + song.dip
             + if staggered { 1.9 } else { 0. };
         let laugh_rock = if sonic_on {
             laugh_shudder * 0.45
@@ -257,7 +278,9 @@ impl Raid {
         };
         let gait_sway = wp.sin() * 0.075 * w;
         let gait_bob = (wp * 2.).cos().abs() * 0.65 * w;
-        let wobble = if sonic_on {
+        let wobble = if song.weight > 0. {
+            song.lean
+        } else if sonic_on {
             sonic_wobble
         } else if staggered {
             (t * 11.).sin() * 0.14
@@ -271,7 +294,9 @@ impl Raid {
         let bob =
             (t * if enraged { 3.8 } else { 2.7 }).sin() * 0.18 - squat + laugh_rock + gait_bob;
 
-        let body_pitch = if staggered {
+        let body_pitch = if song.weight > 0. {
+            song.pitch
+        } else if staggered {
             -0.22 + (t * 6.5).sin() * 0.06
         } else if sonic_on {
             sonic_pitch
@@ -291,7 +316,16 @@ impl Raid {
         };
 
         let arm_target = |side: f32| {
-            if sonic_on {
+            if song.weight > 0. {
+                // Reach around the flanks before drawing the palms inward.
+                let low = vec3(side * 7.1, 9.9, 2.);
+                let high = vec3(
+                    side * (2.36 - 0.44 * song.kick),
+                    13.53 + 0.38 * song.kick,
+                    -5.55,
+                );
+                low.lerp(high, song.weight) + Vec3::X * side * 3.4 * (song.weight * PI).sin()
+            } else if sonic_on {
                 let rest = vec3(side * 7.1, 9.9, 2.0);
                 let beat1 = vec3(side * 2.05, 12.6 + (t * 14.0 * TAU).sin() * 0.28, 5.83);
                 let beat2 = vec3(side * 1.55, 11.4 + (t * 15.0 * TAU).sin() * 0.22, 5.75);
@@ -341,11 +375,12 @@ impl Raid {
             self.frog_pos,
             intro_fall + stomp_leap + mob_air + ground(self.frog_pos) + bob,
         );
-        let blink = !laughing && !staggered && t % 4.1 < 0.11;
+        let blink = song.weight == 0. && !laughing && !staggered && t % 4.1 < 0.11;
         FrogRig {
             pos: self.frog_pos,
             origin,
-            yaw: self.facing,
+            yaw: self.facing + song.yaw,
+            song,
             bob,
             squat,
             body_pitch,
