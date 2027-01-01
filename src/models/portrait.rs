@@ -127,55 +127,33 @@ impl Walker {
     }
 }
 
+mod teacher_books;
+
 pub(super) fn books(s: &mut Scene, bob: f32, near: bool, scarf: bool) {
-    // Rest the bottom edges on the inside of the bent forearm.
-    for (x, y, z, w, h, cover) in [
-        (-0.09, 1.247, -0.174, 0.218, 0.285, 0xb45939),
-        (
-            -0.073,
-            1.232,
-            -0.205,
-            0.202,
-            0.261,
-            if scarf { 0x385783 } else { 0x186462 },
-        ),
-    ] {
-        s.cube(x, y + bob, z, w, h, 0.025, cover);
-        if near {
-            s.cube(
-                x + 0.004,
-                y + bob + 0.002,
-                z,
-                w - 0.006,
-                h - 0.002,
-                0.018,
-                0xefe3c3,
-            );
-            s.cube(
-                x,
-                y + bob + h * 0.5 - 0.027,
-                z - 0.013,
-                w - 0.03,
-                0.008,
-                0.003,
-                0xf6cc74,
-            );
-        }
+    // The ordinary teacher's book positions and far silhouettes are unchanged.
+    let books = [
+        teacher_books::Book {
+            x: -0.09,
+            y: 1.247 + bob,
+            z: -0.174,
+            w: 0.218,
+            h: 0.285,
+            color: 0xb45939,
+        },
+        teacher_books::Book {
+            x: -0.073,
+            y: 1.232 + bob,
+            z: -0.205,
+            w: 0.202,
+            h: 0.261,
+            color: if scarf { 0x385783 } else { 0x186462 },
+        },
+    ];
+    for book in books {
+        book.draw(s, near);
     }
     if near {
-        s.cube(-0.074, 1.279 + bob, -0.219, 0.118, 0.044, 0.003, 0xffedc4);
-        for (i, w) in [0.078, 0.052].into_iter().enumerate() {
-            s.cube(
-                -0.073,
-                1.285 + bob - i as f32 * 0.012,
-                -0.222,
-                w,
-                0.004,
-                0.002,
-                0x396563,
-            );
-        }
-        s.cube(-0.147, 1.23 + bob, -0.22, 0.008, 0.26, 0.003, 0xf1b85d);
+        books[1].label(s);
     }
 }
 

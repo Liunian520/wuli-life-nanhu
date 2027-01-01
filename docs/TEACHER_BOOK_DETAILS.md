@@ -1,0 +1,5 @@
+# Ordinary teacher-held books
+
+The current near ordinary teacher book has a closed cover box with the thinner paper block almost entirely inside it. The new near-only geometry retains the two existing books' pose, dimensions, colors and far silhouettes. It separates the front/back cover boards, exposes an inset paper block, adds adjacent bound spine and three nondegenerate page-edge strips, and keeps the abstract cover mark on the actual front surface. No real campus book cover or instructor identity is reproduced. No animation, collision, route, game interaction, special lecturer or other actor behavior changes.
+
+Five mesh tests check the gap between cover boards, visible paper bounds, spine/page adjacency, bounded nonzero page lines, cover mark depth and exact far geometry. Near face count is capped at 33 quads per book before the existing exposed cover label. Actual fixed ordinary faculty view remains subject to camera visibility and must be checked before release.
