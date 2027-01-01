@@ -66,6 +66,59 @@ fn bed(p: Vec2) -> f32 {
     // early and would turn the shallow shelf into a nearly vertical wall.
     -(lake::shore(p) * 0.68).clamp(0., 5.85)
 }
+// Keep just the current integer-aligned patch. Shoreline height, normals
+// and UVs are invariant inside a cell. Animation stays in the water shader.
+#[derive(Default)]
+pub(crate) struct Basin {
+    key: Option<(Vec2, bool)>,
+    patch: Option<Box<Scene>>,
+}
+
+impl Basin {
+    pub(crate) fn mesh(&mut self, camera: Vec2, lite: bool) -> &Scene {
+        let center = camera.floor();
+        let s = self
+            .patch
+            .get_or_insert_with(|| Box::new(Scene::render_only()));
+        if self.key == Some((center, lite)) {
+            return s;
+        }
+        self.key = Some((center, lite));
+        s.reset_render(0.);
+        // The campus ground extends beneath the flat lake. Replace that pass
+        // with a small, world-anchored basin tied to the existing shoreline.
+        let edge = if lite { 13 } else { 17 };
+        let mut previous = [Vec3::ZERO; 35];
+        for j in -edge..=edge {
+            let mut left = Vec3::ZERO;
+            let mut corner = Vec3::ZERO;
+            for i in -edge..=edge {
+                let p = center + pt(i as f32, j as f32);
+                let here = xyz(p, bed(p));
+                let old = &mut previous[(i + edge) as usize];
+                if i > -edge && j > -edge {
+                    s.quad([corner, left, here, *old], WHITE, 91.);
+                }
+                corner = *old;
+                *old = here;
+                left = here;
+            }
+        }
+        let roof = |x, z| xyz(center + pt(x, z), 0.024);
+        s.quad(
+            [
+                roof(-20., -20.),
+                roof(20., -20.),
+                roof(20., 20.),
+                roof(-20., 20.),
+            ],
+            WHITE,
+            92.,
+        );
+        s
+    }
+}
+
 fn limit(p: Vec2) -> f32 {
     (-bed(p) - 1.65).clamp(0., 3.8)
 }
@@ -392,37 +445,6 @@ impl Dive {
 
 impl Game {
     pub(crate) fn underwater_scene(&self, s: &mut Scene, cam: &Camera3D) {
-        // The campus ground extends beneath the flat lake. Replace that pass
-        // with a small, world-anchored basin tied to the existing shoreline.
-        let center = cam.position.xz().floor();
-        let edge = if self.lite { 13 } else { 17 };
-        let mut previous = [Vec3::ZERO; 35];
-        for j in -edge..=edge {
-            let mut left = Vec3::ZERO;
-            let mut corner = Vec3::ZERO;
-            for i in -edge..=edge {
-                let p = center + pt(i as f32, j as f32);
-                let here = xyz(p, bed(p));
-                let old = &mut previous[(i + edge) as usize];
-                if i > -edge && j > -edge {
-                    s.quad([corner, left, here, *old], WHITE, 91.);
-                }
-                corner = *old;
-                *old = here;
-                left = here;
-            }
-        }
-        let roof = |x, z| xyz(center + pt(x, z), 0.024);
-        s.quad(
-            [
-                roof(-20., -20.),
-                roof(20., -20.),
-                roof(20., 20.),
-                roof(-20., 20.),
-            ],
-            WHITE,
-            92.,
-        );
         let dive = &self.motion.dive;
         let mut pos = self.p;
         if self.eye_view() {
@@ -479,6 +501,31 @@ mod tests {
         g.foot_step(1. / 60., false, false);
         assert!(g.can_dive());
         g
+    }
+
+    #[test]
+    fn basin_tracks_camera_cells_and_quality_without_stale_geometry() {
+        let mut basin = Basin::default();
+        let p = pt(104.1, -370.9);
+        let patch = basin.mesh(p, false);
+        let count = |s: &Scene| s.parts.iter().map(|m| m.vertices.len()).sum::<usize>();
+        let first = |s: &Scene| s.parts[0].vertices[0].position;
+        assert_eq!(count(patch), (34 * 34 + 1) * 4);
+        let original = first(patch);
+        let corner = p.floor() - Vec2::splat(17.);
+        assert_eq!(original, xyz(corner, bed(corner)));
+        let buffer = patch.parts[0].vertices.as_ptr();
+        assert_eq!(
+            basin.mesh(p + Vec2::splat(0.6), false).parts[0]
+                .vertices
+                .as_ptr(),
+            buffer
+        );
+        assert_eq!(first(basin.mesh(p - Vec2::Y, false)).xz(), corner - Vec2::Y);
+        let lite = basin.mesh(p, true);
+        assert_eq!(count(lite), (26 * 26 + 1) * 4);
+        assert_eq!(first(lite).xz(), p.floor() - Vec2::splat(13.));
+        assert_eq!(first(basin.mesh(p, false)), original);
     }
 
     #[test]

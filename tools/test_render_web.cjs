@@ -49,8 +49,8 @@ function instrument() {
 
 async function run() {
   const [url, output, profile = 'normal'] = process.argv.slice(2);
-  assert(url && output && ['normal', 'small', 'reference'].includes(profile),
-    'usage: node tools/test_render_web.cjs URL OUTPUT [normal|small|reference]');
+  assert(url && output && ['normal', 'small', 'reference', 'mirrors'].includes(profile),
+    'usage: node tools/test_render_web.cjs URL OUTPUT [normal|small|reference|mirrors]');
   const source = new URL(url);
   assert(['localhost', '127.0.0.1'].includes(source.hostname));
   const browser = await chromium.launch({ channel: process.env.RENDER_BROWSER || 'msedge' });
@@ -65,8 +65,9 @@ async function run() {
       ? route.continue() : route.abort());
     await page.addInitScript(instrument);
     await page.goto(url);
-    await page.waitForFunction(() => window.renderQA.log.some(s => /NANHU_BENCH turn /.test(s)),
-      null, { timeout: 180000 });
+    const scenes = profile === 'mirrors' ? ['rain', 'rear', 'wetbike', 'dive'] : ['walk', 'drive', 'bird', 'turn'];
+    await page.waitForFunction(last => window.renderQA.log.some(s => s.includes('NANHU_BENCH ' + last + ' ')),
+      scenes.at(-1), { timeout: 180000 });
     const { frames, ...report } = await page.evaluate(() => {
       const canvas = document.getElementById('glcanvas');
       const gl = canvas.getContext('webgl') || canvas.getContext('webgl2');
@@ -80,7 +81,7 @@ async function run() {
     const json = JSON.stringify(report, null, 2);
     fs.writeFileSync(path.join(output, 'report.json'), json);
     console.log(json);
-    for (const key of ['walk', 'drive', 'bird', 'turn']) {
+    for (const key of scenes) {
       assert(report.log.some(s => s.includes('NANHU_BENCH ' + key + ' ') && s.includes('1280x720')));
       const png = Buffer.from(frames[key], 'base64');
       assert.equal(png.readUInt32BE(16), 1280);

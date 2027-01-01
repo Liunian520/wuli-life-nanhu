@@ -180,6 +180,11 @@ pub(super) fn parked(s: &mut Scene, g: &Game, focus: Vec2) {
             continue;
         }
         let at = xyz(p, traversal::vehicle_ground(p) + street::ground(p) + 0.036);
+        // Only skip building the parked model. Physics and borrowing keep the
+        // full fleet, including bikes behind the player or moved by impact.
+        if !s.needs_walker(at) {
+            continue;
+        }
         s.origin = at;
         s.yaw = angle;
         s.oval(0., 0.011, 0., 0.194, 0.688, 0x748487);

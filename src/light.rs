@@ -84,6 +84,28 @@ pub(crate) fn fragment(source: &str) -> String {
     )
 }
 
+fn mirror_params() -> MaterialParams {
+    MaterialParams {
+        pipeline_params: PipelineParams {
+            depth_write: true,
+            depth_test: Comparison::LessOrEqual,
+            ..Default::default()
+        },
+        uniforms: vec![
+            UniformDesc::new("View", UniformType::Float4),
+            UniformDesc::new("DepthRow", UniformType::Float2),
+            UniformDesc::new("RearPass", UniformType::Float1),
+            UniformDesc::new("DamageA", UniformType::Float3),
+            UniformDesc::new("DamageB", UniformType::Float3),
+            UniformDesc::new("CampusDmg", UniformType::Float4).array(8),
+            UniformDesc::new("Mood", UniformType::Float1),
+            UniformDesc::new("Weather", UniformType::Float1),
+            UniformDesc::new("Sun", UniformType::Float4),
+        ],
+        textures: vec!["Leaves".into()],
+    }
+}
+
 fn campus_params() -> MaterialParams {
     MaterialParams {
         pipeline_params: PipelineParams {
@@ -135,6 +157,7 @@ pub struct Light {
     rear: RenderTarget,
     mirror: Material,
     textures: [Texture2D; 2],
+    basin: RefCell<traversal::dive::Basin>,
     actor_scene: RefCell<Scene>,
     mini_shadows: RefCell<Scene>,
     prev_thermal: Cell<f32>,
@@ -470,25 +493,7 @@ impl Light {
                 vertex: include_str!("campus.vert"),
                 fragment: &fragment(include_str!("reflection.frag")),
             },
-            MaterialParams {
-                pipeline_params: PipelineParams {
-                    depth_write: true,
-                    depth_test: Comparison::LessOrEqual,
-                    ..Default::default()
-                },
-                uniforms: vec![
-                    UniformDesc::new("View", UniformType::Float4),
-                    UniformDesc::new("DepthRow", UniformType::Float2),
-                    UniformDesc::new("RearPass", UniformType::Float1),
-                    UniformDesc::new("DamageA", UniformType::Float3),
-                    UniformDesc::new("DamageB", UniformType::Float3),
-                    UniformDesc::new("CampusDmg", UniformType::Float4).array(8),
-                    UniformDesc::new("Mood", UniformType::Float1),
-                    UniformDesc::new("Weather", UniformType::Float1),
-                    UniformDesc::new("Sun", UniformType::Float4),
-                ],
-                textures: vec!["Leaves".into()],
-            },
+            mirror_params(),
         )
         .unwrap();
         mirror.set_texture("Leaves", textures[1].clone());
@@ -539,6 +544,7 @@ impl Light {
             contacts,
             shadow_key: Cell::new(key),
             textures,
+            basin: RefCell::default(),
             actor_scene: RefCell::new(Scene::render_only()),
             mini_shadows: RefCell::new(Scene::render_only()),
             prev_thermal: Cell::new(0.0),
@@ -569,6 +575,10 @@ impl Light {
             self.material.set_uniform("Sun", source);
             self.material
                 .set_uniform("Flow", vec4(g.p.x, g.p.y, g.weather_level(), -1.));
+            self.basin
+                .borrow_mut()
+                .mesh(cam.position.xz(), g.lite)
+                .draw();
             moving.draw();
             gl_use_default_material();
             return;
@@ -601,12 +611,51 @@ impl Light {
         let rear_view =
             !g.lite && !full_thermal && g.eye_view() && g.view_vehicle() == Some(VehicleKind::Bike);
         moving.reset_render(g.time);
-        if !reflecting && !rear_view {
-            moving.actor_view = Some(geometry::ActorView {
-                main: geometry::Frustum::new(cam),
-                shadow: dynamic_shadows.then_some((origin, slope)),
-            });
+        let reflected = reflecting.then(|| {
+            let flip = |v: Vec3| vec3(v.x, 0.048 - v.y, v.z);
+            Camera3D {
+                position: flip(cam.position),
+                target: flip(cam.target),
+                up: Vec3::Y,
+                fovy: cam.fovy,
+                aspect: Some(screen_width() / screen_height()),
+                z_near: cam.z_near,
+                z_far: 150.,
+                render_target: Some(self.reflection.clone()),
+                ..Default::default()
+            }
+        });
+        // Both convex mirrors share a wide rear view, cropped per side.
+        let behind = rear_view.then(|| {
+            let position = xyz(
+                g.p - dir(g.face) * 0.9,
+                g.h + 1.27 + g.suspension.road_lift + g.suspension.lift,
+            );
+            Camera3D {
+                position,
+                target: position + xyz(-dir(g.face), -0.085),
+                up: Vec3::Y,
+                fovy: 0.83,
+                aspect: Some(384. / 144.),
+                z_near: 0.12,
+                z_far: 115.,
+                render_target: Some(self.rear.clone()),
+                ..Default::default()
+            }
+        });
+        // Cull only outside the union of the primary and both mirror views.
+        // The same conservative shadow margin still applies behind the player.
+        let cameras = geometry::ActorView {
+            main: geometry::Frustum::new(cam),
+            mirrors: [reflected.as_ref(), behind.as_ref()]
+                .map(|view| view.map(geometry::Frustum::new)),
+            shadow: dynamic_shadows.then_some((origin, slope)),
+        };
+        let mut cache = self.campus.borrow_mut();
+        if let Some(campus) = cache.as_mut() {
+            campus.prepare(scene, &cameras);
         }
+        moving.actor_view = Some(cameras);
         actors_into(&mut moving, g, cam);
         let mut streamed = false;
         if dynamic_shadows {
@@ -624,7 +673,7 @@ impl Light {
                 ((origin / texel + Vec2::splat(0.5)).floor() * texel).extend(radius);
             self.projection.set_uniform("Origin", projection_origin);
             self.projection.set_uniform("Slope", slope);
-            streamed = self.campus.borrow_mut().as_mut().is_some_and(|campus| {
+            streamed = cache.as_mut().is_some_and(|campus| {
                 campus.shadow(&moving, &self.silhouettes, projection_origin, slope)
             });
             if !streamed {
@@ -643,64 +692,49 @@ impl Light {
                 proxies.draw();
             }
         }
-        if reflecting {
-            let flip = |v: Vec3| vec3(v.x, 0.048 - v.y, v.z);
-            let reflected = Camera3D {
-                position: flip(cam.position),
-                target: flip(cam.target),
-                up: Vec3::Y,
-                fovy: cam.fovy,
-                aspect: Some(screen_width() / screen_height()),
-                z_near: cam.z_near,
-                z_far: 150.,
-                render_target: Some(self.reflection.clone()),
-                ..Default::default()
-            };
-            set_camera(&reflected);
+        for (camera, rear) in [(reflected.as_ref(), 0.0_f32), (behind.as_ref(), 1.0)] {
+            let Some(camera) = camera else { continue };
+            set_camera(camera);
             clear_background(horizon(g.atmosphere, g.weather_level()));
             gl_use_material(&self.mirror);
-            self.mirror.set_uniform("DepthRow", depth_row(&reflected));
-            self.mirror.set_uniform("RearPass", 0.0_f32);
-            self.mirror
-                .set_uniform("View", reflected.position.extend(g.time));
+            // Keep the fallback material ready for over-budget pages and actors.
+            let depth = depth_row(camera);
+            let view = camera.position.extend(g.time);
+            self.mirror.set_uniform("DepthRow", depth);
+            self.mirror.set_uniform("RearPass", rear);
+            self.mirror.set_uniform("View", view);
             self.mirror.set_uniform("DamageA", Vec3::ZERO);
             self.mirror.set_uniform("DamageB", Vec3::ZERO);
             self.mirror.set_uniform("Mood", g.atmosphere as f32);
             self.mirror.set_uniform("Weather", g.weather_level());
             self.mirror.set_uniform("Sun", source);
-            scene.visible(&reflected);
-            moving.draw();
-        }
-        // Both convex mirrors share a wide rear view, cropped per side.
-        if rear_view {
-            let position = xyz(
-                g.p - dir(g.face) * 0.9,
-                g.h + 1.27 + g.suspension.road_lift + g.suspension.lift,
-            );
-            let behind = Camera3D {
-                position,
-                target: position + xyz(-dir(g.face), -0.085),
-                up: Vec3::Y,
-                fovy: 0.83,
-                aspect: Some(384. / 144.),
-                z_near: 0.12,
-                z_far: 115.,
-                render_target: Some(self.rear.clone()),
-                ..Default::default()
+            let drawn = if let Some(campus) = cache.as_ref() {
+                use macroquad::camera::Camera;
+                let mirror = stream::Mirror {
+                    projection: camera.matrix().to_cols_array(),
+                    model: Mat4::IDENTITY.to_cols_array(),
+                    view: view.to_array(),
+                    depth_row: depth.to_array(),
+                    rear,
+                    damage: [[0.; 3]; 2],
+                    campus: [[0.; 4]; 8],
+                    mood: g.atmosphere as f32,
+                    weather: g.weather_level(),
+                    sun: source.to_array(),
+                };
+                campus.draw(
+                    scene,
+                    camera,
+                    stream::Shading::Mirror(&mirror),
+                    streamed.then_some(&moving),
+                )
+            } else {
+                scene.visible(camera);
+                false
             };
-            set_camera(&behind);
-            clear_background(horizon(g.atmosphere, g.weather_level()));
-            gl_use_material(&self.mirror);
-            self.mirror.set_uniform("DepthRow", depth_row(&behind));
-            self.mirror.set_uniform("RearPass", 1.0_f32);
-            self.mirror.set_uniform("View", position.extend(g.time));
-            self.mirror.set_uniform("DamageA", Vec3::ZERO);
-            self.mirror.set_uniform("DamageB", Vec3::ZERO);
-            self.mirror.set_uniform("Mood", g.atmosphere as f32);
-            self.mirror.set_uniform("Weather", g.weather_level());
-            self.mirror.set_uniform("Sun", source);
-            scene.visible(&behind);
-            moving.draw();
+            if !drawn {
+                moving.draw();
+            }
         }
         set_camera(cam);
         gl_use_material(&self.material);
@@ -773,9 +807,9 @@ impl Light {
         );
         self.material.set_uniform("DepthRow", depth_row(cam));
         self.material.set_uniform("Player", player);
-        let actors_drawn = if let Some(campus) = self.campus.borrow_mut().as_mut() {
+        let actors_drawn = if let Some(campus) = cache.as_ref() {
             use macroquad::camera::Camera;
-            let lighting = stream::Lighting {
+            let mut lighting = stream::Lighting {
                 projection: cam.matrix().to_cols_array(),
                 model: Mat4::IDENTITY.to_cols_array(),
                 view: cam.position.extend(g.time).to_array(),
@@ -801,7 +835,12 @@ impl Light {
                 thermal: self.prev_thermal.get(),
                 car_contact: car_contact.to_array(),
             };
-            campus.draw(scene, cam, lighting, streamed.then_some(&moving))
+            campus.draw(
+                scene,
+                cam,
+                stream::Shading::Main(&mut lighting),
+                streamed.then_some(&moving),
+            )
         } else {
             scene.visible(cam);
             false

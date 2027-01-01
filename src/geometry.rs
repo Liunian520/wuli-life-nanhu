@@ -396,22 +396,25 @@ impl Frustum {
 
 pub(crate) struct ActorView {
     pub main: Frustum,
+    pub mirrors: [Option<Frustum>; 2],
     pub shadow: Option<(Vec2, Vec2)>,
 }
 
 impl Scene {
     // Characters which cast into the player shadow square still need their
-    // geometry even behind the camera. Mirror passes opt out of this shortcut.
+    // geometry even behind the camera. Keep mirror-only silhouettes too.
     pub(crate) fn needs_walker(&self, feet: Vec3) -> bool {
         let Some(view) = &self.actor_view else {
             return true;
         };
         let center = feet + Vec3::Y;
-        view.main.intersects((center, Vec3::splat(3.)))
+        let bounds = (center, Vec3::splat(3.));
+        view.main.intersects(bounds)
             || view.shadow.is_some_and(|(origin, slope)| {
                 let projected = center.xz() + center.y * slope;
                 (projected - origin).abs().max_element() <= 33.
             })
+            || view.mirrors.iter().flatten().any(|m| m.intersects(bounds))
     }
 }
 
@@ -486,6 +489,7 @@ mod tests {
         let mut scene = Scene::render_only();
         scene.actor_view = Some(ActorView {
             main: Frustum([(Vec4::X, Vec3::X); 6]),
+            mirrors: [None, None],
             shadow: Some((Vec2::ZERO, -light::sun(0).xz())),
         });
         assert!(scene.needs_walker(Vec3::X * 90.));
@@ -494,6 +498,11 @@ mod tests {
         scene.actor_view.as_mut().unwrap().shadow = None;
         assert!(scene.needs_walker(-Vec3::X * 3.));
         assert!(!scene.needs_walker(-Vec3::X * 25.));
+        for i in 0..2 {
+            scene.actor_view.as_mut().unwrap().mirrors[i] = Some(Frustum([(-Vec4::X, Vec3::X); 6]));
+            assert!(scene.needs_walker(-Vec3::X * 90.));
+            scene.actor_view.as_mut().unwrap().mirrors[i] = None;
+        }
         scene.reset_render(0.);
         assert!(scene.needs_walker(-Vec3::X * 90.));
     }

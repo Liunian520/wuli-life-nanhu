@@ -5,7 +5,54 @@ use std::fmt::Write;
 const SHORT: bool = option_env!("NANHU_BENCH_SHORT").is_some();
 const WARMUP: usize = if SHORT { 12 } else { 90 };
 const SAMPLES: usize = if SHORT { 60 } else { 360 };
-const MODES: [&str; 5] = ["walk", "drive", "bird", "turn", "swarm"];
+// Exercise real off-screen passes without loading the raid bundle on WebGL.
+const MIRRORS: bool = option_env!("NANHU_BENCH_MIRRORS").is_some();
+const MODES: &[&str] = if MIRRORS {
+    &["rain", "rear", "wetbike", "dive"]
+} else {
+    &["walk", "drive", "bird", "turn", "swarm"]
+};
+
+fn mirror_pose(index: usize) -> Option<Game> {
+    Some(match index {
+        0 => Game {
+            weather: Weather::Rain,
+            ..Game::default()
+        },
+        1 | 2 => {
+            let mut g = Game {
+                mode: PlayMode::Daily,
+                bike: true,
+                first_person: true,
+                face: PI * 0.5,
+                yaw: PI * 0.5,
+                p: pt(-381., 87.),
+                weather: if index == 2 {
+                    Weather::Rain
+                } else {
+                    Weather::Clear
+                },
+                ..Game::default()
+            };
+            g.h = traversal::vehicle_ground(g.p);
+            g
+        }
+        3 => {
+            let mut g = Game {
+                mode: PlayMode::Daily,
+                p: pt(104., -371.),
+                yaw: 1.12,
+                ..Game::default()
+            };
+            g.foot_step(1. / 60., false, false);
+            for _ in 0..212 {
+                g.step_dive(1. / 60., true, false);
+            }
+            g
+        }
+        _ => return None,
+    })
+}
 
 pub struct Benchmark {
     pub caps: bool,
@@ -37,6 +84,9 @@ impl Benchmark {
                 fps_index: index as u8,
                 ..Game::default()
             });
+        }
+        if MIRRORS {
+            return mirror_pose(frame / (WARMUP + SAMPLES));
         }
         if frame / (WARMUP + SAMPLES) >= 4
             && (cfg!(target_arch = "wasm32") || std::env::args().any(|a| a == "--roam"))
@@ -80,7 +130,7 @@ impl Benchmark {
     }
 
     pub fn animate(&self, frame: usize, g: &mut Game) {
-        if self.caps {
+        if self.caps || MIRRORS {
             return;
         }
         let t = (frame % (WARMUP + SAMPLES)) as f32 / 60.;
