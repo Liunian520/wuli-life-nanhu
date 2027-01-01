@@ -35,7 +35,10 @@ assert.equal(sampleScale(.8,13,11),.8500000000000001);
 console.log('Passed: raid HUD fields and frame pressure thresholds');
 class Bus {
   constructor(){ this.events = {}; }
-  addEventListener(name,fn){ this.events[name]=fn; }
+  addEventListener(name,fn){
+    const previous=this.events[name];
+    this.events[name]=previous ? e=>{previous(e);fn(e);} : fn;
+  }
   send(name,event={}){ this.events[name](event); }
 }
 const window=new Bus();
@@ -66,6 +69,8 @@ window.localStorage={getItem:key=>data.get(key)??null,setItem:(key,v)=>data.set(
 const document=new Bus();
 const canvas=Object.assign(new Bus(), {focus(){},style:{},dataset:{},setAttribute(k,v){this[k]=v;},removeAttribute(k){delete this[k];}});
 const message=new Bus();
+const reader=Object.assign(new Bus(),{hidden:true,style:{},dataset:{}});
+reader.querySelector=()=>reader;
 const saveWarning={hidden:true,textContent:''};
 const counter={}, trace={setAttribute(name,value){this.points=value;}};
 let meterReset;
@@ -76,7 +81,7 @@ document.querySelector=s=>s==='#fps'?meter:null;
 const music=Object.assign(new Bus(),{paused:true,volume:1,currentTime:0,plays:0,load(){},play(){this.paused=false;this.plays++;this.send('playing');},pause(){this.paused=true;this.send('pause');}});
 const env={};
 document.hasFocus=()=>true;
-document.getElementById=id=>id==='glcanvas'?canvas:id==='song'?music:id==='record-warning'?saveWarning:message;
+document.getElementById=id=>id==='glcanvas'?canvas:id==='song'?music:id==='notices'?reader:id==='record-warning'?saveWarning:message;
 document.exitPointerLock=()=>{document.pointerLockElement=null;document.send('pointerlockchange');};
 const grant=()=>{document.pointerLockElement=canvas; document.send('pointerlockchange');};
 const deny=()=>document.send('pointerlockerror');

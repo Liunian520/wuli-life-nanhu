@@ -247,9 +247,34 @@ fn laugh_samples(full: bool, gain: f32, muffled: bool) -> Vec<f32> {
     }
     samples
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DriveVoice {
+    Electric,
+    Pedal,
+    Rotor,
+}
+
+fn drive_voice(g: &Game, inserting: bool) -> DriveVoice {
+    if inserting {
+        DriveVoice::Rotor
+    } else if g.bike && g.borrowed.is_some_and(life::parking::Bike::pedal) {
+        DriveVoice::Pedal
+    } else {
+        DriveVoice::Electric
+    }
+}
+
 fn motor_loop() -> Vec<f32> {
-    // Low-pass road noise and a quieter electric hum. Whole cycles in two
-    // seconds, with the noise filter primed across the loop boundary.
+    rolling_loop(false)
+}
+
+fn pedal_loop() -> Vec<f32> {
+    rolling_loop(true)
+}
+
+fn rolling_loop(pedal: bool) -> Vec<f32> {
+    // Both bikes roll on tyres. Prime the filter across the seam and
+    // fit whole cycles of wheel and drivetrain motion in two seconds.
     let mut seed = 1709u32;
     let mut noise = (0..RATE * 2)
         .map(|_| {
@@ -269,8 +294,17 @@ fn motor_loop() -> Vec<f32> {
     }
     for (i, x) in noise.iter_mut().enumerate() {
         let t = TAU * i as f32 / RATE as f32;
-        let phase = 172. * t + 0.21 * (6.5 * t).sin();
-        *x = filter(*x) + 0.068 * phase.sin() + 0.018 * (3. * phase).sin();
+        let road = filter(*x);
+        *x = if pedal {
+            // Soft tyre hiss and tiny broadband link contacts. Reuse
+            // the same voice as the motor so changing bikes cannot stack.
+            let roll = 0.67 + 0.05 * (4. * t).sin();
+            let chain = (1. - (i % 480) as f32 / 60.).max(0.);
+            road * roll + *x * (0.012 + 0.064 * chain * chain)
+        } else {
+            let phase = 172. * t + 0.21 * (6.5 * t).sin();
+            road + 0.068 * phase.sin() + 0.018 * (3. * phase).sin()
+        };
     }
     noise
 }
@@ -477,7 +511,7 @@ pub struct Music {
     output: Option<Output>,
     tried_output: bool,
     available: bool,
-    rotor_active: bool,
+    drive_voice: DriveVoice,
     footsteps: footsteps::Tracker,
 }
 impl Music {
@@ -490,7 +524,7 @@ impl Music {
         };
         Self {
             available: output.is_some(),
-            rotor_active: false,
+            drive_voice: DriveVoice::Electric,
             footsteps: footsteps::Tracker::default(),
             tried_output: scripted || has_track,
             mix: Mix::default(),
@@ -530,7 +564,7 @@ impl Music {
             format!("{}/{}", self.mix.volume, LIMIT)
         }
     }
-    pub fn update(&mut self, g: &mut Game, paused: bool) {
+    pub fn update(&mut self, g: &mut Game, scene: &Scene, paused: bool) {
         if !self.tried_output
             && (g.bike
                 || g.firearms_mode()
@@ -580,14 +614,23 @@ impl Music {
         let laugh = std::mem::take(&mut g.raid.laugh_audio);
         let muffled = g.raid.laugh_muffled;
         let hits = std::mem::take(&mut g.suspension.thumps);
+        // Music fades in over many frames. A short push-off on the first
+        // frame must still sound at the selected effects level.
+        let foot_gain = if paused || self.mix.muted || self.output.is_none() {
+            0.
+        } else {
+            self.mix.volume as f32 * 0.03
+        };
+        let foot = self.footsteps.step(g, scene, foot_gain);
         let has_track = cfg!(any(local_track, nanhu_bgm));
         if let Some(output) = &mut self.output {
-            // The bike and helicopter never coexist. Stop the old voice
-            // before reusing its channel, including on skipped insertions.
+            // Both backends cache the looping PCM. Drop it when changing
+            // drivetrain or skipping the helicopter insertion.
             let insertion = g.raid.insertion_time();
-            if self.rotor_active != insertion.is_some() {
+            let voice = drive_voice(g, insertion.is_some());
+            if self.drive_voice != voice {
                 output.reset_drive();
-                self.rotor_active = insertion.is_some();
+                self.drive_voice = voice;
             }
             if let Some(t) = insertion {
                 let volume = if paused || g.map || self.mix.muted {
@@ -599,7 +642,11 @@ impl Music {
                 output.drive(gain, speed, rotor_loop);
             } else {
                 let (gain, speed) = motor_mix(g, self.mix.gain);
-                output.drive(gain, speed, motor_loop);
+                if voice == DriveVoice::Pedal {
+                    output.drive(gain, speed, pedal_loop);
+                } else {
+                    output.drive(gain, speed, motor_loop);
+                }
             }
             if has_track
                 && (self.mix.gain != old
@@ -609,16 +656,11 @@ impl Music {
             {
                 self.available = output.play(self.mix.gain, self.track);
             }
-            let fx = if paused || self.mix.muted {
-                0.
-            } else {
-                (self.mix.gain * 3.).min(0.54)
-            };
-            if let Some(contact) = footsteps::step(g, &mut self.footsteps, fx) {
+            if let Some(contact) = foot {
                 output.thump(contact);
             }
+            let gain = (self.mix.gain * 3.).min(0.54);
             if self.mix.gain > 0. && !g.map {
-                let gain = (self.mix.gain * 3.).min(0.54);
                 if blade != 0 {
                     output.thump(blade_cue(blade, gain));
                 }
@@ -659,7 +701,7 @@ impl Music {
             }
             if !sniper_cue && hit_sfx > 0 && self.mix.gain > 0. && !g.map {
                 output.thump(if solo {
-                    foley::hit(hit_sfx >= 2, fx)
+                    foley::hit(hit_sfx >= 2, gain)
                 } else {
                     combat_tick_sound(hit_sfx, (self.mix.gain * 2.4).min(0.85))
                 });
@@ -813,6 +855,31 @@ mod tests {
         assert_eq!(rotor_mix(1., 0).0, 0.);
     }
 
+    #[test]
+    fn pedal_bikes_have_rolling_noise_without_the_electric_whine() {
+        let mut g = Game {
+            bike: true,
+            borrowed: Some(life::parking::Bike { row: 9, slot: 0 }),
+            ..Default::default()
+        };
+        assert_eq!(drive_voice(&g, false), DriveVoice::Pedal);
+        assert_eq!(drive_voice(&g, true), DriveVoice::Rotor);
+        g.borrowed = Some(life::parking::Bike { row: 9, slot: 2 });
+        assert_eq!(drive_voice(&g, false), DriveVoice::Electric);
+        let hum = |samples: &[f32]| {
+            samples
+                .iter()
+                .enumerate()
+                .map(|(i, x)| x * (TAU * 172. * i as f32 / RATE as f32).sin())
+                .sum::<f32>()
+                .abs()
+        };
+        let tyres = pedal_loop();
+        assert_eq!(tyres.len(), (RATE * 2) as usize);
+        assert!(tyres.iter().all(|s| s.abs() < 1.));
+        assert!(tyres.iter().any(|s| s.abs() > 0.05));
+        assert!(hum(&tyres) * 8. < hum(&motor_loop()));
+    }
     #[test]
     fn electric_drive_tracks_load_and_stops_with_the_bike() {
         let mut g = Game {

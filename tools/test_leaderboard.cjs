@@ -7,7 +7,7 @@ const storage = new Map();
 const requests = [];
 function openGame() {
   const env = {};
-  const bus = {addEventListener() {}, setAttribute() {}};
+  const bus = {addEventListener() {}, setAttribute() {}, querySelector(){return this;}};
   const window = {...bus, crypto: require('node:crypto').webcrypto, localStorage:{
     getItem:key=>storage.get(key)??null, setItem:(key,value)=>storage.set(key,value)
   }};

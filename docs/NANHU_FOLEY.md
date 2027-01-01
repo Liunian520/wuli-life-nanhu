@@ -2,7 +2,7 @@
 
 守卫图书馆与单人搜打撤共用一套声音。游戏把 37 段短录音（共 410,064 字节）编进桌面版和 Web 版。源文件在 `assets/foley/`，均为 24 kHz、单声道、16 位带符号小端 PCM，无文件头。以 `ffplay -f s16le -ar 24000 -ac 1 assets/foley/rifle-a.pcm` 可单独试听。
 
-[刀具与挥动](STEEL.md)、[开闭栓与装卸弹匣](BOLT.md)、[两种地面脚步](FOOTSTEPS.md) 各有独立的来源与处理说明。下表补齐枪声和碰撞使用的 10 段录音。时间以毫秒计，按本次解码文件的起点计算。各原作采用 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。
+[刀具与挥动](STEEL.md)、[开闭栓与装卸弹匣](BOLT.md)、[脚步、跳落和涉水](FOOTSTEPS.md) 各有独立的来源与处理说明。下表补齐枪声和碰撞使用的 10 段录音。时间以毫秒计，按本次解码文件的起点计算。各原作采用 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。
 
 | 文件 | 原作作者和来源 | 起点 / 取样长度 |
 | --- | --- | --- |

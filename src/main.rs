@@ -2941,7 +2941,7 @@ async fn main() {
                 }
             }
             let silent = controls.suspended() || g.raid.planning();
-            music.update(&mut g, silent);
+            music.update(&mut g, &scene, silent);
             menu.sync(&g, &controls, &music);
             #[cfg(target_arch = "wasm32")]
             g.sync_web_bank(&mut web_bank);

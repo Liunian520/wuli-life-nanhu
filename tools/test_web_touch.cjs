@@ -21,6 +21,20 @@ const server = http.createServer((req,res)=>{
 
 function observe(){
   const events=window.qa=[];
+  // Measure the buffers actually started by Web Audio, including when
+  // Chromium has its physical output muted for this test.
+  window.footQA=[];
+  const play=AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start=function(){
+    const buffer=this.buffer;
+    if(buffer && !this.loop && buffer.sampleRate===24000){
+      const samples=buffer.getChannelData(0);
+      let peak=0;
+      for(const x of samples) peak=Math.max(peak,Math.abs(x));
+      window.footQA.push({duration:buffer.duration,peak,state:this.context.state});
+    }
+    return play.apply(this,arguments);
+  };
   for(const type of ['pointerdown','pointerup','pointercancel','lostpointercapture','blur','focus','keydown','keyup']){
     window.addEventListener(type,e=>{
       if((type==='blur'||type==='focus') && e.target!==window) return;
@@ -239,6 +253,15 @@ async function run(browser,origin,host){
     assert(await game.locator('#pad.title').count());
     for(const y of [309,245,601]) await menu(y);
     await mode('playing');await wait(450);
+    await game.evaluate(()=>{window.footQA.length=0;});
+    await tap('#jump');
+    await game.waitForFunction(()=>window.footQA.length>=2,null,{timeout:6000});
+    await wait(300);
+    const jump=await game.evaluate(()=>window.footQA.splice(0));
+    console.log('touch jump and landing',jump);
+    assert.equal(jump.length,2);
+    assert(jump[1].duration>jump[0].duration);
+    assert(jump.every(x=>x.state==='running' && x.peak>0 && x.peak<1));
     if(host){
       await stick();
       // Independent mouse input switches focus without lifting the touch.
@@ -259,6 +282,7 @@ async function run(browser,origin,host){
     } else {
       await checkLayout('portrait');
       await dual(true);await dual(false);
+      assert(await game.evaluate(()=>window.footQA.filter(x=>x.peak>0 && x.duration<0.30).length>=2));
       // The workshop link test already exercised a separate single-finger cancel.
       const beforeCancel=(await events()).length;
       const up=await stick();await start(up,{id:2,x:204,y:520});

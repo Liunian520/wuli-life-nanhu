@@ -355,6 +355,7 @@
       else fn();
     },
     get enabled() { return enabled; },
+    get rotated() { return !!view?.rotated; },
     connect(add, reset, sound) { addLook = add; clearLook = reset; unlockSound = sound; },
     mode(value) {
       if (value === mode) return;

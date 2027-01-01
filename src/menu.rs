@@ -77,6 +77,7 @@ impl Page {
             Leaderboard => 660.,
             Modes(_) | Notice(..) | Guide => 600.,
             Majors => 504.,
+            Update if cfg!(target_arch = "wasm32") => 1100.,
             Update | Extraction => 486.,
             _ => 480.,
         }
@@ -196,6 +197,21 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
+    // Web uses the free space alongside the version panel for readable,
+    // scrollable announcements. Keep drawing and pointer targets identical.
+    fn web_reader(&self) -> bool {
+        cfg!(target_arch = "wasm32")
+            && self.page == Update
+            && !self.updater.announcements().is_empty()
+    }
+
+    fn menu_row(&self, i: usize) -> Rect {
+        if self.web_reader() {
+            return Rect::new(0., 364. + i as f32 * 88., 486., 76.);
+        }
+        self.page.row(i)
+    }
+
     pub(crate) fn new() -> Self {
         let title = load_ttf_font_from_bytes(include_bytes!("../assets/title.ttf")).unwrap();
         Self {
@@ -428,7 +444,16 @@ impl Menu {
             self.open(Update);
             return Action::Stay;
         }
-        let hit = self.page.at(pos);
+        #[cfg(target_arch = "wasm32")]
+        if self.page == Update && notice_len > 1 {
+            let step = update::wasm::nanhu_notice_step();
+            if step != 0 {
+                self.notice_idx =
+                    (self.notice_idx as i32 + step).rem_euclid(notice_len as i32) as usize;
+                return Action::Stay;
+            }
+        }
+        let hit = (0..self.page.count()).find(|&i| self.menu_row(i).contains(pos));
         let old = self.selected;
         if self.slider.is_none() && (click || mouse.distance_squared(self.cursor) > 1.) {
             self.cursor = mouse;

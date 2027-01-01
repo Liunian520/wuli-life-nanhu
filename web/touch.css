@@ -43,6 +43,42 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 }
 #pad svg {width:17px; fill:none; stroke:currentColor; stroke-width:4; stroke-linecap:round}
 #pad .row, #extras {display:flex; gap:clamp(4px,1.6vmin,10px); position:absolute}
+#pad:not(.title) #open-notices {display:none}
+/* The reader lives in the rotated stage, clear of the FPS and menu controls.
+   Use device text, not the limited game glyph atlas, for full cloud copy. */
+#notices:not([hidden]) {
+  position:absolute; top:max(17%,calc(var(--top) + 40px)); right:max(5%,calc(var(--right) + 10px));
+  bottom:max(14%,calc(var(--bottom) + 54px)); max-width:680px; box-sizing:border-box;
+  display:flex; flex-direction:column; gap:clamp(6px,1.5vmin,16px);
+  padding:clamp(10px,2.8vmin,28px); border-left:4px solid #ffd471;
+  background:#081f32f5; color:#f4fbff; box-shadow:0 8px 30px #081f3238;
+  font:500 clamp(14px,2.4vmin,20px)/1.65 system-ui,sans-serif;
+}
+#notices header,#notices nav:not([hidden]) {display:flex;align-items:center;justify-content:space-between}
+#notices header {color:#88efce;font-weight:700;line-height:1.25}
+#notice-count {font-variant-numeric:tabular-nums;color:#d1e9f4}
+#notices article {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;touch-action:none;
+  overflow-wrap:anywhere;scrollbar-color:#77b6bc #11374a;scrollbar-width:thin}
+#notices h2 {color:#ffda89;font-size:1.23em;line-height:1.35;margin:0 0 .55em}
+#notices p {margin:0;white-space:pre-wrap}
+#notices nav {gap:6px;color:#b9d4df;font-size:.9em}
+#notices button {font:inherit;font-weight:650;min-height:44px;min-width:32%;cursor:pointer;
+  background:#123849;color:#e6f7ff;border:1px solid #81bdc5;border-radius:6px;touch-action:manipulation}
+@media(min-height:560px) and (min-width:800px) {
+  #notices:not([hidden]) {top:24.44%;bottom:14.44%}
+}
+@media(hover:hover) {
+  #notices button:hover {color:#102336;background:#ffd471;border-color:#ffd471}
+}
+#notices button:active {color:#102336;background:#ffd471;border-color:#ffd471}
+#notices :focus-visible {outline:2px solid #ffda89;outline-offset:-2px}
+.touch #notices nav span {font-size:0}
+.touch #notices nav span::after {content:"左右滑动";font-size:12px}
+@media(max-width:620px),(max-height:365px) {
+  #notices nav span {display:none}
+  #notices button {flex:1}
+  #notices:not([hidden]) {gap:6px;padding:9px;font-size:14px;line-height:1.45}
+}
 #menu-tools {right:4%; bottom:3%}
 #pad #menu-tools button {background:#081f32ef; border-color:#b6d7e36b; border-radius:10px}
 #pad #menu-tools #tips {color:#94f6dd; border-color:#72edc980}

@@ -158,6 +158,16 @@ impl Climb {
         0.44 + 0.09 * (self.high - self.low)
     }
 }
+/// Only the controller can distinguish a push from walking off a ledge.
+/// The mixer drains one event per update, including while muted. Capture
+/// the launch point before horizontal integration can cross a material seam.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FootCue {
+    PushOff { p: Vec2, h: f32, water: f32 },
+    Land(f32), // vertical contact speed, m/s
+    Splash(f32),
+}
+
 #[derive(Default)]
 pub struct Motion {
     pub stance: Stance,
@@ -165,6 +175,7 @@ pub struct Motion {
     crawl: f32,
     pub grounded: bool,
     pub step_speed: f32,
+    pub(crate) foot_cue: Option<FootCue>,
     pub(crate) follow: crate::models::gait::Follow,
     jump_buffer: f32,
     air_grab: f32,
@@ -232,8 +243,14 @@ fn support(boxes: &[Solid], p: Vec2, max: f32) -> f32 {
 }
 
 impl Motion {
-    pub(crate) fn landing_intensity(&self) -> f32 {
-        self.landing
+    fn push_off(&mut self, p: Vec2, h: f32) {
+        self.foot_cue = Some(FootCue::PushOff {
+            p,
+            h,
+            water: self.water,
+        });
+        self.grounded = false;
+        self.jump_buffer = 0.;
     }
 
     pub fn climbing(&self) -> bool {
@@ -531,6 +548,7 @@ impl Game {
                 self.p = c.end;
                 self.h = c.high;
                 m.current = None;
+                m.foot_cue = Some(FootCue::Land(2.4));
             }
             return true;
         }
@@ -554,6 +572,7 @@ impl Game {
             m.current = None;
             m.grounded = true;
             m.landing = 0.5;
+            m.foot_cue = Some(FootCue::Land(2.4));
         }
         true
     }
@@ -689,8 +708,7 @@ impl Game {
                 if high && m.grounded && m.jump_buffer > 0. {
                     self.vy = 5.9;
                     m.takeoff = Some(c);
-                    m.grounded = false;
-                    m.jump_buffer = 0.;
+                    m.push_off(self.p, self.h);
                     m.air_grab = 0.;
                     m.hint = "";
                     return;
@@ -711,9 +729,8 @@ impl Game {
                 }
             }
             if m.grounded && m.jump_buffer > 0. {
-                m.jump_buffer = 0.;
                 self.vy = 5.9;
-                m.grounded = false;
+                m.push_off(self.p, self.h);
             }
         }
         let old = self.p;
@@ -816,7 +833,18 @@ impl Game {
             self.h = ny;
         }
         m.water = water(self.p, self.h);
-        m.fx.swim(dt, self.p, self.velocity.length(), m.water, was, drop);
+        // Match the visible entry ring. Use speed at the contact plane
+        // for dry impacts so the last frame's overshoot cannot add weight.
+        if let Some(strength) =
+            m.fx.swim(dt, self.p, self.velocity.length(), m.water, was, drop)
+        {
+            m.foot_cue = Some(FootCue::Splash(strength));
+        } else if fall_height > 0. {
+            let speed = (2. * GRAVITY * fall_height).sqrt();
+            if speed > 2.6 {
+                m.foot_cue = Some(FootCue::Land(speed));
+            }
+        }
         if m.water > 0.3 {
             m.jump_buffer = 0.;
             m.air_grab = 0.;

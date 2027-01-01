@@ -19,7 +19,7 @@ pub const ZIP_PREFIX: &str = "wuli-life-nanhu-v";
 pub const EDITION_LABEL: &str = "武理人生-南湖";
 #[cfg(any(target_os = "windows", test))]
 pub const APP_CHANNEL: &str = "stable";
-const BASE_RELEASE: (u32, &str) = (1790, env!("CARGO_PKG_VERSION"));
+const BASE_RELEASE: (u32, &str) = (1800, env!("CARGO_PKG_VERSION"));
 const RELEASE: (u32, &str) = BASE_RELEASE;
 pub const APP_VERSION_NAME: &str = RELEASE.1;
 #[cfg(any(target_os = "windows", test))]
@@ -863,6 +863,8 @@ impl Updater {
         }
         #[cfg(target_arch = "wasm32")]
         unsafe {
+            // A cached response can finish between two frames with the same status.
+            self.last_wasm_status = 1;
             wasm::nanhu_update_check();
         }
         #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
@@ -1022,21 +1024,7 @@ impl Updater {
                 if (2..=5).contains(&status) {
                     self.changelog = wasm::read_changelog();
                     self.maintenance_message = wasm::read_maint_msg();
-                    let title = wasm::read_notice_title();
-                    let body = wasm::read_notice_body();
-                    let has_url = wasm::nanhu_update_notice_has_url() != 0;
-                    if !title.is_empty() || !body.is_empty() {
-                        self.announcements = vec![Announcement {
-                            id: String::new(),
-                            title,
-                            body,
-                            priority: 0,
-                            action_url: has_url.then(|| DOWNLOAD_PAGE_URL.to_owned()),
-                            icon: "info".to_owned(),
-                        }];
-                    } else {
-                        self.announcements.clear();
-                    }
+                    self.announcements = wasm::read_announcements();
                 } else if status == 6 {
                     self.announcements.clear();
                     self.maintenance_message.clear();
@@ -1090,7 +1078,7 @@ impl Updater {
             #[cfg(target_arch = "wasm32")]
             unsafe {
                 let _ = url;
-                wasm::nanhu_open_notice_url();
+                wasm::nanhu_open_notice_url(index);
                 return;
             }
             #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
@@ -1843,7 +1831,7 @@ try {
 }
 
 #[cfg(target_arch = "wasm32")]
-mod wasm {
+pub(crate) mod wasm {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         pub(super) fn nanhu_update_check();
@@ -1854,12 +1842,13 @@ mod wasm {
         pub(super) fn nanhu_open_update();
         pub(super) safe fn nanhu_open_about(repository: i32);
         pub(super) safe fn nanhu_open_workshop(proposal: i32);
-        pub(super) fn nanhu_update_notice_title(ptr: *mut u8, cap: usize) -> usize;
-        pub(super) fn nanhu_update_notice_body(ptr: *mut u8, cap: usize) -> usize;
-        pub(super) fn nanhu_update_notice_has_url() -> i32;
+        fn nanhu_notice_count() -> usize;
+        fn nanhu_notice_field(index: usize, field: u32, ptr: *mut u8, cap: usize) -> usize;
+        pub(crate) safe fn nanhu_notice_page(index: usize, left: f32);
+        pub(crate) safe fn nanhu_notice_step() -> i32;
         pub(super) fn nanhu_update_changelog(ptr: *mut u8, cap: usize) -> usize;
         pub(super) fn nanhu_update_maint_msg(ptr: *mut u8, cap: usize) -> usize;
-        pub(super) fn nanhu_open_notice_url();
+        pub(super) fn nanhu_open_notice_url(index: usize);
     }
 
     unsafe fn read_buf<const N: usize>(f: unsafe extern "C" fn(*mut u8, usize) -> usize) -> String {
@@ -1871,11 +1860,28 @@ mod wasm {
     pub(super) unsafe fn read_version() -> String {
         unsafe { read_buf::<48>(nanhu_update_version) }
     }
-    pub(super) unsafe fn read_notice_title() -> String {
-        unsafe { read_buf::<256>(nanhu_update_notice_title) }
-    }
-    pub(super) unsafe fn read_notice_body() -> String {
-        unsafe { read_buf::<1024>(nanhu_update_notice_body) }
+    // The browser orders the same enabled records that its accessible reader
+    // displays. Keep the menu as the single source of truth for page selection.
+    pub(super) fn read_announcements() -> Vec<super::Announcement> {
+        (0..unsafe { nanhu_notice_count() }.min(30))
+            .map(|index| {
+                let field = |key, cap| {
+                    let mut data = vec![0; cap];
+                    let n = unsafe { nanhu_notice_field(index, key, data.as_mut_ptr(), cap) };
+                    data.truncate(n);
+                    String::from_utf8_lossy(&data).into_owned()
+                };
+                let url = field(3, 2000);
+                super::Announcement {
+                    id: field(0, 256),
+                    title: field(1, 800),
+                    body: field(2, 8000),
+                    action_url: (!url.is_empty()).then_some(url),
+                    icon: field(4, 64),
+                    priority: field(5, 12).parse().unwrap_or_default(),
+                }
+            })
+            .collect()
     }
     pub(super) unsafe fn read_changelog() -> String {
         unsafe { read_buf::<1024>(nanhu_update_changelog) }

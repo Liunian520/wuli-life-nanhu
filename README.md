@@ -11,7 +11,7 @@
 
 按 M 查看标有橙色短线的停车点。步行靠近灰白橙色的共享电动车或旁边的脚踏车，按 G 骑行，按 F 下车。
 
-**标准版 v1.7.9**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.7.9/nanhu-v1.7.9-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.7.9/nanhu-v1.7.9-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.7.9/nanhu-v1.7.9-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.7.9) · [更新记录](CHANGELOG.md)
+**标准版 v1.8.0**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.8.0/nanhu-v1.8.0-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.8.0/nanhu-v1.8.0-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.8.0/nanhu-v1.8.0-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.8.0) · [更新记录](CHANGELOG.md)
 
 主菜单的「关于项目」可打开项目主页、查看参与人员与联系方式。网页版右上角的 FPS 数字在实测值与上限相差不超过 2 帧时显示所选档位，曲线保留实测变化。
 
@@ -50,7 +50,7 @@
 
 **奶蛙入侵触屏操作**　按住「攻击」连续攻击，按住滑动可同时转向。点「开镜」或「关镜」切换视野。下方的「切换武器」会循环选择当前可用武器。弹量按“弹匣 / 备用”显示，点「换弹」从备用弹药装填，空匣后自动换弹。换弹不会增加弹药总数。点「技能」使用专业技、合击与支援技能，点「更多」可打开地图、切换视角或骑车。
 
-在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.7.9-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
+在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.8.0-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
 
 公开网页版进入主菜单后，在后台预加载奶蛙模型与贴图，网络中断时可点「重新加载」。主程序和资源包由浏览器在本地解压、校验、缓存。内容没变且缓存还在时，重新进入无需再下载这两个大文件。游戏在玩家设备上运行，网页进入后台时暂停绘制，持续隐藏 20 秒后尝试释放在线名额。服务器繁忙时会自动重试。手机默认保留精细画质。持续掉帧时，游戏会降低额外的渲染分辨率，帧时间恢复后逐步调回。菜单和触控按钮不随之缩小。
 - **第一次游玩**　按 M 查看地图，点选地标后沿路线前进。按 T 开始七处地标计时挑战。日常和观赏模式都能攀爬、游泳、与角色互动。日常模式还包含虚构冲突、追捕和受伤效果。
@@ -93,6 +93,8 @@
 步行、冲刺或匍匐碰到车辆时，人物会被挡住，不能把车推走。骑车、用滑板车或开车撞到其他车辆时，车辆会按质量和速度发生位移。被撞移的共享车可在新位置借用。
 
 在「游戏设置」中用左右方向键切换 **FPS 上限**，可选 91、78、67 或 13，默认 91。四档都能使用精细画质，设置自动保存。实际帧率受设备、场景和浏览器刷新率影响。
+
+网页版在主菜单按 **U** 或点右上角的公告进入「版本更新」。用 **← / →**、**A / D** 或「上一条」「下一条」循环翻页。手机也可以点主菜单的「公告」，在正文上左右滑动切换，上下滑动读完长文。按 **Esc** 或点「返回」退出。
 
 按 **B** 打开排行榜，选择「修改昵称」即可用中文输入法或 Ctrl+V 输入。选词完成后再按 Enter 保存，Esc 取消。两版共用同一 Windows 用户下的设备凭据，奶蛙榜和守馆榜保留最高分，环校榜保留最短用时。选择当前榜名可切换榜单。网页版使用当前站点的浏览器存储。
 

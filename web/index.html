@@ -47,7 +47,7 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
 @media(max-height:420px),(max-width:520px){#fps{top:calc(6px + var(--top));right:calc(7px + var(--right));font-size:9px;gap:4px;padding:4px 6px}#fps svg{width:21px}#fps b{font-size:13px}}
 /* Keep the title's two live notice rows (through y=158/720) unobstructed. */
 #glcanvas[data-mode="menu"]~#fps{top:max(calc(6px + var(--top)),calc(22% + 7px));right:max(calc(7px + var(--right)),2%)}
-#glcanvas[data-mode="menu"]:is([data-menu-page="panel"],[data-menu-page="about"],[data-menu-page="library"])~#fps{top:calc(8px + var(--top))}
+#glcanvas[data-mode="menu"]:is([data-menu-page="panel"],[data-menu-page="about"],[data-menu-page="library"],[data-menu-page="notices"])~#fps{top:calc(8px + var(--top))}
 #glcanvas[data-mode="menu"][data-menu-page="workshop"]~#fps{top:auto;bottom:calc(6px + var(--bottom))}
 .touch #glcanvas[data-mode="menu"][data-menu-page="workshop"]~#fps{left:calc(8px + var(--left));right:auto}
 #glcanvas[data-mode="menu"]:not([data-menu-page="title"])~#preload{display:none}
@@ -90,9 +90,21 @@ canvas[data-mode="playing"]+#message{inset:auto 0 31%;animation:hint-out 4s forw
   </div>
 </div></div>
 <div id="fps" hidden aria-hidden="true"><svg viewBox="0 0 33 16"><polyline fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg><b>–</b> FPS</div>
+<section id="notices" aria-label="云端公告" hidden>
+  <header>云端公告 <span id="notice-count"></span></header>
+  <article tabindex="0" aria-live="polite" aria-atomic="true">
+    <h2></h2><p></p>
+  </article>
+  <nav aria-label="公告翻页">
+    <button type="button" aria-label="上一条公告">‹ 上一条</button>
+    <span>← / →</span>
+    <button type="button" aria-label="下一条公告">下一条 ›</button>
+  </nav>
+</section>
 <div id="pad" hidden>
   <div id="menu-tools" class="row">
     <button data-code="Escape">返回</button>
+    <button id="open-notices" data-code="KeyU" hidden>公告</button>
     <button id="tips" hidden aria-haspopup="dialog" aria-controls="guide">触控指南</button>
     <button data-full>全屏</button>
   </div>

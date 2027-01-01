@@ -49,11 +49,20 @@ impl Effects {
     fn enter(&mut self, p: Vec2, k: f32) {
         self.splash = vec4(p.x, p.y, 0., k);
     }
-    pub fn swim(&mut self, dt: f32, p: Vec2, speed: f32, depth: f32, old: f32, fall: f32) {
+    pub fn swim(
+        &mut self,
+        dt: f32,
+        p: Vec2,
+        speed: f32,
+        depth: f32,
+        old: f32,
+        fall: f32,
+    ) -> Option<f32> {
         self.tick(dt);
         self.sink = 0.;
         self.trim = 0.;
-        if old < 0.13 && depth >= 0.13 {
+        let entered = old < 0.13 && depth >= 0.13;
+        if entered {
             self.enter(p, 0.28 + (fall * 0.075 + speed * 0.065).min(0.9));
         }
         let target = if depth > 0.38 {
@@ -63,6 +72,7 @@ impl Effects {
         };
         self.pace += (target - self.pace) * (1. - (-6. * dt).exp());
         self.stroke = (self.stroke + dt * (2.9 + speed.min(2.8) * 1.9)) % TAU;
+        entered.then_some(self.splash.w)
     }
     fn ride(&mut self, dt: f32, p: Vec2, axis: Vec2, car: bool, velocity: Vec2, level: f32) -> f32 {
         self.tick(dt);

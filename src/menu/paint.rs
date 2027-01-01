@@ -681,7 +681,7 @@ impl Menu {
         }
     }
     fn button(&self, l: &Layout, font: &Font, i: usize, name: &str, icon: Option<usize>) {
-        let r = self.page.row(i);
+        let r = self.menu_row(i);
         let y = r.y + r.h * 0.5;
         let focus = i == self.selected;
         let ink = if focus {
@@ -1520,7 +1520,7 @@ impl Menu {
         }
     }
     fn update_page(&self, l: &Layout, font: &Font, cloud_font: &Font, has_cloud_font: bool) {
-        let card = Rect::new(0., 176., 486., 340.);
+        let card = Rect::new(0., 176., 486., if self.web_reader() { 174. } else { 340. });
         l.plate(card, c(SUN));
         l.text(
             font,
@@ -1654,14 +1654,19 @@ impl Menu {
         }
 
         // Dedicated cloud announcements & release notes section (y = 362..516).
-        l.line(pt(24., 356.), pt(462., 356.), 1., c(0x426075));
+        if !self.web_reader() {
+            l.line(pt(24., 356.), pt(462., 356.), 1., c(0x426075));
+        }
         let announcements = self.updater.announcements();
         let maint_msg = self.updater.maintenance_message();
         let changelog = self.updater.changelog();
         let active_ann = announcements.get(self.notice_idx);
         let current_has_notice_url = active_ann.is_some_and(|a| a.action_url.is_some());
 
-        if let Some(ann) = active_ann {
+        if self.web_reader() {
+            #[cfg(target_arch = "wasm32")]
+            update::wasm::nanhu_notice_page(self.notice_idx, l.point(518., 0.).x / l.w);
+        } else if let Some(ann) = active_ann {
             let accent = notice_accent(&ann.icon);
             l.text(font, "云端公告", 24., 384., 18., c(accent));
             if announcements.len() > 1 {
@@ -2114,6 +2119,7 @@ impl Menu {
         #[cfg(target_arch = "wasm32")]
         if crate::controls::nanhu_touch(match self.page {
             Title => -1,
+            Update if self.web_reader() => -12,
             About => -7,
             Extraction => -9,
             Guide => -5,

@@ -695,14 +695,15 @@
       };
       env.nanhu_touch = flags => {
         // Query calls (-3, -4) must not move the FPS widget between frames.
-        if (flags === -1 || flags === -2 || flags === -5 || flags === -6 || flags === -7 || flags === -8 || flags === -9) {
-          const page = flags === -1 ? 'title' : flags === -6 ? 'workshop' : flags === -7 ? 'about' : flags === -8 ? 'depot' : flags === -9 ? 'library' : 'panel';
+        if (flags === -1 || flags === -2 || flags === -5 || flags === -6 || flags === -7 || flags === -8 || flags === -9 || flags === -12) {
+          const page = flags === -1 ? 'title' : flags === -6 ? 'workshop' : flags === -7 ? 'about' : flags === -8 ? 'depot' : flags === -9 ? 'library' : flags === -12 ? 'notices' : 'panel';
           if (screen.dataset.menuPage !== page) {
             if (page === 'about') {
               screen.setAttribute('aria-description', '关于项目。流年酱（总负责人，打开 GitHub 主页），Blueberry（图书馆攻防），陈(ง •̀_•́)ง（项目反馈策划）。联系 QQ 3510858636。用上下键选择个人主页、项目地址或返回，回车确认。');
             } else if (screen.dataset.menuPage === 'about') {
               screen.removeAttribute('aria-description');
             }
+            if (page !== 'notices' && screen.dataset.menuPage === 'notices') closeReader();
             screen.dataset.menuPage = page;
           }
         }
@@ -720,6 +721,7 @@
         if (graphicsLost) return;
         const prev = mode;
         if (value >= 2 && prev < 2) resumeLock = locked() && !drag;
+        if (mode === 5 && value !== 5) closeReader();
         mode = value;
         touch?.mode(value);
         if (mode === 0 || mode === 5) pauseSong();
@@ -740,7 +742,95 @@
       };
       let updStatus = 0, updVer = '', updSizeKb = 0, updCode = 0;
       let updUrl = 'https://app.liunianai.cn/apps/wuli-life-nanhu';
-      let updNoticeTitle = '', updNoticeBody = '', updNoticeUrl = '', updNoticeIcon = 'info';
+      let notices = [], visibleNotice = null, pageStep = 0, swipe = null;
+      const reader = document.getElementById('notices');
+      const launch = document.getElementById('open-notices');
+      const article = reader.querySelector('article');
+      const pager = reader.querySelector('nav');
+      const closeReader = () => {
+        reader.hidden = true;
+        visibleNotice = swipe = null;
+        pageStep = 0;
+      };
+      const setNotices = rows => {
+        // Only use plain text. Keep the matching link with each sorted item.
+        const str = x => typeof x === 'string' ? x.trim() : '';
+        notices = (Array.isArray(rows) ? rows : [])
+          .filter(a => a && a.enabled !== false)
+          .map(a => ({
+            id:str(a.id), title:str(a.title),
+            body:str(a.body) || str(a.content) || str(a.message),
+            url:isSafeHttpsUrl(str(a.action_url)) ? str(a.action_url) : '',
+            icon:str(a.icon) || str(a.level) || 'info',
+            priority:Math.trunc(Number(a.priority)) || 0
+          }))
+          .filter(a => a.title || a.body)
+          .sort((a,b) => b.priority - a.priority).slice(0,30);
+        launch.hidden = !notices.length;
+        closeReader();
+      };
+      const step = direction => {
+        if (reader.hidden || !active() || notices.length < 2) return;
+        pageStep = (pageStep + direction) % notices.length;
+      };
+      // Touch browsers may drop the synthesized click immediately after
+      // scrolling. Commit once on a real release inside the same button.
+      function bindStep(button, direction) {
+        button.addEventListener('touchstart', e => e.preventDefault(), {passive:false});
+        button.addEventListener('pointerup', e => {
+          if (!e.isPrimary || e.pointerType !== 'touch') return;
+          if (document.elementFromPoint(e.clientX,e.clientY) === button) step(direction);
+        });
+        button.addEventListener('click', e => {
+          if (e.pointerType !== 'touch' && !e.sourceCapabilities?.firesTouchEvents) step(direction);
+        });
+      }
+      bindStep(pager.querySelector('button:first-child'),-1);
+      bindStep(pager.querySelector('button:last-child'),1);
+      reader.addEventListener('keydown', e => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.code === 'Escape') {
+          screen.focus({preventScroll:true});
+          screen.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape',bubbles:true}));
+          screen.dispatchEvent(new KeyboardEvent('keyup',{code:'Escape',bubbles:true}));
+        } else if (['ArrowLeft','KeyA','ArrowRight','KeyD'].includes(e.code)) {
+          if (!e.repeat) step(e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1);
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      // In portrait the entire stage is rotated. Measure drags in its axes,
+      // not the device axes. A cancelled gesture must never change pages.
+      const delta = e => {
+        const x = e.clientX - swipe.x, y = e.clientY - swipe.y;
+        return swipe.rotated ? [y,-x] : [x,y];
+      };
+      const cancelSwipe = () => { swipe = null; };
+      article.addEventListener('pointerdown', e => {
+        if (!e.isPrimary || e.button !== 0) return cancelSwipe();
+        if (e.pointerType === 'mouse') return;
+        swipe = {id:e.pointerId,x:e.clientX,y:e.clientY,top:article.scrollTop,
+          rotated:touch?.rotated};
+        article.setPointerCapture(e.pointerId);
+      });
+      article.addEventListener('pointermove', e => {
+        if (swipe?.id !== e.pointerId) return;
+        const [dx,dy] = delta(e);
+        if (!swipe.axis && Math.max(Math.abs(dx),Math.abs(dy)) > 8)
+          swipe.axis = Math.abs(dx) > 1.4*Math.abs(dy) ? 'page' : 'scroll';
+        if (swipe.axis === 'scroll') article.scrollTop = swipe.top - dy;
+      });
+      article.addEventListener('pointerup', e => {
+        if (swipe?.id !== e.pointerId) return;
+        const [dx,dy] = delta(e);
+        if (swipe.axis !== 'scroll' && Math.abs(dx) >= 42 && Math.abs(dx) > 1.4*Math.abs(dy))
+          step(dx < 0 ? 1 : -1);
+        cancelSwipe();
+      });
+      for (const event of ['pointercancel','lostpointercapture']) article.addEventListener(event,cancelSwipe);
+      const resetReaderInput = () => { cancelSwipe(); pageStep = 0; };
+      for (const event of ['blur','resize','pagehide']) window.addEventListener(event,resetReaderInput);
+      document.addEventListener('visibilitychange',resetReaderInput);
       let updChangelog = '', updMaintMsg = '';
       const isSafeHttpsUrl = raw => {
         if (typeof raw !== 'string' || !raw.startsWith('https://')) return false;
@@ -758,10 +848,7 @@
         return n;
       };
       const resetNotices = () => {
-        updNoticeTitle = '';
-        updNoticeBody = '';
-        updNoticeUrl = '';
-        updNoticeIcon = 'info';
+        setNotices([]);
         updChangelog = '';
         updMaintMsg = '';
       };
@@ -776,32 +863,22 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1790',
-            'X-App-Version-Name': '1.7.9',
+            'X-App-Version-Code': '1800',
+            'X-App-Version-Name': '1.8.0',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.7.9');
+          updVer = String(u.version_name || '1.8.0');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
           updUrl = isSafeHttpsUrl(rawUrl) ? rawUrl : 'https://app.liunianai.cn/apps/wuli-life-nanhu';
-          const list = Array.isArray(data.announcements)
-            ? data.announcements
-              .filter(a => a && a.enabled !== false && (a.title || a.body || a.content || a.message))
-              .sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0))
-            : [];
-          const top = list[0];
-          updNoticeTitle = top ? String(top.title || '').trim() : '';
-          updNoticeBody = top ? String(top.body || top.content || top.message || '').trim() : '';
-          const rawNoticeUrl = top ? String(top.action_url || '').trim() : '';
-          updNoticeUrl = isSafeHttpsUrl(rawNoticeUrl) ? rawNoticeUrl : '';
-          updNoticeIcon = top ? String(top.icon || top.level || 'info').trim() : 'info';
+          setNotices(data.announcements);
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1790) && updVer) {
+          if ((u.has_update || updCode > 1800) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -814,15 +891,45 @@
       env.nanhu_update_size = () => updSizeKb;
       env.nanhu_update_code = () => updCode;
       env.nanhu_update_version = (ptr, cap) => writeUtf8(updVer, ptr, cap);
-      env.nanhu_update_notice_title = (ptr, cap) => writeUtf8(updNoticeTitle, ptr, cap);
-      env.nanhu_update_notice_body = (ptr, cap) => writeUtf8(updNoticeBody, ptr, cap);
-      env.nanhu_update_notice_has_url = () => updNoticeUrl ? 1 : 0;
+      env.nanhu_notice_count = () => notices.length;
+      env.nanhu_notice_field = (index, field, ptr, cap) => {
+        const a = notices[index];
+        if (!a) return 0;
+        return writeUtf8([a.id,a.title,a.body,a.url,a.icon,String(a.priority)][field], ptr, cap);
+      };
+      env.nanhu_notice_step = () => {
+        const n = pageStep;
+        pageStep = 0;
+        return n;
+      };
+      env.nanhu_notice_page = (index, left) => {
+        const a = notices[index];
+        if (!a) return closeReader();
+        const x = (100 * left).toFixed(2) + '%';
+        if (x !== reader.style.left) reader.style.left = x;
+        if (a === visibleNotice) return;
+        visibleNotice = a;
+        swipe = null;
+        reader.hidden = false;
+        reader.dataset.page = String(index + 1);
+        reader.querySelector('#notice-count').textContent = (index + 1) + ' / ' + notices.length;
+        const title = article.querySelector('h2');
+        title.hidden = !a.title;
+        title.textContent = a.title;
+        article.querySelector('p').textContent = a.body;
+        article.scrollTop = 0;
+        pager.hidden = notices.length < 2;
+      };
       env.nanhu_update_changelog = (ptr, cap) => writeUtf8(updChangelog, ptr, cap);
       env.nanhu_update_maint_msg = (ptr, cap) => writeUtf8(updMaintMsg, ptr, cap);
-      env.nanhu_open_notice_url = () => {
-        if (isSafeHttpsUrl(updNoticeUrl)) {
-          window.open(updNoticeUrl, '_blank', 'noopener,noreferrer');
-        }
+      env.nanhu_open_notice_url = index => {
+        const notice = notices[index];
+        const open = () => {
+          if (mode === 5 && active() && !reader.hidden && notice === visibleNotice && isSafeHttpsUrl(notice?.url))
+            window.open(notice.url, '_blank', 'noopener,noreferrer');
+        };
+        if (touch?.enabled) touch.onMenuRelease(open);
+        else open();
       };
       // The mobile canvas may be oversampled and scaled back down with CSS.
       env.nanhu_guide_font = base => {
@@ -961,8 +1068,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1790',
-          'X-App-Version-Name':'1.7.9',
+          'X-App-Version-Code':'1800',
+          'X-App-Version-Name':'1.8.0',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers
