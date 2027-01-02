@@ -7,6 +7,7 @@ pub(crate) mod cockpit;
 mod driving_tests;
 mod endurance;
 mod handling;
+mod impact;
 mod meeting;
 mod pace;
 
@@ -390,12 +391,6 @@ pub(crate) enum Tell {
 }
 
 #[derive(Clone, Copy)]
-struct Cone {
-    at: Vec2,
-    knocked: f32,
-}
-
-#[derive(Clone, Copy)]
 struct Walker {
     at: Vec2,
     axis: Vec2,
@@ -560,7 +555,7 @@ static ASKS: [Ask; 10] = [
 
 pub(crate) struct Race {
     pub active: bool,
-    /// Course index, including the local challenges.
+    /// Course index, including the endurance routes.
     pub track: usize,
     phase: Phase,
     countdown: f32,
@@ -597,8 +592,9 @@ pub(crate) struct Race {
     spawn: f32,
     rng: u64,
     prev: Vec2,
-    cones: Vec<Cone>,
-    barriers: Vec<f32>,
+    cones: Vec<Option<impact::Flight>>,
+    barriers: Vec<Option<impact::Flight>>,
+    encounter: Option<(Counselor, impact::Flight)>,
     walkers: Vec<Walker>,
 }
 
@@ -643,15 +639,9 @@ impl Race {
             spawn: COUNSELOR_GAP.0,
             rng: 0x9e37_79b9_7f4a_7c15,
             prev: t.grid,
-            cones: t
-                .cones
-                .iter()
-                .map(|at| Cone {
-                    at: *at,
-                    knocked: 0.,
-                })
-                .collect(),
-            barriers: vec![0.; t.barriers.len()],
+            cones: vec![None; t.cones.len()],
+            barriers: vec![None; t.barriers.len()],
+            encounter: None,
             walkers: t
                 .crossings
                 .iter()
@@ -690,6 +680,9 @@ impl Race {
     pub(crate) fn touch_state(&self) -> i32 {
         if !self.active {
             return -20;
+        }
+        if self.encounter.is_some() {
+            return -27;
         }
         if let Some(q) = &self.quiz {
             return if q.stage == 0 { -23 } else { -24 };
@@ -848,6 +841,7 @@ impl Race {
     fn close_quiz(&mut self) {
         self.quiz_done = self.quiz.map(|q| (q.right, q.tries));
         self.quiz = None;
+        self.encounter = None;
         self.phase = Phase::Running;
         self.spawn = COUNSELOR_GAP.0 + self.rand() * (COUNSELOR_GAP.1 - COUNSELOR_GAP.0);
     }
@@ -923,11 +917,12 @@ impl Race {
         self.wall = (self.wall - dt).max(0.);
         self.boost = (self.boost - dt).max(0.);
         self.cool = (self.cool - dt).max(0.);
-        for cone in &mut self.cones {
-            cone.knocked = (cone.knocked - dt).max(0.);
-        }
-        for b in &mut self.barriers {
-            *b = (*b - dt).max(0.);
+        impact::advance_props(t, &mut self.cones, &mut self.barriers, to, dt);
+        if let Some((_, flight)) = &mut self.encounter {
+            flight.step(t, dt);
+            if flight.age >= impact::REVEAL {
+                self.encounter = None;
+            }
         }
         for w in &mut self.walkers {
             w.flee = (w.flee - dt).max(0.);
@@ -1276,6 +1271,14 @@ impl Game {
         }
         let steer = (down(KeyCode::D) || down(KeyCode::Right)) as i8 as f32
             - (down(KeyCode::A) || down(KeyCode::Left)) as i8 as f32;
+        // The web stick is analogue, never synthesises A/D, and does not
+        // interfere with the keyboard or the independently held pedals.
+        #[cfg(target_arch = "wasm32")]
+        let steer = if steer == 0. {
+            controls::nanhu_touch(-26).clamp(-1000, 1000) as f32 * 0.001
+        } else {
+            steer
+        };
         let brake = down(KeyCode::Space);
         if is_key_pressed(KeyCode::Backspace) {
             self.stop_race();
@@ -1317,7 +1320,11 @@ impl Game {
             self.say("重新开始".into());
         }
         if self.race.quiz_active() {
-            self.quiz_keys(input.dragging());
+            // Lock driving immediately, but do not let held pedals or a
+            // stray tap accept a question before its controls are visible.
+            if self.race.encounter.is_none() {
+                self.quiz_keys(input.dragging());
+            }
             self.race.steer += (0. - self.race.steer) * (1. - (-14. * dt).exp());
             self.yaw = self.face;
             self.velocity = Vec2::ZERO;
@@ -1366,14 +1373,15 @@ impl Game {
                 nearest = Some((name, d));
             }
         };
-        for (at, cooldown) in track(r.track).barriers.iter().zip(&r.barriers) {
-            if *cooldown <= 0. {
+        let t = track(r.track);
+        for (at, flight) in t.barriers.iter().zip(&r.barriers) {
+            if flight.is_none() {
                 check("路障", *at, BARRIER_RADIUS);
             }
         }
-        for cone in &r.cones {
-            if cone.knocked <= 0. {
-                check("锥桶", cone.at, CONE_RADIUS);
+        for (at, flight) in t.cones.iter().zip(&r.cones) {
+            if flight.is_none() {
+                check("锥桶", *at, CONE_RADIUS);
             }
         }
         if let Some(c) = r.counselor {
@@ -1613,26 +1621,26 @@ impl Game {
                 ((at - old).dot(travelled) / travelled.length_squared().max(1e-8)).clamp(0., 1.);
             at.distance(old + travelled * f)
         };
-        for i in 0..self.race.cones.len() {
-            let cone = self.race.cones[i];
-            if cone.knocked > 0. || gap(cone.at) > CONE_RADIUS {
+        let launch = |at, kind| impact::Flight::launch(at, old, travelled, speed, kind);
+        for (i, &at) in t.cones.iter().enumerate() {
+            if self.race.cones[i].is_some() || gap(at) > CONE_RADIUS {
                 continue;
             }
-            self.race.cones[i].knocked = 6.;
+            self.race.cones[i] = Some(launch(at, impact::Kind::Cone));
             self.velocity *= 0.94;
             self.race.penalize(0.6);
             self.motion.fx.hit(
-                xyz(cone.at, traversal::vehicle_ground(cone.at) + 0.4),
+                xyz(at, traversal::vehicle_ground(at) + 0.4),
                 -dir(self.face),
                 speed,
             );
             self.say("压到锥桶  /  罚时 +0.6 秒".into());
         }
         for (i, at) in t.barriers.iter().enumerate() {
-            if self.race.barriers[i] > 0. || gap(*at) > BARRIER_RADIUS {
+            if self.race.barriers[i].is_some() || gap(*at) > BARRIER_RADIUS {
                 continue;
             }
-            self.race.barriers[i] = 4.;
+            self.race.barriers[i] = Some(launch(*at, impact::Kind::Barrier));
             // A clip at the edge scrubs much less speed than a central hit.
             let direct = 1. - (gap(*at) / BARRIER_RADIUS).min(1.);
             self.velocity *= 0.87 - 0.45 * direct;
@@ -1665,6 +1673,7 @@ impl Game {
             self.velocity = Vec2::ZERO;
             self.race.chassis = Default::default();
             self.race.open_quiz();
+            self.race.encounter = Some((c, launch(c.at, impact::Kind::Counselor)));
             self.say("撞到辅导员  /  请配合参加年级周会".into());
             return;
         }
@@ -1699,7 +1708,9 @@ pub(crate) fn hud(g: &Game, font: &Font) {
     let k = l.k;
     let m = |x: f32| x * k;
     let speed = g.velocity.length() * 3.6;
-    if let Some(q) = &r.quiz {
+    if let Some(q) = &r.quiz
+        && r.encounter.is_none()
+    {
         return meeting::draw(&u, q, r.clock);
     }
     if r.finished() {
@@ -2155,16 +2166,11 @@ impl Game {
             gate_arch(s, gate, i == 0, hot, self.time);
         }
         fences(s, t);
-        for (i, cone) in r.cones.iter().enumerate() {
-            let at = if cone.knocked > 0. {
-                cone.at + (t.cones[i] - cone.at).perp() * 0.9 + pt(1.4, 0.6)
-            } else {
-                cone.at
-            };
-            cone_at(s, at);
+        for (&at, &flight) in t.cones.iter().zip(&r.cones) {
+            impact::prop(s, at, flight, cone_at);
         }
-        for at in t.barriers {
-            barrier(s, *at);
+        for (&at, &flight) in t.barriers.iter().zip(&r.barriers) {
+            impact::prop(s, at, flight, barrier);
         }
         for walker in &r.walkers {
             let p = walker.pos();
@@ -2188,7 +2194,9 @@ impl Game {
             float_sign(s, at, d, turn, self.time, i as f32);
         }
         if let Some(c) = r.counselor {
-            counselor_at(s, c, self.time);
+            impact::counselor(s, c, None, self.p);
+        } else if let Some((c, flight)) = r.encounter {
+            impact::counselor(s, c, Some(flight), self.p);
         }
     }
 }
@@ -2216,32 +2224,6 @@ fn float_sign(s: &mut Scene, at: Vec2, d: Vec2, turn: f32, time: f32, phase: f32
         s.rod(vec3(x0, 0.48, 0.12), tip, 0.11, 0.11, 0xffd471, 5);
         s.rod(vec3(x0, -0.48, 0.12), tip, 0.11, 0.11, 0xffd471, 5);
     }
-    s.origin = Vec3::ZERO;
-    s.yaw = 0.;
-}
-
-/// The counsellor: white shirt, red armband, a stack of forms in one hand.
-fn counselor_at(s: &mut Scene, c: Counselor, time: f32) {
-    let base = traversal::vehicle_ground(c.at);
-    s.origin = xyz(c.at, base);
-    s.yaw = c.face;
-    let bob = (time * 1.6 + c.sway).sin() * 0.03;
-    for side in [-1., 1.] {
-        s.cube(side * 0.12, 0.42, 0., 0.17, 0.84, 0.2, 0x1f2a36);
-        s.cube(side * 0.12, 0.12, 0., 0.18, 0.24, 0.26, 0x141d26);
-    }
-    s.cube(0., 0.92 + bob, 0., 0.46, 0.66, 0.28, 0xf0f4f7);
-    s.cube(0., 0.92 + bob, 0.15, 0.2, 0.5, 0.05, 0xd9e2e8);
-    // Armband on the left sleeve.
-    s.cube(-0.3, 1.02, 0., 0.12, 0.14, 0.16, 0xc0392b);
-    s.cube(0.3, 0.86, 0., 0.11, 0.46, 0.15, 0xf0f4f7);
-    // Folder held up, the grade meeting paperwork.
-    s.cube(0.34, 0.62, 0.16, 0.3, 0.38, 0.05, 0xc9d6e0);
-    s.cube(0.34, 0.62, 0.19, 0.24, 0.3, 0.02, 0x8fa7b8);
-    s.cube(0., 1.3 + bob, 0.01, 0.2, 0.1, 0.2, 0xd8b598);
-    s.ball(vec3(0., 1.44 + bob, 0.), vec3(0.15, 0.16, 0.15), 0xd8b598);
-    s.cube(0., 1.53 + bob, 0., 0.28, 0.1, 0.28, 0x232d36);
-    s.cube(0., 1.58 + bob, -0.02, 0.2, 0.05, 0.18, 0x1b242c);
     s.origin = Vec3::ZERO;
     s.yaw = 0.;
 }
@@ -2667,9 +2649,15 @@ mod tests {
         g.p.x += 3.;
         assert!(g.race_hazard().is_none());
         g.p.x -= 3.;
-        g.race.barriers[0] = 3.;
+        g.race.barriers[0] = Some(impact::Flight::launch(
+            track(0).barriers[0],
+            g.p,
+            g.velocity,
+            22.,
+            impact::Kind::Barrier,
+        ));
         assert!(g.race_hazard().is_none());
-        g.race.barriers[0] = 0.;
+        g.race.barriers[0] = None;
         g.velocity = -g.velocity;
         assert!(g.race_hazard().is_none());
         g.velocity = pt(0., -9.);

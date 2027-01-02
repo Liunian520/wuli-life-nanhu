@@ -103,6 +103,11 @@ impl Scene {
 mod apparel;
 pub(crate) mod gait;
 mod portrait;
+
+/// Reuse the campus faculty portrait, including glasses, hair and blinking.
+pub(crate) fn counselor_head(s: &mut Scene, skin: u32, near: bool, blink: f32) {
+    portrait::head(s, Some(Walker::Teacher(5)), skin, near, None, false, blink);
+}
 mod student;
 pub use portrait::Walker;
 enum View {

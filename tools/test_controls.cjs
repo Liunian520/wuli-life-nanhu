@@ -3,7 +3,15 @@ const { readFileSync } = require('node:fs');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 require('./test_webgl_buffers.cjs');
-const {position, viewport, movement, raidState, resultState, sampleScale} = require('../web/touch.js');
+const {position, viewport, movement, raceSteering, raidState, resultState, sampleScale} = require('../web/touch.js');
+assert.equal(raceSteering(4,40).axis,0);
+assert.equal(raceSteering(-140,40).axis,-1000);
+assert.equal(raceSteering(240,40).x,40);
+assert(raceSteering(18,40).axis > 0 && raceSteering(18,40).axis < 450);
+for (let x=0;x<=55;x++) {
+  assert.equal(raceSteering(x,40).axis + raceSteering(-x,40).axis, 0);
+  assert(raceSteering(x+1,40).axis >= raceSteering(x,40).axis);
+}
 const rect = {top:8, left:12, right:402};
 assert.deepEqual(position(72,108,rect,false), {x:60,y:100});
 assert.deepEqual(position(302,68,rect,true), {x:60,y:100});

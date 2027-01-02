@@ -29,6 +29,14 @@
     return {keys, x:x * scale, y:y * scale};
   }
 
+  // A centred horizontal axis, independent of vertical thumb drift. Moving
+  // outside the ring saturates steering without losing the captured pointer.
+  function raceSteering(dx, travel) {
+    const x = Math.max(-1, Math.min(1, dx / Math.max(1, travel)));
+    const amount = Math.max(0, (Math.abs(x) - .11) / .89);
+    return {x:x * travel, axis:Math.round(1000 * Math.sign(x) * amount * (.58 + .42 * amount)) || 0};
+  }
+
   // Result flags are shared with the Rust ending screens. Negative values
   // identify menus and queries, never a result (even with bit 8 set).
   function resultState(flags) {
@@ -51,12 +59,14 @@
   }
 
   if (typeof document === 'undefined') {
-    module.exports = {position, viewport, movement, raidState, resultState, sampleScale};
+    module.exports = {position, viewport, movement, raceSteering, raidState, resultState, sampleScale};
     return;
   }
 
   const byId = id => document.getElementById(id);
   const stage = byId('stage'), canvas = byId('glcanvas'), pad = byId('pad');
+  const raceStick = byId('race-stick');
+  let raceAxis = 0;
   const stick = byId('stick'), more = byId('more'), extras = byId('extras');
   const guide = byId('guide'), portrait = matchMedia('(orientation: portrait)');
   const pointers = new Map(), held = new Set();
@@ -190,6 +200,12 @@
     if (type === 'down') wasm_exports.mouse_down(x, y, 0);
     if (type === 'up') wasm_exports.mouse_up(x, y, 0);
   }
+  function turn(e) {
+    const center = raceStick.offsetWidth / 2;
+    const thumb = raceSteering(point(e, raceStick).x - center, center * .61);
+    raceAxis = thumb.axis;
+    raceStick.firstElementChild.style.transform = 'translateX(' + thumb.x + 'px)';
+  }
   function steer(e, p) {
     const at = point(e, stick);
     const center = stick.offsetWidth / 2;
@@ -207,6 +223,10 @@
       // A touch cancellation must release the button without committing a
       // planning drag at the last sampled map position.
       menuPointer('up', mode === 7 && !confirmed ? {x:-32, y:-32} : p);
+    }
+    if (p.kind === 'turn') {
+      raceAxis = 0;
+      raceStick.firstElementChild.style.transform = '';
     }
     if (p.kind === 'stick') stick.firstElementChild.style.transform = '';
     p.el.classList.remove('active');
@@ -272,13 +292,13 @@
     if (!enabled && e.pointerType === 'touch') enable();
     if (!enabled || mode < 1 || e.button !== 0 || !guide.hidden) return;
     const button = e.target.closest('button');
-    const el = button || e.target.closest('#stick, #glcanvas');
+    const el = button || e.target.closest('#race-stick, #stick, #glcanvas');
     if (!el || button?.disabled || (button && !button.dataset.code && !button.dataset.raid)) return;
     e.preventDefault();
     canvas.focus({preventScroll:true});
     if (el === canvas && pad.classList.contains('ended')) return;
     if (el === canvas && (!extras.hidden || !spells.hidden)) return showExtras(false);
-    const kind = el.id === 'fire' ? 'fire' : button ? 'key' : el === stick ? 'stick' : mode === 1 ? 'look' : 'menu';
+    const kind = el.id === 'fire' ? 'fire' : button ? 'key' : el === raceStick ? 'turn' : el === stick ? 'stick' : mode === 1 ? 'look' : 'menu';
     const same = [...pointers.values()].filter(p => p.el === el);
     const planning = mode === 7 && el === canvas && kind === 'menu';
     if (same.length >= (kind === 'look' || planning ? 2 : 1)) return;
@@ -309,6 +329,9 @@
     } else if (kind === 'menu') {
       unlockSound();
       menuPointer('down', p);
+    } else if (kind === 'turn') {
+      el.classList.add('active');
+      turn(e);
     } else if (kind === 'stick') {
       el.classList.add('active');
       steer(e, p);
@@ -322,6 +345,7 @@
   function move(e) {
     const p = pointers.get(e.pointerId);
     if (!p) return;
+    if (p.kind === 'turn') return turn(e);
     if (p.kind === 'stick') return steer(e, p);
     if (p.kind === 'key') return;
     const at = point(e);
@@ -413,8 +437,11 @@
     state(flags) {
       // Never release the throttle between lights-out and the running lap.
       // Drop all held pedals before a quiz, finish, or return to walking.
-      if (flags <= -20 && flags >= -25) {
-        const phase = ['', 'grid', 'run', 'brief', 'quiz', 'finish'][-20 - flags];
+      // Read-only steering query. No key events, camera input or HUD mutations.
+      if (flags === -26) return enabled && mode === 1 &&
+        (pad.dataset.race === 'grid' || pad.dataset.race === 'run') ? raceAxis : 0;
+      if ((flags <= -20 && flags >= -25) || flags === -27) {
+        const phase = flags === -27 ? 'impact' : ['', 'grid', 'run', 'brief', 'quiz', 'finish'][-20 - flags];
         if (phase !== (pad.dataset.race || '')) {
           const old = pad.dataset.race;
           if (phase) pad.dataset.race = phase;

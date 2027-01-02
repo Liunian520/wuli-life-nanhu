@@ -90,13 +90,49 @@ async function testRace(browser,origin,width,height,touch) {
       };
       const cdp=await ctx.newCDPSession(page);
       const dispatch=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+      const knob=page.locator('#race-stick');
+      const rect=await knob.boundingBox();
+      assert(rect && rect.width >= 98 && Math.abs(rect.width-rect.height)<2);
+      const turn=(x,y=0)=>({id:2,x:rect.x+rect.width*(.5+(width<height?-y:x)),
+        y:rect.y+rect.height*(.5+(width<height?x:y))});
+      const axis=()=>page.evaluate(()=>window.nanhuTouch.state(-26));
+      const w=await centre('KeyW',1);
+      await dispatch('touchStart',w);await dispatch('touchStart',w,turn(0));
       await phase('run');
-      for(const c of ['Escape','KeyF','KeyR','Backspace','KeyS','Space','KeyA','KeyD','KeyW','ShiftLeft'])await centre(c,1);
-      const w=await centre('KeyW',1),a=await centre('KeyA',2);
-      await dispatch('touchStart',w);await wait(680);await dispatch('touchStart',w,a);await wait(290);
+      for(const c of ['Escape','KeyF','KeyR','Backspace','KeyS','Space','KeyW','ShiftLeft'])await centre(c,1);
       assert.equal(await page.locator('#race-pad .active').count(),2);
-      await shot('drive');await dispatch('touchEnd');await wait(170);
+      await dispatch('touchMove',w,turn(-.32));await wait(100);
+      assert.equal(await axis(),-1000);
+      await dispatch('touchMove',w,turn(0));await wait(90);
+      assert.equal(await axis(),0);
+      await dispatch('touchMove',w,turn(.15));await wait(100);
+      const partial=await axis();
+      assert(partial>0 && partial<550);
+      // Keep holding the throttle, even when one thumb strays well outside
+      // the disc. Screen X/Y swap on portrait devices.
+      await dispatch('touchMove',w,turn(.86,-.34));await wait(200);
+      assert.equal(await axis(),1000);
+      assert.equal(await page.locator('#race-pad .active').count(),2);
+      await shot('drive');
+      await dispatch('touchEnd');await wait(170);
+      assert.equal(await axis(),0);
       assert.equal(await page.locator('#race-pad .active').count(),0);
+      await dispatch('touchStart',turn(-.32));await wait(75);
+      await dispatch('touchCancel');await wait(100);
+      assert.equal(await axis(),0);
+      await dispatch('touchStart',turn(.34));await wait(75);
+      await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+      assert.equal(await axis(),0);
+      await dispatch('touchEnd');
+      // Losing focus pauses a live race. Resume before testing reset.
+      await mode('menu');
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await key('Enter');await mode('playing');await phase('run');
+      assert.equal(await axis(),0);
+      await dispatch('touchStart',turn(-.32));await wait(100);
+      assert.equal(await axis(),-1000);
+      await dispatch('touchEnd');await wait(100);
+      assert.equal(await axis(),0);
       await button('KeyF').tap();await wait(450);await shot('recovered');
       await button('KeyR').tap();await phase('grid');
       await button('KeyT').tap();await wait(280);await shot('next-grid');

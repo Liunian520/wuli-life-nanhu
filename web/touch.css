@@ -299,7 +299,27 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #pad[data-race="brief"] .race-answers button:not([data-code="Enter"]),
 #pad[data-race="quiz"] .race-answers [data-code="Enter"] {display:none}
 #race-pad > div {position:absolute;display:flex;gap:clamp(5px,1.4vmin,11px);bottom:calc(4% + var(--bottom))}
-#race-pad .race-wheel {left:calc(3% + var(--left))}
+#race-pad #race-stick {
+  left:4%; bottom:6%;
+  width:clamp(104px,32vmin,158px); aspect-ratio:1; box-sizing:border-box;
+  pointer-events:auto; touch-action:none; -webkit-tap-highlight-color:transparent;
+  align-items:center; justify-content:center; border-radius:50%; border:2px solid #d7fff3a3;
+  background:linear-gradient(#bff5ff45,#bff5ff45) center / 75% 2px no-repeat,
+    radial-gradient(circle,#0c213882 49%,#0b213cb8 51%);
+  box-shadow:inset 0 0 0 4px #13344966,0 3px 12px #0003;
+}
+#race-stick::before,#race-stick::after {
+  content:"";position:absolute;width:8%;height:8%;border:solid #edfffd;
+  border-width:0 2px 2px 0;left:9%;transform:rotate(135deg);pointer-events:none;
+}
+#race-stick::after {left:auto;right:9%;transform:rotate(-45deg)}
+#race-stick .race-grip {
+  width:39%;aspect-ratio:1;border-radius:50%;box-sizing:border-box;pointer-events:none;
+  z-index:1;border:2px solid #f5fffe;background:radial-gradient(circle at 47% 35%,#ecffff,#80bdbf);
+  box-shadow:inset 0 -4px 4px #05687350,0 2px 6px #001322a1;
+}
+#race-stick.active .race-grip {background:radial-gradient(circle at 45% 28%,#ffeca9,#ffb441);border-color:#fff6dc}
+#race-stick:not(.active) .race-grip {transition:transform 85ms ease-out}
 #race-pad .race-pedals {right:calc(3% + var(--right));display:grid;grid-template-columns:repeat(2,1fr)}
 #race-pad .race-tools, #race-pad .race-answers {left:50%;transform:translateX(-50%)}
 #race-pad .race-tools {top:calc(20% + var(--top));bottom:auto}
@@ -312,14 +332,13 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 }
 #race-pad button {border-radius:13px;font-size:clamp(12px,3vmin,16px);padding:3px 9px;background:#0b2039bd}
 #race-pad .race-drive button {width:clamp(50px,15vmin,85px);height:clamp(41px,12.8vmin,68px)}
-#race-pad .race-wheel button {height:clamp(56px,18vmin,92px);font-size:20px}
 #race-pad .race-pedals [data-code="KeyW"] {background:#116959e6;border-color:#77ffda}
 #race-pad .race-pedals [data-code="ShiftLeft"] {color:#ffd775}
 
 #pad #race-pad button.active {background:#ffd171;color:#081e34;transform:scale(.96)}
 
 /* Keep the performance meter clear of both the course and the pedals. */
-#stage:has(#pad:is([data-race="grid"],[data-race="run"])[data-mode="1"]) #fps {top:45%}
+#stage:has(#pad:is([data-race="grid"],[data-race="run"],[data-race="impact"])[data-mode="1"]) #fps {top:45%}
 
 /* Same stage fractions as race/meeting.rs, also after forced rotation.
    The canvas draws the labels, the actual buttons cover the full rows. */
