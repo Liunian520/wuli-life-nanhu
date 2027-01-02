@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn race_damage_flashes_like_daily_only_when_health_drops() {
+    let mut daily = Game::default();
+    daily.lose_health(1.);
+    assert!(daily.damage_flash > 0.);
+
+    let mut g = Game::default();
+    g.start_circuit(0);
+    g.race.phase = Phase::Running;
+    g.hurt_driver(14.);
+    assert_eq!(g.damage_flash, 0.);
+    g.hurt_driver(30.);
+    assert_eq!(g.damage_flash, daily.damage_flash);
+    assert_eq!(g.health, 61.);
+
+    // Repeated physics probes may only refresh the flash on additional loss.
+    g.damage_flash *= 0.5;
+    g.hurt_driver(29.);
+    assert_eq!(g.damage_flash, daily.damage_flash * 0.5);
+    g.hurt_driver(32.);
+    assert_eq!(g.damage_flash, daily.damage_flash);
+    assert_eq!(g.health, 54.);
+    g.stop_race();
+    assert_eq!(g.damage_flash, 0.);
+}
+
+#[test]
 fn race_crash_freezes_the_attempt_without_finishing_or_healing_on_reset() {
     let scene = Scene::stage();
     for index in 0..COURSES {
@@ -8,6 +34,7 @@ fn race_crash_freezes_the_attempt_without_finishing_or_healing_on_reset() {
         g.start_circuit(index);
         g.hurt_driver(NITRO_TOP);
         assert_eq!(g.health, 100., "grid is protected");
+        assert_eq!(g.damage_flash, 0.);
         g.race.phase = Phase::Running;
         g.race.clock = 131.;
         g.race.lap = LAPS;
@@ -16,6 +43,7 @@ fn race_crash_freezes_the_attempt_without_finishing_or_healing_on_reset() {
         g.velocity = dir(g.face) * NITRO_TOP;
         g.hurt_driver(NITRO_TOP);
         assert!(g.race.ended() && !g.race.finished());
+        assert!(!g.event_active());
         assert_eq!(g.toast, "马房山车神的来时路");
         assert_eq!((g.health, g.race.boost, g.velocity), (0., 0., Vec2::ZERO));
         let gate = &track(index).gates[0];
@@ -28,6 +56,7 @@ fn race_crash_freezes_the_attempt_without_finishing_or_healing_on_reset() {
         g.race.restart_on(index, 3);
         g.place_on_grid();
         assert_eq!(g.race.phase(), Phase::Countdown);
+        assert_eq!(g.damage_flash, 0.);
         assert_eq!((g.health, g.race.hurt_timer, g.race.clock), (100., 0., 0.));
         g.race.phase = Phase::Running;
         g.hurt_driver(NITRO_TOP);
@@ -51,6 +80,7 @@ fn race_crash_first_contact_does_not_depend_on_barrier_penetration() {
         g.p = old + g.velocity * dt;
         g.race_step(dt, old, &scene);
         assert!(g.health < 100.);
+        assert!(g.damage_flash > 0.);
         assert_eq!(g.health, *remaining.get_or_insert(g.health));
     }
 }
@@ -74,6 +104,7 @@ fn race_crash_movable_barrier_can_end_a_run_but_a_clip_or_cone_cannot() {
         assert!(g.race.penalty > 0.);
         assert_eq!(g.race.ended(), fatal);
         assert_eq!(g.health, if fatal { 0. } else { 5. });
+        assert_eq!(g.damage_flash > 0., fatal);
     }
 }
 
@@ -88,12 +119,14 @@ fn race_crash_uses_closing_speed_and_keeps_damage_through_recovery() {
         g.velocity = velocity;
         g.clamp_track();
         assert_eq!(g.health, 100.);
+        assert_eq!(g.damage_flash, 0.);
     }
     g.p = rail;
     g.velocity = pt(0., 30.);
     g.clamp_track();
     let after = g.health;
     assert!(after > 0. && after < 100.);
+    assert!(g.damage_flash > 0.);
     g.p = rail;
     g.velocity = pt(0., 30.);
     g.clamp_track();
@@ -129,6 +162,7 @@ fn race_crash_into_a_solid_consumes_one_hit_at_all_frame_rates() {
         g.advance_car(dt, &scene, 1., 0., false);
         let after = g.health;
         assert!((45. ..75.).contains(&after), "{fps} Hz: {after}");
+        assert!(g.damage_flash > 0.);
         for _ in 0..fps {
             g.advance_car(dt, &scene, 1., 0., false);
         }

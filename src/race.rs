@@ -1261,6 +1261,7 @@ impl Game {
         self.motion.wall_hit = Default::default();
         if self.race.phase == Phase::Countdown {
             self.health = 100.;
+            self.damage_flash = 0.;
         }
         self.pursuit = None;
         self.thrown = None;
@@ -1273,6 +1274,7 @@ impl Game {
         // Race injuries must never trigger a second accident on foot in Daily.
         self.motion.wall_hit = Default::default();
         self.health = 100.;
+        self.damage_flash = 0.;
         self.driving = false;
         self.bike = false;
         self.velocity = Vec2::ZERO;
@@ -1637,7 +1639,7 @@ impl Game {
         self.race.hit_loss = loss;
         self.race.break_streak();
         self.race.boost = 0.;
-        self.health = (self.health - (loss - prior)).max(0.);
+        self.deduct_health(loss - prior);
         if self.health <= 0. {
             self.race.phase = Phase::Crashed;
             self.velocity = Vec2::ZERO;

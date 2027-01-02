@@ -755,6 +755,8 @@ impl Game {
         self.begin_vehicle_action(kind, entering);
     }
     fn tick(&mut self, dt: f32, scene: &Scene, input: &controls::Controls) {
+        // Fade once per frame, before racing can return or run multiple physics steps.
+        self.damage_flash = (self.damage_flash - dt).max(0.);
         if self.race.active {
             self.tick_race(dt, scene, input);
             return;
@@ -790,7 +792,6 @@ impl Game {
             self.raid.step_result(dt);
             return;
         }
-        self.damage_flash = (self.damage_flash - dt).max(0.);
         self.combat_fx.step(dt);
         if self.step_ending(dt, crate::controls::command_pressed(KeyCode::Enter)) {
             return;
