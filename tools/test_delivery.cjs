@@ -129,6 +129,17 @@ async function test() {
     // drawing the depot. A corrupt download must be retried before this step.
     const selectGuns = async () => {
       await at('depot');
+      await page.locator('#raid-load').waitFor({state:'hidden'});
+      // Both tabs report "depot". Verify a real purchase before switching.
+      assert.equal(await page.locator('#pad').getAttribute('data-mode'), '5');
+      const bank = () => page.evaluate(() => localStorage.getItem('nanhu.extraction.v3'));
+      const before = await bank();
+      await tap(939,256,true);
+      const balance = before ? Number(before.split(' ')[1]) : 3000;
+      await page.waitForFunction(expected => {
+        const saved = localStorage.getItem('nanhu.extraction.v3');
+        return saved && Number(saved.split(' ')[1]) === expected;
+      }, balance - 120, {timeout:5000});
       await tap(390,106,true);
       await at('depot');
     };

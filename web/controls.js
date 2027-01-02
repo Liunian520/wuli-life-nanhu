@@ -315,6 +315,9 @@
           bytes = null;
           if (waiting) {
             document.getElementById('raid-load').hidden = true;
+            // Loading disables touch. Returning to the same menu does not
+            // send another Rust mode change, so restore its current input.
+            touch?.mode(mode);
             screen.focus({preventScroll:true});
           }
           return len;
