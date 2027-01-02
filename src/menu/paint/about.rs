@@ -100,7 +100,7 @@ impl Menu {
         l.outside_arrow(222., 417., c(BLUE));
         l.text(font, "Blueberry", 30., 473., 24., WHITE);
         l.chen(font, 30., 519.);
-        for (i, role) in ["总负责人", "图书馆攻防", "项目反馈策划"]
+        for (i, role) in ["总负责人", "图书馆攻防", "武理飞车 创始人"]
             .iter()
             .enumerate()
         {

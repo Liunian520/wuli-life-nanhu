@@ -1418,7 +1418,12 @@ impl Raid {
                 .blade_pose()
                 .map_or(group.weapon, |b| crate::armory::KNIVES[usize::from(b.kind)]);
             ui.center(name, 115., bottom + 31., 17., overlay::PAPER, 165.);
-            ui.center("Tab  切换武器", 115., bottom + 57., 14., MINT, 165.);
+            let hint = if self.major_selected() {
+                "专业普攻 · 无限"
+            } else {
+                "Tab  切换武器"
+            };
+            ui.center(hint, 115., bottom + 57., 14., MINT, 165.);
         }
         let (left, count) = self.remaining_crates();
         let hint = match self.player_vehicle {

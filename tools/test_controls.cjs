@@ -176,7 +176,7 @@ window.open=(...args)=>destinations.push(args);
 env.nanhu_open_about(0);
 env.nanhu_touch(-7);
 assert.equal(canvas.dataset.menuPage,'about');
-assert.match(canvas['aria-description'],/流年酱.*Blueberry.*陈.*3510858636/);
+assert.match(canvas['aria-description'],/流年酱.*Blueberry.*陈.*（武理飞车 创始人）.*3510858636/);
 env.nanhu_open_about(0);
 env.nanhu_open_about(1);
 env.nanhu_open_about(2);

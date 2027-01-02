@@ -420,6 +420,11 @@ fn draw_bike_rider(
 }
 
 pub(crate) fn draw_traffic(s: &mut Scene, g: &Game, focus: Vec2, eye: Vec2, clearance: f32) {
+    // The race owns the entire track. Other modes can borrow a parked bike
+    // even if ordinary moving traffic is disabled.
+    if g.race.active {
+        return;
+    }
     parking::parked(s, g, focus);
     if !g.campus_npcs() {
         return;
@@ -1153,7 +1158,8 @@ impl Game {
         }
     }
     pub fn nearby(&self) -> Option<Service> {
-        if self.bird
+        if self.race.active
+            || self.bird
             || self.event_active()
             || self.wildlife.watching
             || self.motion.climbing()

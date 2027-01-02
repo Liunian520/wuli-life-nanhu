@@ -3596,6 +3596,11 @@ impl Raid {
     }
 
     fn handle_empty_firearm(&mut self, empty_kind: FirearmKind) {
+        if self.frog_kit.is_some() {
+            self.select_sortie_weapon(Some(extraction::MAJOR_SLOT), false);
+            self.tell("弹药耗尽 · 已切回专业普攻（无限）");
+            return;
+        }
         if self.field_weapons() {
             self.select_sortie_weapon(None, true);
             return;
@@ -5679,7 +5684,11 @@ impl Raid {
             self.damage_typed(375. * crit_mult, 2.2 * crit_mult, DamageType::Magic, crit);
             self.spawn_stagger_shatter();
         }
-        if input.fire && self.frog_kit.is_none() {
+        // The draw delay prevents the final round from also casting a shot
+        // on the same tick. Holding fire resumes the original major attack.
+        if input.fire
+            && (self.frog_kit.is_none() || (self.major_selected() && self.firearm_cd <= 0.))
+        {
             if let Some(fk) = self.equipped_firearm {
                 if self.firearm_cd <= 0. {
                     self.fire_firearm(fk);

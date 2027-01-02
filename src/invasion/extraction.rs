@@ -59,6 +59,10 @@ const GUARD_REACH: f32 = 4.;
 const CLEAR_REACH: f32 = 10.;
 const DURATION: f32 = 480.;
 const WEAPONS: [FirearmKind; 2] = [FirearmKind::Smg, FirearmKind::SniperRifle];
+// Both unarmed slots have no firearm. Only the borrowed invasion loadout
+// can use the major attack, so the saved library slots stay 0, 1 and 2.
+const BLADE_SLOT: usize = WEAPONS.len();
+pub(super) const MAJOR_SLOT: usize = BLADE_SLOT + 1;
 const SUPPLIES: [Vec2; 5] = [
     Vec2::new(-10., -145.),
     Vec2::new(19., -115.),
@@ -91,7 +95,8 @@ pub(super) struct Sortie {
     blade_staggers: Vec<(u32, f32)>,
     // The live slot uses Raid::firearm_cd. Holstered slots, including the
     // blade, finish their own recovery while a different weapon is in hand.
-    stowed_cd: [f32; WEAPONS.len() + 1],
+    stowed_cd: [f32; MAJOR_SLOT + 1],
+    major_selected: bool,
     impact: Option<Impact>,
     running: f32,
     remaining: f32,
@@ -116,7 +121,8 @@ impl Sortie {
             kit: Default::default(),
             blade: Default::default(),
             blade_staggers: Vec::new(),
-            stowed_cd: [0.; WEAPONS.len() + 1],
+            stowed_cd: [0.; MAJOR_SLOT + 1],
+            major_selected: false,
             impact: None,
             running: 0.,
             remaining: DURATION,
@@ -381,7 +387,7 @@ impl Raid {
             slot
         };
         let Some(slot) = next else { return };
-        if slot > WEAPONS.len() {
+        if slot > MAJOR_SLOT || (slot == MAJOR_SLOT && self.frog_kit.is_none()) {
             return;
         }
         let next = WEAPONS.get(slot).copied();
@@ -401,17 +407,18 @@ impl Raid {
                 return;
             }
         }
-        if self.equipped_firearm == next {
+        let old = self.sortie_slot();
+        if old == slot {
             return;
         }
-        let old = self.sortie_slot();
         let old_cd = self.firearm_cd;
         let run = self.rack_mut().unwrap();
         run.stowed_cd[old] = old_cd;
-        let draw = if next.is_none() { 0.21 } else { 0.17 };
+        let draw = if slot == BLADE_SLOT { 0.21 } else { 0.17 };
         let new_cd = std::mem::take(&mut run.stowed_cd[slot]).max(draw);
         run.blade = Default::default();
-        if next.is_none() {
+        run.major_selected = slot == MAJOR_SLOT;
+        if slot == BLADE_SLOT {
             run.blade.draw(run.kit.blade);
         }
         self.firearm_cd = new_cd;
@@ -429,14 +436,27 @@ impl Raid {
         self.clear_ads();
         self.magazine.cancel();
     }
+    pub(super) fn major_selected(&self) -> bool {
+        self.frog_kit.as_ref().is_some_and(|kit| kit.major_selected)
+    }
     fn sortie_slot(&self) -> usize {
+        if self.major_selected() {
+            return MAJOR_SLOT;
+        }
         WEAPONS
             .iter()
             .position(|&k| Some(k) == self.equipped_firearm)
-            .unwrap_or(WEAPONS.len())
+            .unwrap_or(BLADE_SLOT)
     }
     fn next_sortie_slot(&self, dir: i32) -> Option<usize> {
-        let slots = WEAPONS.len() + 1;
+        // Keep the familiar three-slot cycle while loaded. After depletion
+        // the player can return from a manually drawn knife even with no ammo.
+        let include_major = self.major_selected()
+            || (self.frog_kit.is_some()
+                && WEAPONS
+                    .iter()
+                    .any(|k| self.unlocked[k.index()] && self.ammo[k.index()] == 0));
+        let slots = MAJOR_SLOT + usize::from(include_major);
         let old = self.sortie_slot();
         let step = if dir > 0 { 1 } else { slots - 1 };
         (1..slots).map(|n| (old + n * step) % slots).find(|&i| {

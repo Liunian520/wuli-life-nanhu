@@ -339,6 +339,7 @@ impl Game {
     ) -> bool {
         let velocity = (vehicle.p - old) / dt;
         if self.sightseeing()
+            || !self.campus_npcs()
             || vehicle.p.distance_squared(self.p) > 79. * 79.
             || velocity.length_squared() < IMPACT_SPEED * IMPACT_SPEED
         {

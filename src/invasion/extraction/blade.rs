@@ -86,11 +86,11 @@ impl Raid {
         r
     }
     pub(crate) fn blade_active(&self) -> bool {
-        self.field_weapons() && self.equipped_firearm.is_none()
+        self.field_weapons() && self.equipped_firearm.is_none() && !self.major_selected()
     }
 
     pub(in crate::invasion) fn blade_pose(&self) -> Option<Pose> {
-        if self.equipped_firearm.is_some() {
+        if !self.blade_active() {
             return None;
         }
         let run = self.rack()?;

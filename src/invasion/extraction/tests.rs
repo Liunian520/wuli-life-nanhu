@@ -1186,17 +1186,33 @@ fn boss_loan_is_the_guard_loadout_without_library_costs_or_legacy_crates() {
 }
 
 #[test]
-fn boss_empty_guns_leave_the_knife_and_station_restores_only_the_loan() {
+fn boss_empty_guns_leave_major_attack_and_station_restores_only_the_loan() {
     let mut g = Game::default();
     g.start_invasion(0);
     let r = &mut g.raid;
     r.time = INTRO + 1.;
     r.ammo.fill(0);
     r.handle_empty_firearm(WEAPONS[0]);
-    assert!(r.blade_active());
+    assert!(r.equipped_firearm.is_none() && !r.blade_active() && r.blade_pose().is_none());
+    r.step(
+        0.02,
+        Input {
+            cast: Some(2),
+            ..Default::default()
+        },
+    );
+    assert!(r.blade_active() && r.blade_pose().is_some());
+    let cycle = Input {
+        cycle_weapon: true,
+        cycle_dir: 1,
+        ..Default::default()
+    };
+    r.step(0.02, cycle);
+    assert!(r.equipped_firearm.is_none() && !r.blade_active());
     r.player = AMMO_STATIONS[0];
     r.player_h = ground(r.player);
     r.step_firearms(0.01, 60);
+    assert!(r.equipped_firearm.is_none() && !r.blade_active());
     assert!(r.ammo[WEAPONS[0].index()] > 0);
     assert_eq!(r.ammo.iter().filter(|&&n| n > 0).count(), 2);
     r.step(
@@ -1208,4 +1224,99 @@ fn boss_empty_guns_leave_the_knife_and_station_restores_only_the_loan() {
         },
     );
     assert_eq!(r.equipped_firearm, Some(WEAPONS[0]));
+}
+
+#[test]
+fn boss_last_round_returns_to_repeatable_major_fire_without_spending_other_gun() {
+    for slot in 0..2 {
+        let mut g = Game::default();
+        g.start_invasion(3);
+        let r = &mut g.raid;
+        r.time = INTRO + 1.;
+        r.select_sortie_weapon(Some(slot), false);
+        let k = WEAPONS[slot];
+        assert_eq!(r.equipped_firearm, Some(k));
+        let other = WEAPONS[1 - slot];
+        let reserve = r.ammo[other.index()];
+        assert!(reserve > 0);
+        r.ammo[k.index()] = 1;
+        r.firearm_cd = 0.;
+        r.ads_toggled = true;
+        r.ads = 1.;
+        let held = Input {
+            fire: true,
+            ..Default::default()
+        };
+        r.step(0.016, held);
+        assert_eq!(r.ammo[k.index()], 0);
+        assert_eq!(
+            r.charge, 0.,
+            "the last bullet must not also cast a major shot"
+        );
+        for _ in 0..75 {
+            if !r.cycling_bolt() {
+                break;
+            }
+            r.step(0.016, held);
+        }
+        assert!(r.equipped_firearm.is_none() && !r.blade_active());
+        assert!(!r.ads_toggled && !r.magazine.reloading() && r.blade_pose().is_none());
+        let mut casts = 0;
+        for _ in 0..90 {
+            let before = r.shot;
+            r.step(0.016, held);
+            if r.shot > before {
+                casts += 1;
+            }
+        }
+        assert!(casts >= 2 && r.charge > 0.);
+        assert_eq!(r.ammo[other.index()], reserve);
+        assert_eq!(r.ammo[k.index()], 0);
+        r.step(
+            0.016,
+            Input {
+                cast: Some(2),
+                ..Default::default()
+            },
+        );
+        assert!(r.blade_active());
+        r.step(
+            0.016,
+            Input {
+                cast: Some(1 - slot),
+                ..Default::default()
+            },
+        );
+        assert_eq!(r.equipped_firearm, Some(other));
+    }
+}
+
+#[test]
+fn boss_empty_magazine_still_reloads_if_reserve_remains() {
+    let mut g = Game::default();
+    g.start_invasion(0);
+    let r = &mut g.raid;
+    r.time = INTRO + 1.;
+    let k = WEAPONS[0];
+    for _ in 1..r.round_counts(k).0 {
+        r.magazine.spent(k);
+    }
+    r.ammo[k.index()] = 3;
+    r.step(
+        0.016,
+        Input {
+            fire: true,
+            ..Default::default()
+        },
+    );
+    assert!(r.magazine.reloading());
+    assert_eq!(r.equipped_firearm, Some(k));
+    for _ in 0..250 {
+        r.step(0.016, Input::default());
+        if !r.magazine.reloading() {
+            break;
+        }
+    }
+    assert_eq!(r.equipped_firearm, Some(k));
+    assert_eq!(r.round_counts(k), (2, 0));
 }

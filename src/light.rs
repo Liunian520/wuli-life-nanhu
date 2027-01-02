@@ -601,7 +601,7 @@ impl Light {
         let dynamic_shadows = !g.bird && !g.lite;
         // Rain on level paths shares the lake reflection and its single
         // half-resolution draw. Lite and thermal views skip it entirely.
-        let wakes = if g.bird || g.lite || full_thermal {
+        let wakes = if g.bird || g.lite || full_thermal || !g.campus_npcs() {
             None
         } else {
             g.wildlife.water_view(origin, g.time)

@@ -835,7 +835,7 @@
           const page = flags === -1 ? 'title' : flags === -6 ? 'workshop' : flags === -7 ? 'about' : flags === -8 ? 'depot' : flags === -9 ? 'library' : flags === -12 ? 'notices' : flags === -15 ? 'fitting' : 'panel';
           if (screen.dataset.menuPage !== page) {
             if (page === 'about') {
-              screen.setAttribute('aria-description', '关于项目。流年酱（总负责人，打开 GitHub 主页），Blueberry（图书馆攻防），陈(ง •̀_•́)ง（项目反馈策划）。联系 QQ 3510858636。用上下键选择个人主页、项目地址或返回，回车确认。');
+              screen.setAttribute('aria-description', '关于项目。流年酱（总负责人，打开 GitHub 主页），Blueberry（图书馆攻防），陈(ง •̀_•́)ง（武理飞车 创始人）。联系 QQ 3510858636。用上下键选择个人主页、项目地址或返回，回车确认。');
             } else if (screen.dataset.menuPage === 'about') {
               screen.removeAttribute('aria-description');
             }
@@ -1003,14 +1003,14 @@
         fetch('https://app.liunianai.cn/api/v1/app/bootstrap?channel=stable', {
           headers: {
             'X-App-Package': 'cn.liunianai.wulilife.nanhu',
-            'X-App-Version-Code': '1900',
-            'X-App-Version-Name': '1.9.0',
+            'X-App-Version-Code': '1910',
+            'X-App-Version-Name': '1.9.1',
           },
         }).then(r => r.json()).then(json => {
           const data = json?.ok ? json.data : null;
           if (!data) { resetNotices(); updStatus = 6; return; }
           const u = data.update || {};
-          updVer = String(u.version_name || '1.9.0');
+          updVer = String(u.version_name || '1.9.1');
           updCode = Number(u.version_code || 0) >>> 0;
           updSizeKb = Math.round(Number(u.file_size || 0) / 1024) >>> 0;
           const rawUrl = String(u.download_url || '').trim();
@@ -1018,7 +1018,7 @@
           setNotices(data.announcements);
           updChangelog = String(u.changelog || '').trim();
           updMaintMsg = String(data.maintenance?.message || data.config?.maintenance?.message || '').trim();
-          if ((u.has_update || updCode > 1900) && updVer) {
+          if ((u.has_update || updCode > 1910) && updVer) {
             updStatus = (u.is_forced || data.force_update) ? 4 : 3;
           } else if (data.maintenance?.enabled) {
             updStatus = 5;
@@ -1208,8 +1208,8 @@
         }
         const headers = {
           'X-App-Package':'cn.liunianai.wulilife.nanhu',
-          'X-App-Version-Code':'1900',
-          'X-App-Version-Name':'1.9.0',
+          'X-App-Version-Code':'1910',
+          'X-App-Version-Name':'1.9.1',
           'X-App-Channel':'stable',
           'Accept':'application/json',
           ...request.headers

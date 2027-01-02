@@ -324,7 +324,8 @@ struct Game {
     practice_spot: usize,
     garden_stop: usize,
     pursuit: Option<incident::Pursuit>,
-    crowd: incident::Crowd,
+    // A fresh defense or race never needs a pedestrian simulation.
+    crowd: std::cell::LazyCell<incident::Crowd>,
     thrown: Option<incident::Throw>,
     attack_yaw: f32,
     attack_inset: f32,
@@ -505,10 +506,10 @@ impl Game {
     fn event_active(&self) -> bool {
         self.downed > 0. || self.fell() || self.pursuit.as_ref().is_some_and(|p| p.caught > 0.)
     }
-    // Only the library defense sortie clears the campus. Ordinary raids
-    // and solo extraction still share the roaming population and traffic.
+    // Course crossings, the counselor and the garrison belong to their modes.
+    // The daily crowd, staff, courier and moving traffic share this one gate.
     fn campus_npcs(&self) -> bool {
-        !self.raid.defending()
+        !self.race.active && !self.raid.defending()
     }
 
     fn reset_round(&mut self, trial: bool) {
@@ -2082,7 +2083,7 @@ fn actors_into(s: &mut Scene, g: &Game, cam: &Camera3D) {
     if g.campus_npcs() {
         life::staff(s, cam);
     }
-    if !g.raid.extracting() {
+    if g.campus_npcs() && !g.raid.extracting() {
         #[cfg(local_guest)]
         if let Some(visitor) = &g.guest {
             visitor.draw(s, cam, g.time);
@@ -2375,7 +2376,9 @@ fn map(g: &Game, scene: &Scene, font: &Font) {
     sports::enclosures::map(mid, k);
     campus::wenxi::map(mid, k, false);
     if g.map {
-        life::parking::map(mid, k, false);
+        if !g.race.active {
+            life::parking::map(mid, k, false);
+        }
         let a = mid + pt(-532., 726.) * k;
         draw_line(a.x, a.y, a.x + 100. * k, a.y, 3., c(INK));
         label(font, "100 米", a.x, a.y - 6., 13, c(INK), false);
@@ -3301,7 +3304,7 @@ async fn main() {
             }
         } else if g.race.active {
             // H hides driving instruments, never a blocking question or the result.
-            if !hide || g.race.quiz_active() || g.race.finished() {
+            if !hide || g.race.quiz_active() || g.race.ended() {
                 race::hud(&g, &font);
             }
         } else {

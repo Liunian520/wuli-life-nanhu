@@ -324,10 +324,10 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #race-pad .race-tools, #race-pad .race-answers {left:50%;transform:translateX(-50%)}
 #race-pad .race-tools {top:calc(20% + var(--top));bottom:auto}
 /* Keep race modals clear of the driving toolbar and frame counter. */
-#pad:is([data-race="brief"],[data-race="quiz"],[data-race="finish"]) #race-pad .race-tools {
+#pad:is([data-race="brief"],[data-race="quiz"],[data-race="finish"],[data-race="crash"]) #race-pad .race-tools {
   top:calc(2% + var(--top));
 }
-#stage:has(#pad:is([data-race="brief"],[data-race="quiz"],[data-race="finish"])[data-mode="1"]) #fps {
+#stage:has(#pad:is([data-race="brief"],[data-race="quiz"],[data-race="finish"],[data-race="crash"])[data-mode="1"]) #fps {
   top:calc(3% + var(--top));
 }
 #race-pad button {border-radius:13px;font-size:clamp(12px,3vmin,16px);padding:3px 9px;background:#0b2039bd}

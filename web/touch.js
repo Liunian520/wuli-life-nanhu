@@ -74,7 +74,7 @@
   let enabled = false, mode = -1, state = null, addLook, clearLook, unlockSound;
   let toastTimer, queued = 0, firing = false;
   const skills = byId('skills'), spells = byId('spells');
-  const names = ['专业武装','突击步枪','战术冲锋枪','战术霰弹枪','重型狙击步枪','加特林机枪','榴弹发射器','火箭筒','火焰喷射器'];
+  const names = ['专业普攻','突击步枪','战术冲锋枪','战术霰弹枪','重型狙击步枪','加特林机枪','榴弹发射器','火箭筒','火焰喷射器'];
   let soloItem = null, itemChanged = false;
   function jumpLabel(flags) {
     if (pad.classList.contains('swimming')) return '上浮';
@@ -440,8 +440,9 @@
       // Read-only steering query. No key events, camera input or HUD mutations.
       if (flags === -26) return enabled && mode === 1 &&
         (pad.dataset.race === 'grid' || pad.dataset.race === 'run') ? raceAxis : 0;
-      if ((flags <= -20 && flags >= -25) || flags === -27) {
-        const phase = flags === -27 ? 'impact' : ['', 'grid', 'run', 'brief', 'quiz', 'finish'][-20 - flags];
+      if (flags <= -20 && flags >= -28) {
+        // -26 is the read-only axis query handled above.
+        const phase = ['', 'grid', 'run', 'brief', 'quiz', 'finish', null, 'impact', 'crash'][-20 - flags];
         if (phase !== (pad.dataset.race || '')) {
           const old = pad.dataset.race;
           if (phase) pad.dataset.race = phase;

@@ -568,6 +568,8 @@ mod tests {
             assert_eq!(Game::checkpoint_info(data), Some((1, expected)));
             assert!(g.resume_defense(data));
             assert_eq!(plan(&mut g).relaxed, expected);
+            assert!(!g.campus_npcs());
+            assert!(std::cell::LazyCell::get(&g.crowd).is_none());
             let saved = g.defense_snapshot().unwrap();
             assert_eq!(Game::checkpoint_info(&saved), Some((1, expected)));
         }

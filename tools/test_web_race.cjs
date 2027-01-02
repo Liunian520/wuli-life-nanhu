@@ -135,13 +135,37 @@ async function testRace(browser,origin,width,height,touch) {
       assert.equal(await axis(),0);
       await button('KeyF').tap();await wait(450);await shot('recovered');
       await button('KeyR').tap();await phase('grid');
+      if (width===568) {
+        // On the central straight, deliberately miss the first right-angle
+        // bend at full boost. No save edits or artificial game state.
+        await dispatch('touchStart',w);await phase('run');await wait(1850);
+        const nitro=await centre('ShiftLeft',2);
+        await dispatch('touchStart',w,nitro);
+        await phase('crash');await wait(200);
+        assert.equal(await page.locator('#race-pad .active').count(),0);
+        assert(await knob.isHidden() && await button('KeyF').isHidden());
+        await dispatch('touchEnd');
+        await shot('crash');
+        await button('KeyR').tap();await phase('grid');await shot('new-life');
+      }
       await button('KeyT').tap();await wait(280);await shot('next-grid');
       await button('Backspace').tap();
     }else{
       await key('Numpad3');await phase('run');
       await page.keyboard.down('w');await wait(1560);await key('Shift');await shot('drive');await page.keyboard.up('w');
       await key('f');await shot('recovered');await key('Escape');await mode('menu');
-      await key('Enter');await mode('playing');await key('r');await phase('grid');await key('Backspace');
+      await key('Enter');await mode('playing');await key('r');await phase('grid');
+      await key('1');await phase('run');
+      await page.keyboard.down('w');await wait(5400);await page.keyboard.up('w');
+      await phase('run');await shot('injury');
+      await key('f');await shot('injury-recovered');
+      // A hidden dashboard must not hide the fatal result. Recovery cannot
+      // turn a failed attempt back into a live one.
+      await key('r');await phase('grid');await key('h');await phase('run');
+      await page.keyboard.down('w');await wait(1850);await key('Shift');
+      await phase('crash');await page.keyboard.up('w');await key('f');
+      await phase('crash');await shot('crash');
+      await key('Backspace');
     }
     await page.waitForFunction(()=>!document.querySelector('#pad').dataset.race,null,{timeout:5200});
     await mode('playing');

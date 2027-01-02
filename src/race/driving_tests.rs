@@ -1,6 +1,145 @@
 use super::*;
 
 #[test]
+fn race_crash_freezes_the_attempt_without_finishing_or_healing_on_reset() {
+    let scene = Scene::stage();
+    for index in 0..COURSES {
+        let mut g = Game::default();
+        g.start_circuit(index);
+        g.hurt_driver(NITRO_TOP);
+        assert_eq!(g.health, 100., "grid is protected");
+        g.race.phase = Phase::Running;
+        g.race.clock = 131.;
+        g.race.lap = LAPS;
+        g.race.next = 0;
+        g.race.boost = 1.;
+        g.velocity = dir(g.face) * NITRO_TOP;
+        g.hurt_driver(NITRO_TOP);
+        assert!(g.race.ended() && !g.race.finished());
+        assert_eq!(g.toast, "马房山车神的来时路");
+        assert_eq!((g.health, g.race.boost, g.velocity), (0., 0., Vec2::ZERO));
+        let gate = &track(index).gates[0];
+        let d = dir(gate.heading);
+        g.p = gate.at + d;
+        g.race_step(0.1, gate.at - d, &scene);
+        g.recover_race();
+        assert_eq!((g.health, g.race.clock, g.race.done_laps()), (0., 131., 0));
+        assert!(!g.race.burn() && !g.race.finished());
+        g.race.restart_on(index, 3);
+        g.place_on_grid();
+        assert_eq!(g.race.phase(), Phase::Countdown);
+        assert_eq!((g.health, g.race.hurt_timer, g.race.clock), (100., 0., 0.));
+        g.race.phase = Phase::Running;
+        g.hurt_driver(NITRO_TOP);
+        g.stop_race();
+        assert!(g.health == 100. && !g.driving && !g.event_active());
+    }
+}
+
+#[test]
+fn race_crash_first_contact_does_not_depend_on_barrier_penetration() {
+    let scene = campus::roads_only();
+    let at = track(0).barriers[0];
+    let mut remaining = None;
+    for hz in [15, 30, 60, 144] {
+        let mut g = Game::default();
+        g.start_circuit(0);
+        g.race.phase = Phase::Running;
+        let dt = 1. / hz as f32;
+        let old = at + Vec2::Y * (BARRIER_RADIUS + 0.01);
+        g.velocity = -Vec2::Y * 37.;
+        g.p = old + g.velocity * dt;
+        g.race_step(dt, old, &scene);
+        assert!(g.health < 100.);
+        assert_eq!(g.health, *remaining.get_or_insert(g.health));
+    }
+}
+
+#[test]
+fn race_crash_movable_barrier_can_end_a_run_but_a_clip_or_cone_cannot() {
+    let t = track(0);
+    let scene = Scene::stage();
+    for (at, offset, fatal) in [
+        (t.cones[0], 0., false),
+        (t.barriers[0], BARRIER_RADIUS - 0.08, false),
+        (t.barriers[0], 0., true),
+    ] {
+        let mut g = Game::default();
+        g.start_circuit(0);
+        g.race.phase = Phase::Running;
+        g.health = 5.;
+        g.p = at + Vec2::X * offset;
+        g.velocity = -Vec2::Y * 37.;
+        g.race_step(0.07, g.p + Vec2::Y * 2.5, &scene);
+        assert!(g.race.penalty > 0.);
+        assert_eq!(g.race.ended(), fatal);
+        assert_eq!(g.health, if fatal { 0. } else { 5. });
+    }
+}
+
+#[test]
+fn race_crash_uses_closing_speed_and_keeps_damage_through_recovery() {
+    let mut g = Game::default();
+    g.start_circuit(0);
+    g.race.phase = Phase::Running;
+    let rail = track(0).grid + Vec2::Y * track(0).half;
+    for velocity in [pt(0., 10.), pt(45., 3.), pt(0., -26.)] {
+        g.p = rail;
+        g.velocity = velocity;
+        g.clamp_track();
+        assert_eq!(g.health, 100.);
+    }
+    g.p = rail;
+    g.velocity = pt(0., 30.);
+    g.clamp_track();
+    let after = g.health;
+    assert!(after > 0. && after < 100.);
+    g.p = rail;
+    g.velocity = pt(0., 30.);
+    g.clamp_track();
+    assert_eq!(g.health, after);
+    g.recover_race();
+    assert_eq!(g.health, after);
+    assert_eq!(g.race.added_ms, 3000);
+    g.race_step(1., g.p, &Scene::stage());
+    g.p = rail;
+    g.velocity = pt(0., 30.);
+    g.clamp_track();
+    assert_eq!(g.health, 2. * after - 100.);
+    g.stop_race();
+    assert_eq!(g.health, 100.);
+}
+
+#[test]
+fn race_crash_into_a_solid_consumes_one_hit_at_all_frame_rates() {
+    let scene = Scene::stage();
+    for fps in [15, 30, 60, 144] {
+        let mut g = Game::default();
+        g.start_circuit(0);
+        g.race.phase = Phase::Running;
+        g.velocity = Vec2::X * 32.;
+        g.motion.solids.push(traversal::Solid::new(
+            g.p + Vec2::X * 2.4,
+            0.,
+            pt(0.1, 6.),
+            g.h,
+            g.h + 2.,
+        ));
+        let dt = 1. / fps as f32;
+        g.advance_car(dt, &scene, 1., 0., false);
+        let after = g.health;
+        assert!((45. ..75.).contains(&after), "{fps} Hz: {after}");
+        for _ in 0..fps {
+            g.advance_car(dt, &scene, 1., 0., false);
+        }
+        assert_eq!(g.health, after);
+        assert_eq!(g.motion.wall_hit.speed, 0.);
+        g.stop_race();
+        assert_eq!(g.motion.wall_hit.speed, 0.);
+    }
+}
+
+#[test]
 fn braking_turn_in_and_slide_recovery_across_frame_rates() {
     for hz in [30, 60, 144] {
         let dt = 1. / (hz * ((120 + hz - 1) / hz)) as f32;

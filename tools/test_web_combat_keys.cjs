@@ -99,6 +99,28 @@ async function exercise(browser, origin, scenario) {
       assert(await page.locator('#scope').isHidden(), 'ordinary dagger uses a left-button combo');
       await page.tap('#swap');
       await weapon(2);
+      // Hold through automatic reloads. The last round must leave the
+      // untouched sniper in the pack and the knife sheathed.
+      const cdp = await ctx.newCDPSession(page);
+      const fire = await page.locator('#fire').boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',
+        touchPoints:[{id:1, x:fire.x+fire.width/2, y:fire.y+fire.height/2}]});
+      await page.waitForFunction(() => hud.kind !== 2, null, {timeout:45000});
+      await wait(420);
+      assert.equal((await state()).kind, 0);
+      assert.equal(await page.locator('#weapon strong').textContent(), '专业普攻');
+      assert.equal(await page.locator('#weapon span').textContent(), '无限');
+      assert(await page.locator('#reload').isDisabled());
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      await page.tap('#skills');
+      await page.tap('#spells button:not(.solo-only)[data-code="Digit3"]');
+      await weapon(9);
+      await page.tap('#swap');
+      await weapon(0);
+      await page.tap('#swap');
+      await weapon(4);
+      const sniper = await state();
+      assert.equal(sniper.rounds + sniper.reserve, 20);
     } else {
       if (guard) {
         await page.keyboard.down('c');

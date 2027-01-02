@@ -183,7 +183,7 @@ impl Raid {
         s.cycle = None;
         let queued = std::mem::take(&mut s.pending_reload);
         if self.ammo[FirearmKind::SniperRifle.index()] == 0 {
-            self.select_sortie_weapon(None, true);
+            self.handle_empty_firearm(FirearmKind::SniperRifle);
             return false;
         }
         queued

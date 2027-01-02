@@ -506,7 +506,7 @@ fn racks() -> &'static [Body] {
 pub(crate) struct Traffic {
     parked: Vec<Body>,
     lanes: Vec<Body>,
-    pub(super) riders: [RiderState; FIRST_CAR],
+    pub(super) riders: std::cell::LazyCell<[RiderState; FIRST_CAR]>,
     active: Vec<Body>,
     nearby: Vec<Solid>,
 }
@@ -595,6 +595,9 @@ impl Frame {
 
 impl Game {
     pub(crate) fn traffic_room(&self, car: bool, taking: Option<Bike>) -> bool {
+        if self.race.active {
+            return true;
+        }
         let yaw = if car || self.eye_view() {
             self.yaw
         } else {
@@ -624,7 +627,7 @@ impl Game {
     }
 
     pub(crate) fn step_traffic(&mut self, scene: &Scene, from: Frame, dt: f32) {
-        if dt <= 0. {
+        if dt <= 0. || self.race.active {
             return;
         }
         let mut active = std::mem::take(&mut self.traffic.active);
@@ -947,6 +950,52 @@ mod tests {
         }
     }
 
+    fn assert_no_daily_actors(g: &mut Game, scene: &Scene) {
+        assert!(!g.campus_npcs());
+        g.step_people(0.05, scene);
+        let mut view = Scene::stage();
+        g.draw_people(&mut view, g.p, |_| panic!("unexpected pedestrian"));
+        // The empty lane fallback can synthesize a pose without a simulation
+        // tick. Probe the delivery rider and car locations before the first tick.
+        for i in [0, RIDES.len(), FIRST_CAR] {
+            let at = Body::lane(i, g.time).p;
+            let mut expected = Scene::stage();
+            if !g.race.active {
+                parking::parked(&mut expected, g, at);
+            }
+            let mut actual = Scene::stage();
+            draw_traffic(&mut actual, g, at, at + Vec2::X * 8., 0.16);
+            let vertices = |s: &Scene| s.parts.iter().map(|m| m.vertices.len()).sum::<usize>();
+            assert_eq!(vertices(&actual), vertices(&expected));
+        }
+        assert!(std::cell::LazyCell::get(&g.crowd).is_none());
+        assert!(std::cell::LazyCell::get(&g.traffic.riders).is_none());
+        assert!(g.traffic.lanes.is_empty() && g.traffic.nearby.is_empty());
+    }
+
+    #[test]
+    fn every_circuit_unloads_daily_actors_until_exit() {
+        let scene = Scene::stage();
+        let mut g = facing_car();
+        for course in 0..crate::race::COURSES {
+            simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+            assert_eq!(g.traffic.lanes.len(), LANES);
+            assert!(std::cell::LazyCell::get(&g.crowd).is_some());
+            g.start_circuit(course);
+            assert!(g.driving && g.race.active);
+            assert_no_daily_actors(&mut g, &scene);
+            let p = parking::ROWS[9].center;
+            let mut view = Scene::stage();
+            draw_traffic(&mut view, &g, p, p - Vec2::X * 8., 0.16);
+            assert!(view.parts.iter().all(|m| m.vertices.is_empty()));
+            simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+            assert!(g.traffic.active.is_empty() && g.traffic.parked.is_empty());
+            assert_no_daily_actors(&mut g, &scene);
+            g.stop_race();
+            assert!(g.campus_npcs());
+        }
+    }
+
     #[test]
     fn library_defense_clears_npcs_but_keeps_racks_and_restores_traffic_on_exit() {
         let scene = Scene::stage();
@@ -954,7 +1003,7 @@ mod tests {
         simulate(&mut g, &scene, 0.05, Vec2::ZERO);
         assert_eq!(g.traffic.lanes.len(), LANES);
         g.deploy_defense(0);
-        assert!(!g.campus_npcs());
+        assert_no_daily_actors(&mut g, &scene);
         g.p = Body::lane(FIRST_CAR, g.time).p;
         g.h = 0.;
         assert!(g.traffic_room(false, None));
@@ -970,6 +1019,7 @@ mod tests {
             );
         }
         assert_eq!(g.p, start);
+        assert_no_daily_actors(&mut g, &scene);
         let (id, at, _) = g.traffic.parked().next().unwrap();
         g.p = at;
         assert_eq!(g.traffic.nearest(at), Some(id));

@@ -562,7 +562,7 @@ impl Game {
             return;
         }
         let retaliation = {
-            let crowd = &mut self.crowd;
+            let crowd = &mut *self.crowd;
             let invasion = self.mode == PlayMode::Invasion;
             if invasion && dt > 0. {
                 crowd.flee_frog(self.time, &self.raid, &scene.walls);

@@ -26,6 +26,9 @@ const NITRO_TIME: f32 = 2.2;
 const NITRO_COOL: f32 = 12.;
 const NITRO_TOP: f32 = 52.;
 pub(crate) const BASE_TOP: f32 = 37.;
+const CRASH_TITLE: &str = "马房山车神的来时路";
+const DAMAGE_NOTICE: f32 = 1.2;
+const SAME_CRASH: f32 = 0.45;
 /// Seconds between counsellor spawns, low and high.
 const COUNSELOR_GAP: (f32, f32) = (6.5, 11.5);
 
@@ -379,6 +382,7 @@ pub(crate) enum Phase {
     /// The counsellor stopped the car: the clock runs, the car does not.
     Quiz,
     Finished,
+    Crashed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -571,6 +575,9 @@ pub(crate) struct Race {
     pub flash: f32,
     /// Cooldown before the next "hit the fence" call-out.
     pub wall: f32,
+    // Several probes may resolve the same crash in successive physics steps.
+    hurt_timer: f32,
+    hit_loss: f32,
     /// Smoothed steering input, kept for the wheel angle.
     pub steer: f32,
     reverse_delay: f32,
@@ -622,6 +629,8 @@ impl Race {
             added_ms: 0,
             flash: 0.,
             wall: 0.,
+            hurt_timer: 0.,
+            hit_loss: 0.,
             steer: 0.,
             reverse_delay: 0.,
             chassis: Default::default(),
@@ -675,6 +684,9 @@ impl Race {
     pub(crate) fn finished(&self) -> bool {
         self.phase == Phase::Finished
     }
+    pub(crate) fn ended(&self) -> bool {
+        matches!(self.phase, Phase::Finished | Phase::Crashed)
+    }
     // Independent from the packed weapon word. Match the race phases in touch.js.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn touch_state(&self) -> i32 {
@@ -692,6 +704,7 @@ impl Race {
             Phase::Running => -22,
             Phase::Quiz => -24,
             Phase::Finished => -25,
+            Phase::Crashed => -28,
         }
     }
     pub(crate) fn quiz_active(&self) -> bool {
@@ -915,6 +928,7 @@ impl Race {
         self.prev = to;
         self.flash = (self.flash - dt).max(0.);
         self.wall = (self.wall - dt).max(0.);
+        self.hurt_timer = (self.hurt_timer - dt).max(0.);
         self.boost = (self.boost - dt).max(0.);
         self.cool = (self.cool - dt).max(0.);
         impact::advance_props(t, &mut self.cones, &mut self.barriers, to, dt);
@@ -1004,7 +1018,7 @@ impl Race {
                 self.next = 1;
                 Some(Tell::Lap(self.lap))
             }
-            Phase::Finished => None,
+            Phase::Finished | Phase::Crashed => None,
         }
     }
 }
@@ -1211,6 +1225,19 @@ impl Game {
         self.bird = false;
         self.mode = PlayMode::Race;
         self.park_vehicle();
+        // The workshop can launch directly from a populated daily scene.
+        // Drop its live actors and lane bodies before the countdown, so they
+        // cannot remain frozen on the circuit or resume with stale velocities.
+        self.crowd = Default::default();
+        self.traffic = Default::default();
+        #[cfg(local_guest)]
+        {
+            self.guest = None;
+        }
+        #[cfg(local_mj)]
+        {
+            self.mj = None;
+        }
         self.driving = true;
         self.race.previous_view = self.roam_view();
         self.first_person = true;
@@ -1231,7 +1258,10 @@ impl Game {
         self.suspension = Default::default();
         self.chase.reset();
         self.downed = 0.;
-        self.health = 100.;
+        self.motion.wall_hit = Default::default();
+        if self.race.phase == Phase::Countdown {
+            self.health = 100.;
+        }
         self.pursuit = None;
         self.thrown = None;
         self.race.chassis = Default::default();
@@ -1240,6 +1270,9 @@ impl Game {
     pub(crate) fn stop_race(&mut self) {
         self.first_person = self.race.previous_view;
         self.race.stop();
+        // Race injuries must never trigger a second accident on foot in Daily.
+        self.motion.wall_hit = Default::default();
+        self.health = 100.;
         self.driving = false;
         self.bike = false;
         self.velocity = Vec2::ZERO;
@@ -1318,6 +1351,9 @@ impl Game {
             self.race.restart_on(index, seed);
             self.place_on_grid();
             self.say("重新开始".into());
+        }
+        if self.race.phase == Phase::Crashed {
+            return;
         }
         if self.race.quiz_active() {
             // Lock driving immediately, but do not let held pedals or a
@@ -1416,7 +1452,14 @@ impl Game {
                     self.race.chassis.yaw_rate = 0.;
                 }
                 self.vehicle_step(step);
+                // Racing bypasses the daily traffic pass that usually consumes
+                // this contact. Use its normal speed, not daily damage scaling.
+                let solid = std::mem::take(&mut self.motion.wall_hit);
                 self.clamp_track();
+                self.hurt_driver(solid.speed);
+                if self.race.phase == Phase::Crashed {
+                    return;
+                }
             }
         } else if self.race.finished() {
             self.velocity *= (-2.4 * dt).exp();
@@ -1439,6 +1482,9 @@ impl Game {
     }
 
     fn recover_race(&mut self) {
+        if !self.race.released() {
+            return;
+        }
         // Use the last *credited* gate, never the next one. No free skips.
         let t = track(self.race.track);
         let gate = &t.gates[(self.race.next + t.gates.len() - 1) % t.gates.len()];
@@ -1559,9 +1605,48 @@ impl Game {
             self.race.wall = 1.4;
             self.say("撞上护栏  /  收一点油".into());
         }
+        self.hurt_driver(strongest);
+    }
+
+    // Closing speed in m/s. Forgive parking speeds and glancing blows.
+    // About 50 km/h into a fixed object is safe, 108 costs 39 HP, and a
+    // square hit above 162 km/h can end a full-health run under nitro.
+    fn hurt_driver(&mut self, closing: f32) {
+        const SAFE: f32 = 14.;
+        if closing <= SAFE || !self.race.released() {
+            return;
+        }
+        let loss = ((closing * closing - SAFE * SAFE) * 0.055)
+            .round()
+            .clamp(1., 100.);
+        // For the first 0.45 s charge only the strongest impact. Do not
+        // extend this window when the driver keeps pushing into a wall.
+        let prior = if self.race.hurt_timer > DAMAGE_NOTICE - SAME_CRASH {
+            self.race.hit_loss
+        } else {
+            self.race.hurt_timer = DAMAGE_NOTICE;
+            0.
+        };
+        if loss <= prior {
+            return;
+        }
+        self.race.hit_loss = loss;
+        self.race.break_streak();
+        self.race.boost = 0.;
+        self.health = (self.health - (loss - prior)).max(0.);
+        if self.health <= 0. {
+            self.race.phase = Phase::Crashed;
+            self.velocity = Vec2::ZERO;
+            self.race.chassis = Default::default();
+            self.race.steer = 0.;
+            self.say(CRASH_TITLE.into());
+        }
     }
 
     fn race_step(&mut self, dt: f32, old: Vec2, scene: &Scene) {
+        if self.race.phase == Phase::Crashed {
+            return;
+        }
         let t = track(self.race.track);
         let travelled = self.p - old;
         let charges = self.race.nitro;
@@ -1641,9 +1726,13 @@ impl Game {
                 continue;
             }
             self.race.barriers[i] = Some(launch(*at, impact::Kind::Barrier));
-            // A clip at the edge scrubs much less speed than a central hit.
-            let direct = 1. - (gap(*at) / BARRIER_RADIUS).min(1.);
-            self.velocity *= 0.87 - 0.45 * direct;
+            // The swept gap detects first contact. Use lateral offset for
+            // severity: at high FPS even a head-on hit barely enters the radius.
+            let offset = (*at - old).dot(travelled.normalize().perp()).abs();
+            let direct = 1. - (offset / BARRIER_RADIUS).min(1.);
+            let retained = 0.87 - 0.45 * direct;
+            let lost_speed = self.velocity.length() * (1. - retained);
+            self.velocity *= retained;
             self.race.chassis.impact = (speed / 25.).min(1.) * (0.2 + direct * 0.55);
             if direct > 0.45 {
                 self.race.boost = 0.;
@@ -1655,6 +1744,11 @@ impl Game {
                 speed,
             );
             self.say("撞上路障  /  罚时 +1.5 秒".into());
+            // A movable barrier yields. Only the speed actually lost counts.
+            self.hurt_driver(lost_speed);
+            if self.race.phase == Phase::Crashed {
+                return;
+            }
         }
         for i in 0..self.race.walkers.len() {
             let walker = self.race.walkers[i];
@@ -1713,6 +1807,9 @@ pub(crate) fn hud(g: &Game, font: &Font) {
     {
         return meeting::draw(&u, q, r.clock);
     }
+    if r.phase == Phase::Crashed {
+        return crash_result(&u, g);
+    }
     if r.finished() {
         return result(&u, g);
     }
@@ -1745,7 +1842,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         u.text("km/h", 192., 76., 13., muted);
     }
     // Nitro bottle: charges left, the burn bar and the recharge bar.
-    u.surface(24., 100., 232., 64.);
+    u.surface(24., 100., 232., 96.);
     u.text(
         &format!("氮气  {} / {NITRO_USES}", r.nitro),
         40.,
@@ -1780,6 +1877,47 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             4.,
             1. - r.cool / NITRO_COOL,
             if r.cool <= 0. { mint } else { 0x3f657e },
+        );
+    }
+    // Keep the driver health visible above the phone steering pad, even
+    // when a gate or penalty replaces the ordinary toast on the same frame.
+    let hurt = r.hurt_timer > 0.;
+    let hp_color = if hurt || g.health <= 30. {
+        overlay::CORAL
+    } else if g.health <= 55. {
+        sun
+    } else {
+        mint
+    };
+    u.text(&format!("生命 {:.0}", g.health), 40., 183., 17., hp_color);
+    u.meter(120., 172., 118., 9., g.health / 100., hp_color);
+    if hurt {
+        // Show the lost portion in place so that the bar never grows back
+        // when the impact readout fades.
+        let left = 120. + 1.18 * g.health;
+        u.tile(
+            left,
+            172.,
+            1.18 * r.hit_loss,
+            9.,
+            2.,
+            overlay::tint(overlay::CORAL, 0.4),
+        );
+        u.tile(
+            262.,
+            160.,
+            56.,
+            32.,
+            9.,
+            overlay::tint(overlay::NIGHT, 0.94),
+        );
+        u.center(
+            &format!("-{:.0}", r.hit_loss),
+            290.,
+            183.,
+            17.,
+            overlay::CORAL,
+            40.,
         );
     }
     {
@@ -1931,7 +2069,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         // without changing times, nitro or official standings.
         let count = t.gates.len();
         let passed = if r.next == 0 { count - 1 } else { r.next - 1 };
-        u.surface(24., 172., 232., 66.);
+        u.surface(24., 204., 232., 66.);
         let hazard = g.race_hazard();
         let target = if r.wrong > 1.2 {
             if controls::touch_screen() {
@@ -1953,7 +2091,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         u.text(
             &target,
             40.,
-            199.,
+            231.,
             16.,
             if hazard.is_some() {
                 overlay::CORAL
@@ -1963,7 +2101,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
                 mint
             },
         );
-        u.text(&format!("{passed} / {count}"), 192., 199., 14., paper);
+        u.text(&format!("{passed} / {count}"), 192., 231., 14., paper);
         for i in 0..count {
             let color = if i < passed {
                 mint
@@ -1974,7 +2112,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             };
             u.tile(
                 40. + 200. / count as f32 * i as f32,
-                213.,
+                245.,
                 200. / count as f32 - 5.,
                 7.,
                 3.,
@@ -2048,6 +2186,55 @@ fn arrow(x: f32, y: f32, turn: f32, col: u32, k: f32) {
 /// right turn needs a growing angle; the hands ride the same angle.
 fn wheel_angle(steer: f32) -> f32 {
     steer.clamp(-1., 1.) * 0.8 - PI * 0.5
+}
+
+fn crash_result(u: &overlay::Hud, g: &Game) {
+    let (w, h) = (u.layout.w, u.layout.h);
+    let (x, y) = (w * 0.5, h * 0.5);
+    u.tile(0., 0., w, h, 0., overlay::tint(0x041527, 0.5));
+    u.surface(x - 270., y - 118., 540., 236.);
+    u.center(
+        "高速撞击   /   生命 0",
+        x,
+        y - 76.,
+        19.,
+        overlay::CORAL,
+        460.,
+    );
+    u.center(CRASH_TITLE, x, y - 20., 38., overlay::PAPER, 488.);
+    u.center(
+        &format!(
+            "{}    第 {} 圈    {}",
+            track(g.race.track).name,
+            g.race.lap,
+            race_clock(g.race.clock)
+        ),
+        x,
+        y + 17.,
+        18.,
+        overlay::MUTED,
+        460.,
+    );
+    u.center(
+        "未完赛，本次不计入排行榜",
+        x,
+        y + 48.,
+        17.,
+        overlay::MUTED,
+        460.,
+    );
+    u.center(
+        if controls::touch_screen() {
+            "点上方按钮重开或结束比赛"
+        } else {
+            "R 重新开始    Backspace 结束比赛"
+        },
+        x,
+        y + 92.,
+        19.,
+        overlay::MINT,
+        460.,
+    );
 }
 
 fn result(u: &overlay::Hud, g: &Game) {
