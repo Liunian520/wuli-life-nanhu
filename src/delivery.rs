@@ -214,6 +214,18 @@ impl Game {
             rider.torso(s, mark, self.face);
         }
     }
+    pub(crate) fn recipient(&self, j: usize) -> Option<(Vec2, Option<f32>)> {
+        let age = self
+            .deliveries
+            .last_drop
+            .filter(|(i, _)| *i == j)
+            .map(|(_, t)| self.time - t);
+        (!self.trial
+            && self.parcels & (1 << j) != 0
+            && (self.carrying(j) || age.is_some_and(|t| t <= 6.)))
+        .then(|| (receiver(j), age))
+    }
+
     pub fn draw_deliveries(&self, s: &mut Scene, camera: &Camera3D) {
         if self.trial {
             return;
@@ -226,18 +238,13 @@ impl Game {
                 }
                 continue;
             }
-            let p = receiver(j);
-            if p.distance_squared(camera.target.xz()) > 38. * 38.
-                || p.distance_squared(camera.position.xz()) < 1.2
-            {
+            let Some((p, age)) = self.recipient(j) else {
                 continue;
-            }
-            let age = self
-                .deliveries
-                .last_drop
-                .filter(|(i, _)| *i == j)
-                .map(|(_, t)| self.time - t);
-            if !self.carrying(j) && age.is_none_or(|t| t > 6.) {
+            };
+            if p.distance_squared(camera.target.xz()) > 38. * 38.
+                || p.distance_squared(camera.position.xz())
+                    < self.actor_clearance_squared().min(1.2)
+            {
                 continue;
             }
             let ground = traversal::surface_height(p, 99.) + street::ground(p);
@@ -289,6 +296,28 @@ fn package(s: &mut Scene, p: Vec2, base: f32, yaw: f32, j: usize) {
 mod tests {
     use super::*;
     use life::Service;
+
+    #[test]
+    fn recipient_remains_visible_at_first_person_contact_distance() {
+        let at = receiver(0);
+        let mut g = Game {
+            p: at + Vec2::Y * 0.64,
+            first_person: true,
+            parcels: 1,
+            ..Default::default()
+        };
+        g.nearby_solids(&Scene::default());
+        assert!(g.motion.pedestrians.iter().any(|&(p, _)| p == at));
+        let mut mesh = Scene::default();
+        g.draw_deliveries(&mut mesh, &g.eye_camera());
+        assert!(
+            mesh.parts
+                .iter()
+                .flat_map(|b| &b.vertices)
+                .any(|v| v.position.xz().distance(at) < 0.5)
+        );
+    }
+
     fn stand(g: &mut Game, s: &Scene, p: Vec2) {
         g.p = p;
         g.h = traversal::surface_height(p, 99.);

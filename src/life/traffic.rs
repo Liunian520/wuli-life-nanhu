@@ -658,7 +658,7 @@ impl Game {
             }
         }
         active.push(player);
-        // Empty lanes must not fall back to synthetic poses during a defense.
+        // Empty lanes must not fall back to synthetic poses during a library sortie.
         let populated = self.campus_npcs();
         if populated {
             if self.traffic.lanes.is_empty() {
@@ -811,6 +811,8 @@ impl Game {
         }
         if populated {
             // Walkers step aside using the same final positions as drawing and hits.
+            let on_foot = (kind.is_none() && !self.event_active() && !self.motion.crash.knocked())
+                .then_some((self.p, self.h + street::ground(self.p), self.face));
             let nearby = &mut self.traffic.nearby;
             nearby.clear();
             for b in active[..moving].iter().chain(&self.traffic.parked) {
@@ -825,6 +827,8 @@ impl Game {
             }
             self.crowd
                 .yield_to_traffic(nearby, self.p, self.time, dt, &scene.walls);
+            self.crowd
+                .space_walkers(scene, &self.motion, nearby, on_foot, &self.raid);
         }
         self.traffic.active = active;
         if !teleported {
@@ -952,12 +956,15 @@ mod tests {
 
     fn assert_no_daily_actors(g: &mut Game, scene: &Scene) {
         assert!(!g.campus_npcs());
+        g.nearby_solids(scene);
+        assert!(g.motion.pedestrians.is_empty());
+        assert!(g.raid.support_positions().next().is_none());
         g.step_people(0.05, scene);
         let mut view = Scene::stage();
         g.draw_people(&mut view, g.p, |_| panic!("unexpected pedestrian"));
         // The empty lane fallback can synthesize a pose without a simulation
         // tick. Probe the delivery rider and car locations before the first tick.
-        for i in [0, RIDES.len(), FIRST_CAR] {
+        for i in 0..LANES {
             let at = Body::lane(i, g.time).p;
             let mut expected = Scene::stage();
             if !g.race.active {
@@ -971,6 +978,86 @@ mod tests {
         assert!(std::cell::LazyCell::get(&g.crowd).is_none());
         assert!(std::cell::LazyCell::get(&g.traffic.riders).is_none());
         assert!(g.traffic.lanes.is_empty() && g.traffic.nearby.is_empty());
+        assert!(
+            g.traffic
+                .active
+                .iter()
+                .all(|b| matches!(b.role, Role::Player | Role::Parked(..)))
+        );
+    }
+
+    #[test]
+    fn library_guard_keeps_every_drop_and_restart_clear_after_daily_traffic() {
+        let scene = world();
+        let mut g = facing_car();
+        let mut actors = Scene::render_only();
+        for relaxed in [false, true] {
+            for drop in 0..invasion::DROP_NAMES.len() {
+                simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+                assert_eq!(g.traffic.lanes.len(), LANES);
+                // Reuse the renderer's transient mesh across the mode change.
+                let car = g.traffic.lanes[FIRST_CAR].p;
+                let old_car_visible = |s: &Scene| {
+                    s.parts
+                        .iter()
+                        .flat_map(|m| &m.vertices)
+                        .any(|v| v.position.xz().distance_squared(car) < 9.)
+                };
+                actors.reset_render(g.time);
+                draw_traffic(&mut actors, &g, car, car + Vec2::Y * 8., 0.16);
+                assert!(old_car_visible(&actors));
+                for skip in [false, true] {
+                    g.start_guard(drop, relaxed);
+                    assert!(g.raid.dropping() && g.raid.defending());
+                    assert_no_daily_actors(&mut g, &scene);
+                    for frame in 0..150 {
+                        g.step_insertion(1. / 30., &scene, skip);
+                        if !g.raid.dropping() {
+                            break;
+                        }
+                        if frame % 30 == 0 {
+                            actors.reset_render(g.time);
+                            crate::actors_into(&mut actors, &g, &g.camera(&scene.walls));
+                            assert!(!old_car_visible(&actors));
+                            assert_no_daily_actors(&mut g, &scene);
+                        }
+                    }
+                    assert!(!g.raid.dropping());
+                    simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+                    actors.reset_render(g.time);
+                    crate::actors_into(&mut actors, &g, &g.camera(&scene.walls));
+                    assert!(!old_car_visible(&actors));
+                    assert_no_daily_actors(&mut g, &scene);
+                }
+                g.leave_extraction();
+            }
+        }
+    }
+
+    #[test]
+    fn library_solo_landing_has_no_commuters_or_moving_traffic() {
+        let scene = world();
+        let mut g = facing_car();
+        simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+        g.deploy(0);
+        g.step_insertion(0.1, &scene, true);
+        assert!(g.raid.extracting() && !g.raid.defending());
+        g.nearby_solids(&scene);
+        simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+        assert!(
+            g.traffic.lanes.is_empty(),
+            "loaded {} daily lanes",
+            g.traffic.lanes.len()
+        );
+        assert_no_daily_actors(&mut g, &scene);
+    }
+
+    #[test]
+    fn library_solo_does_not_spawn_campus_responders() {
+        let mut g = Game::default();
+        g.deploy(1);
+        g.step_insertion(0.1, &world(), true);
+        assert_eq!(g.raid.support_positions().count(), 0);
     }
 
     #[test]
@@ -1026,10 +1113,12 @@ mod tests {
         assert!(!g.traffic_room(false, None));
         g.leave_extraction();
         assert!(g.campus_npcs());
-        g.start_extraction();
-        assert!(g.campus_npcs());
         g.p = Body::lane(FIRST_CAR, g.time).p;
         assert!(!g.traffic_room(false, None));
+        simulate(&mut g, &scene, 0.05, Vec2::ZERO);
+        assert_eq!(g.traffic.lanes.len(), LANES);
+        g.start_invasion(0);
+        assert!(g.campus_npcs());
         simulate(&mut g, &scene, 0.05, Vec2::ZERO);
         assert_eq!(g.traffic.lanes.len(), LANES);
     }

@@ -3,6 +3,8 @@
 use super::*;
 pub(crate) mod dive;
 mod fall;
+mod jump;
+pub(crate) use jump::AirPose;
 mod spill;
 pub(crate) use spill::Spill;
 
@@ -51,10 +53,13 @@ impl Solid {
         if self.top <= ground + 0.45 || self.base >= ground + 1.53 {
             return false;
         }
+        self.crosses_footprint(from, to, 0.035)
+    }
+    pub(crate) fn crosses_footprint(self, from: Vec2, to: Vec2, margin: f32) -> bool {
         let local = |v: Vec2| pt(v.dot(self.axis), v.dot(self.axis.perp()));
         let half = local(to - from) * 0.5;
         let mid = local((from + to) * 0.5 - self.p);
-        let radius = self.radius + Vec2::splat(0.035);
+        let radius = self.radius + Vec2::splat(margin);
         mid.abs().cmple(half.abs() + radius).all()
             && mid.dot(half.perp()).abs() <= radius.dot(half.perp().abs())
     }
@@ -134,14 +139,14 @@ pub enum Stance {
     Crawl,
 }
 impl Stance {
-    fn height(self) -> f32 {
+    pub(crate) fn height(self) -> f32 {
         match self {
             Self::Stand => 1.87,
             Self::Squat => 1.27,
             Self::Crawl => 0.57,
         }
     }
-    fn length(self) -> f32 {
+    pub(crate) fn length(self) -> f32 {
         if self == Self::Crawl { 0.71 } else { 0. }
     }
 }
@@ -186,8 +191,13 @@ pub struct Motion {
     current: Option<Climb>,
     takeoff: Option<Climb>,
     pub solids: Vec<Solid>,
+    // Living actors obstruct horizontal motion only. They are never ledges,
+    // stair supports, climb grips or obstacles to the third-person camera.
+    pub(crate) pedestrians: Vec<(Vec2, f32)>,
     pub hint: &'static str,
     landing: f32,
+    jump_cycle: jump::Jump,
+    pub(crate) air: AirPose,
     fatal_fall: Option<f32>,
     pub(crate) spill: Option<Spill>,
     pub(crate) crash: incident::crash::Reaction,
@@ -248,7 +258,10 @@ fn support(boxes: &[Solid], p: Vec2, max: f32) -> f32 {
 }
 
 impl Motion {
-    fn push_off(&mut self, p: Vec2, h: f32) {
+    fn push_off(&mut self, p: Vec2, h: f32, phase: f32) {
+        self.jump_cycle.launch(phase);
+        self.air = AirPose::default();
+        self.landing = 0.;
         self.foot_cue = Some(FootCue::PushOff {
             p,
             h,
@@ -482,6 +495,7 @@ impl Game {
         // Walking actors can stand on the roof. Ridden vehicles exchange
         // momentum with the cruiser in the common traffic solver instead.
         if self.driving || self.bike {
+            self.motion.pedestrians.clear();
             return;
         }
         for car in self
@@ -492,6 +506,7 @@ impl Game {
         {
             local.push(car);
         }
+        self.sense_pedestrians();
     }
     pub fn change_stance(&mut self, stance: Stance) {
         if self.motion.climbing()
@@ -715,7 +730,7 @@ impl Game {
                 if high && m.grounded && m.jump_buffer > 0. {
                     self.vy = 5.9;
                     m.takeoff = Some(c);
-                    m.push_off(self.p, self.h);
+                    m.push_off(self.p, self.h, self.phase);
                     m.air_grab = 0.;
                     m.hint = "";
                     return;
@@ -729,6 +744,8 @@ impl Game {
                         m.approach_speed = 0.;
                     }
                     m.current = Some(c);
+                    m.air = AirPose::default();
+                    m.jump_cycle = jump::Jump::default();
                     m.jump_buffer = 0.;
                     m.air_grab = 0.;
                     self.climb_step(dt);
@@ -737,7 +754,7 @@ impl Game {
             }
             if m.grounded && m.jump_buffer > 0. {
                 self.vy = 5.9;
-                m.push_off(self.p, self.h);
+                m.push_off(self.p, self.h, self.phase);
             }
         }
         let old = self.p;
@@ -761,7 +778,10 @@ impl Game {
                 if d == Vec2::ZERO {
                     continue;
                 }
-                let next = self.p + d;
+                let next = m.slide_past_people(self.p, d, self.face, self.h);
+                if next == self.p {
+                    continue;
+                }
                 let ledge = if m.grounded && m.stance != Stance::Crawl {
                     WALK_STEP
                 } else {
@@ -840,6 +860,22 @@ impl Game {
             self.h = ny;
         }
         m.water = water(self.p, self.h);
+        if m.water > 0.3 {
+            m.jump_cycle = jump::Jump::default();
+            m.air = AirPose::default();
+        } else {
+            m.air = m.jump_cycle.step(
+                dt,
+                self.phase,
+                (self.h - floor).max(0.),
+                self.vy,
+                (2. * GRAVITY * fall_height.max(0.)).sqrt(),
+                self.p,
+            );
+            if m.air.weight > 0. {
+                m.landing = m.air.absorb;
+            }
+        }
         // Match the visible entry ring. Use speed at the contact plane
         // for dry impacts so the last frame's overshoot cannot add weight.
         if let Some(strength) =
@@ -998,6 +1034,7 @@ impl Game {
         let m = &self.motion;
         let armed_firearm = self.has_firearm_rig();
         if m.crouch + m.crawl + m.landing + m.water == 0.
+            && m.air.weight == 0.
             && self.vy == 0.
             && !m.climbing()
             && !self.event_active()
@@ -1030,9 +1067,10 @@ impl Game {
             pace: m.fx.pace,
             crouch: m.crouch,
             crawl: m.crawl,
-            // The takeoff and descent use different easing curves so the
-            // knees open at the apex instead of toggling between two poses.
-            jump: if self.vy > 0. {
+            air: m.air,
+            jump: if m.air.weight > 0. {
+                m.air.tuck
+            } else if self.vy > 0. {
                 ease(self.vy / 5.9)
             } else {
                 ease((-self.vy) / 15.)
@@ -1123,6 +1161,7 @@ pub struct Pose {
     mount_step: f32,
     crawl: f32,
     jump: f32,
+    air: AirPose,
     land: f32,
     fall: f32,
     tumble: Option<spill::Tumble>,
@@ -1339,12 +1378,12 @@ impl Pose {
         )
     }
     fn lean(self) -> f32 {
-        let mut l = -0.67 * self.crouch
-            - 0.16 * self.mount
-            - 1.442 * self.crawl
-            - 0.94 * self.pull
-            - 0.15 * self.jump
-            - 0.3 * self.land
+        let mut l = -0.67 * self.crouch - 0.16 * self.mount - 1.442 * self.crawl - 0.94 * self.pull
+            + if self.air.weight > 0. {
+                self.air.lean()
+            } else {
+                -0.15 * self.jump - 0.3 * self.land
+            }
             - self.swim * (0.21 + 1.11 * self.pace)
             - self.slope * 0.65
             + self.struggle * (0.56 + 0.12 * self.stroke.sin())
@@ -1378,7 +1417,8 @@ impl Pose {
         if self.fall > 0. {
             return self.fall_rotation();
         }
-        let roll = 0.32 * self.swim * self.pace * self.stroke.sin() + self.twist();
+        let roll =
+            0.32 * self.swim * self.pace * self.stroke.sin() + self.twist() + self.air.twist();
         Quat::from_rotation_z(
             -0.28 * self.sidestep - 0.35 * self.flinch * self.away.x + 0.09 * self.follow(),
         ) * Quat::from_rotation_x(self.lean())
@@ -1420,16 +1460,15 @@ impl Pose {
             Vec3::ZERO,
         );
     }
-    // Bend toward a pole while keeping both segments the same length.
     pub(crate) fn underwater(self) -> bool {
         self.submerged
     }
-    pub(crate) fn walking_armed(self) -> bool {
-        self.firearm
+    // Jump and recovery layer over locomotion. Dedicated actions keep
+    // their target hands and feet (ledge, weapon, vehicle or water).
+    pub(crate) fn uses_gait(self) -> bool {
+        (self.air.weight > 0. || self.firearm && self.jump + self.land == 0.)
             && self.crouch
                 + self.crawl
-                + self.jump
-                + self.land
                 + self.swim
                 + self.cast
                 + self.grip
@@ -1440,10 +1479,20 @@ impl Pose {
                 + self.sidestep.abs()
                 == 0.
     }
+    // Bend toward a pole while keeping both segments the same length.
     pub(crate) fn joint(hip: Vec3, end: Vec3, pole: Vec3, length: f32) -> Vec3 {
         let axis = end - hip;
         let unit = axis.normalize_or_zero();
-        let bend = (pole - unit * unit.dot(pole)).normalize_or_zero();
+        // A folded limb or a pole parallel to the bone has no unique bend
+        // plane. Pick a stable perpendicular instead of collapsing the joint.
+        let projected = pole - unit * unit.dot(pole);
+        let bend = if projected.length_squared() > 1e-8 {
+            projected.normalize()
+        } else if unit == Vec3::ZERO {
+            -Vec3::Z
+        } else {
+            unit.any_orthonormal_vector()
+        };
         (hip + end) * 0.5
             + bend
                 * (length * length - axis.length_squared() * 0.25)
@@ -1479,10 +1528,14 @@ impl Pose {
             self.crawl,
         );
         let lead = if side < 0. { 1. } else { 0. };
-        ankle = ankle.lerp(
-            vec3(side * 0.148, 0.235 + 0.18 * lead, 0.148 - 0.28 * lead),
-            self.jump,
-        );
+        ankle = if self.air.weight > 0. {
+            ankle.lerp(self.air.ankle(side), self.air.weight)
+        } else {
+            ankle.lerp(
+                vec3(side * 0.148, 0.235 + 0.18 * lead, 0.148 - 0.28 * lead),
+                self.jump,
+            )
+        };
         ankle = ankle.lerp(
             vec3(side * 0.164, 0.118 + 0.14 * lead, 0.152 - 0.432 * lead),
             self.pull,
@@ -1601,7 +1654,11 @@ impl Pose {
         let mut wrist = vec3(side * 0.262, 0.864, -0.11 - 0.18 * w);
         wrist = wrist.lerp(vec3(side * 0.285, 0.568, -0.389 - 0.135 * w), self.crouch);
         wrist = wrist.lerp(vec3(side * 0.283, 0.067, -0.891 - 0.135 * w), self.crawl);
-        wrist = wrist.lerp(vec3(side * 0.344, 1.28 + side * 0.21, -0.43), self.jump);
+        wrist = if self.air.weight > 0. {
+            wrist.lerp(shoulder + self.air.hand(side), self.air.weight)
+        } else {
+            wrist.lerp(vec3(side * 0.344, 1.28 + side * 0.21, -0.43), self.jump)
+        };
         wrist = wrist.lerp(self.grab + Vec3::X * side * 0.236, self.grip);
         let a = self.stroke + if side > 0. { 0. } else { PI };
         let sweep = vec3(
@@ -1931,6 +1988,41 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn motion_review_jump_tucks_at_apex_then_reaches_for_landing() {
+        let mut g = Game::default();
+        let mut peak = 0_f32;
+        for i in 0..48 {
+            g.foot_step(1. / 60., i == 0, false);
+            let Ride::Action(pose) = g.body_pose() else {
+                panic!("lost jump pose at {i}")
+            };
+            let mut high = 0_f32;
+            for side in [-1., 1.] {
+                let [a, b, c] = pose.leg(side, 0., 0.);
+                assert!(
+                    (a.distance(b) - 0.397).abs() < 0.002 && (c.distance(b) - 0.397).abs() < 0.002
+                );
+                high = high.max(c.y);
+            }
+            peak = peak.max(g.h);
+            if i == 23 {
+                assert!(high > 0.32, "apex ankle {high}");
+            }
+            if i == 45 {
+                assert!(high < 0.16, "before contact {high}");
+            }
+        }
+        assert!((peak - 1.16).abs() < 0.015 && g.motion.grounded);
+    }
+    #[test]
+    fn motion_review_joint_parallel_to_bend_pole_preserves_bones() {
+        for end in [Vec3::ZERO, -Vec3::Z * 0.41, Vec3::Y * 0.24] {
+            let joint = Pose::joint(Vec3::ZERO, end, end, 0.397);
+            assert!((joint.length() - 0.397).abs() < 0.0001);
+            assert!((joint.distance(end) - 0.397).abs() < 0.0001);
+        }
+    }
     #[test]
     fn contact_tiles_preserve_nearby_fixtures_and_their_order() {
         let mut scene = world();

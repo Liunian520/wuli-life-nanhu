@@ -14,6 +14,9 @@ pub(crate) fn cadence(speed: f32) -> f32 {
 pub(crate) struct Follow(Option<Vec2>);
 
 impl Follow {
+    pub(crate) fn speed(&self) -> f32 {
+        self.0.unwrap_or_default().length()
+    }
     pub(crate) fn step(&mut self, velocity: Vec2, dt: f32) {
         let previous = self.0.unwrap_or_default();
         let next = previous.lerp(velocity, 1. - (-18. * dt).exp());
@@ -38,6 +41,7 @@ pub(crate) struct Gait {
     relax: f32,
     bank: f32,
     grips: Option<[Vec3; 2]>,
+    air: traversal::AirPose,
 }
 
 impl Gait {
@@ -58,6 +62,23 @@ impl Gait {
             gait.turn = Quat::from_rotation_z(-gait.bank)
                 * Quat::from_rotation_x(load.z * 0.036)
                 * gait.turn;
+        }
+        let mut air = g.motion.air;
+        if air.weight > 0. {
+            // Both shoulders and the pelvis follow the same root transform.
+            // Blend targets, not resolved joints, to preserve the bone lengths.
+            // Hold the contact point in world space while the hips continue
+            // forward, including a landing across a change of heading.
+            air.plant_delta = (local * xyz(air.plant_delta, 0.)).xz();
+            gait.air = air;
+            let drop = vec3(
+                0.,
+                -0.102 * air.tuck - 0.143 * air.absorb,
+                0.061 * air.absorb,
+            );
+            gait.offset = gait.offset.lerp(drop, air.weight);
+            let turn = Quat::from_rotation_x(air.lean()) * Quat::from_rotation_y(air.twist());
+            gait.turn = gait.turn.slerp(turn, air.weight);
         }
         gait
     }
@@ -136,6 +157,7 @@ impl Gait {
             relax,
             bank: 0.,
             grips,
+            air: Default::default(),
         }
     }
 
@@ -200,13 +222,21 @@ impl Gait {
             0.034 * side * (1. - self.moving),
         ) - self.direction * travel;
         ankle.z -= self.direction.x.abs() * (side * 0.092 + swing * 0.075) * self.moving;
-        let hip = self.offset
+        let mut hip = self.offset
             + vec3(
                 0.094 * side,
                 0.878 + 0.007 * side * self.relax + 0.011 * self.moving * phase.cos(),
                 0.124 * ankle.z,
             );
-        let length = 0.398 + 0.013 * self.moving + 0.006 * self.run;
+        let mut length = 0.398 + 0.013 * self.moving + 0.006 * self.run;
+        let mut pitch = pitch;
+        let w = self.air.weight;
+        if w > 0. {
+            hip = hip.lerp(self.offset + vec3(0.098 * side, 0.878, 0.), w);
+            ankle = ankle.lerp(self.air.ankle(side) + xyz(self.air.plant_delta, 0.), w);
+            pitch += (self.air.shoe(side) - pitch) * w;
+            length += (0.397 - length) * w;
+        }
         let knee = Self::knee(hip, ankle, length, side * 0.102);
         ([hip, knee, ankle], pitch)
     }
@@ -310,6 +340,12 @@ impl Gait {
                 lower,
                 -side * (0.035 + 0.21 * self.run * (0.55 + 0.45 * trail)),
             );
+        if self.air.weight > 0. {
+            let hand = hand.lerp(shoulder + self.air.hand(side), self.air.weight);
+            let hand = shoulder + (hand - shoulder).clamp_length_max(0.608);
+            let elbow = Pose::joint(shoulder, hand, vec3(side * 0.40, -0.72, 0.89), 0.305);
+            return [shoulder, elbow, hand];
+        }
         [shoulder, elbow, hand]
     }
 
@@ -356,6 +392,66 @@ impl Gait {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn running_jump_keeps_the_support_foot_moving_relative_to_the_hips() {
+        let mut g = Game {
+            velocity: -Vec2::Y * 4.2,
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            g.foot_step(1. / 60., false, false);
+        }
+        g.foot_step(1. / 60., true, false);
+        while !g.motion.grounded {
+            g.foot_step(1. / 60., false, false);
+        }
+        let mut history = Vec::new();
+        for _ in 0..4 {
+            let pose = Gait::player(&g, Vec3::ZERO, false);
+            history.push([-1., 1.].map(|s| pose.leg(s).0[2].z + g.p.y));
+            g.foot_step(1. / 60., false, false);
+        }
+        assert!(
+            (0..2).any(|i| (history[0][i] - history[3][i]).abs() < 0.06),
+            "{history:?}"
+        );
+    }
+
+    #[test]
+    fn jumping_rig_keeps_joints_connected_through_takeoff_and_recovery() {
+        for phase in [0., PI, 1.2, 4.6] {
+            let mut g = Game {
+                velocity: -Vec2::Y * 6.8,
+                phase,
+                ..Default::default()
+            };
+            for _ in 0..30 {
+                g.motion.follow.step(g.velocity, 1. / 60.);
+            }
+            let mut last = Gait::player(&g, Vec3::ZERO, false);
+            for i in 0..164 {
+                g.foot_step(1. / 144., i == 0, false);
+                let pose = Gait::player(&g, Vec3::ZERO, false);
+                for side in [-1., 1.] {
+                    let [a, b, c] = pose.arm(side);
+                    assert!(
+                        b.distance(last.arm(side)[1]) < 0.11,
+                        "elbow snap at {i} {phase} {side}"
+                    );
+                    assert!(
+                        (a.distance(b) - 0.305).abs() < 0.001
+                            && (c.distance(b) - 0.305).abs() < 0.001
+                    );
+                    let [hip, knee, ankle] = pose.leg(side).0;
+                    for length in [hip.distance(knee), knee.distance(ankle)] {
+                        assert!((0.395..0.448).contains(&length), "{length}");
+                    }
+                }
+                last = pose;
+            }
+            assert_eq!(g.motion.air.weight, 0.);
+        }
+    }
     #[test]
     fn walking_soles_stay_planted_at_route_speed() {
         for (walker, width) in [(Walker::Student(3), 0.875), (Walker::Teacher(2), 1.1)] {

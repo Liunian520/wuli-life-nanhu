@@ -53,7 +53,9 @@ impl Raid {
             self.mobility_from = start;
             self.mobility_to = start;
         }
-        if !self.defending() {
+        // These guards respond to the roaming boss only. Neither library
+        // mission uses campus responders, even while the player is landing.
+        if !self.extracting() {
             let mut posts = std::array::from_fn::<_, { street::POSTS.len() }, _>(|i| i);
             posts.sort_by(|&a, &b| {
                 street::door(a)
@@ -67,6 +69,10 @@ impl Raid {
             }
         }
         self.mini_walls = Some(grid);
+    }
+
+    pub(crate) fn support_positions(&self) -> impl Iterator<Item = Vec2> + '_ {
+        self.support.actors.iter().map(|a| a.p)
     }
 
     pub(crate) fn responder(&self, id: usize) -> Option<(Vec2, f32, (f32, f32))> {

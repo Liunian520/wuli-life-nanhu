@@ -132,7 +132,7 @@ pub fn person(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: 
 pub(crate) fn player_body(s: &mut Scene, g: &Game, p: Vec2, y: f32, ride: Ride, close: bool) {
     let stride = match ride {
         Ride::Walk | Ride::Ready(_) => Some(false),
-        Ride::Action(pose) if pose.walking_armed() => Some(true),
+        Ride::Action(pose) if pose.uses_gait() => Some(pose.firearm),
         _ => None,
     }
     .map(|armed| gait::Gait::player(g, xyz(p, y + 0.048), armed));
@@ -247,6 +247,9 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
     let gait = match view {
         View::Player(stride, ..) | View::Sortie(stride, ..) => stride,
         View::Walker(_, _, Some(walk)) => Some(walk),
+        View::External(_) if matches!(ride, Ride::Walk) => {
+            Some(gait::Gait::walker(walk.0, walk.1, s.actor_time))
+        }
         View::Walker(w, _, None) if matches!(ride, Ride::Walk) => Some(gait::Gait::walker(
             walk.0,
             walk.1,
@@ -1037,7 +1040,7 @@ fn body(s: &mut Scene, p: Vec2, y: f32, yaw: f32, walk: (f32, f32), ride: Ride, 
         s.cube(0., 1.719, 0.102, 0.087, 0.02, 0.012, 0x191c1d);
         s.cube(0., 1.719, 0.11, 0.017, 0.018, 0.004, 0xb19a6e);
     }
-    if let Some(pose) = action {
+    if let Some(pose) = action.filter(|_| gait.is_none()) {
         pose.head(s, head, yaw);
     } else if near && !bike {
         let pivot = s.origin + Quat::from_rotation_y(-s.yaw) * vec3(0., 1.49, -0.04);

@@ -1594,15 +1594,18 @@ pub fn ceiling(at: Vec2) -> bool {
         d.x < p.width * 0.5 && d.y < p.depth * 0.5 + 3.4
     }) || ((433.4..598.).contains(&at.x) && (9.5..23.).contains(&(94. - at.y).abs()))
 }
-pub fn staff(s: &mut Scene, cam: &Camera3D) {
-    let mut attendant = |p: Vec2, angle: f32, shirt: u32| {
+pub fn staff(s: &mut Scene, cam: &Camera3D, clearance: f32) {
+    staff_positions(|p, angle, shirt| {
         if p.distance_squared(cam.target.xz()) < 24. * 24.
-            && p.distance_squared(cam.position.xz()) > 2.
+            && p.distance_squared(cam.position.xz()) > clearance
             && s.needs_walker(xyz(p, 0.011))
         {
             person(s, p, 0.011, angle, (0., 0.), Ride::Walk, shirt);
         }
-    };
+    });
+}
+
+pub(crate) fn staff_positions(mut attendant: impl FnMut(Vec2, f32, u32)) {
     for i in HALLS {
         let p = PLACES[i];
         for k in -2..=2 {

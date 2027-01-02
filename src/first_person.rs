@@ -10,6 +10,11 @@ impl Game {
             && !self.motion.crash.knocked()
     }
 
+    // Keep people visible at arm's length, even when they block a step.
+    pub(crate) fn actor_clearance_squared(&self) -> f32 {
+        if self.eye_view() { 0.16 } else { 1.96 }
+    }
+
     pub fn toggle_view(&mut self) {
         if self.race.active {
             // The race is driven from the seat; a third-person view would clip the dash.
@@ -130,6 +135,32 @@ impl Game {
                 pitch += (0.031 * wheel.brake - wheel.rider_pitch) * motion;
                 roll = wheel.lean * 0.34 * motion;
             }
+        } else if self.motion.water < 0.12 && !self.motion.climbing() && !self.event_active() {
+            // Follow the same distance clock as the planted feet. Sample only,
+            // since a frame can render the camera several times (e.g. mirrors).
+            let speed = self.motion.follow.speed();
+            let run = traversal::ease((speed - 3.8) / 4.);
+            let stance = match self.motion.stance {
+                traversal::Stance::Stand => 1.,
+                traversal::Stance::Squat => 0.56,
+                traversal::Stance::Crawl => 0.25,
+            };
+            let amount = traversal::ease(speed / 2.8)
+                * stance
+                * motion
+                * shake_scale
+                * (1. - self.motion.air.weight);
+            let sway = (self.phase - 0.18).cos();
+            let beat = (2. * self.phase - 0.27).sin();
+            let turn = self.chase.turn_load;
+            roll = amount * (sway * (0.009 + 0.005 * run) + 0.012 * turn);
+            // Keep the optical axis and ray origin stable in ranged combat.
+            if !self.firearms_mode() {
+                height += amount * beat * (0.019 + run * 0.012);
+                offset = dir(self.yaw).perp() * (amount * (sway * 0.019 + turn * 0.009));
+                pitch += amount * (0.004 + 0.003 * run) * (self.phase * 2. + 0.53).sin()
+                    + motion * self.motion.air.absorb * 0.028;
+            }
         }
         let shake = if self.firearms_mode() {
             self.raid.camera_shake(self.calm) * 0.45 * shake_scale
@@ -167,6 +198,67 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stride_sway_respects_calm_and_preserves_the_ranged_aim_line() {
+        let mut g = Game {
+            first_person: true,
+            velocity: Vec2::Y * 4.2,
+            ..Default::default()
+        };
+        for _ in 0..24 {
+            g.foot_step(1. / 60., false, false);
+        }
+        g.phase = 0.;
+        for _ in 0..12 {
+            g.chase.step_turn(0.04, 1. / 60.);
+        }
+        let ordinary = g.eye_camera();
+        assert!(ordinary.up.x.abs() > 0.011);
+        g.calm = true;
+        assert!(g.eye_camera().up.x.abs() < 0.26 * ordinary.up.x.abs());
+        g.mode = PlayMode::Invasion;
+        g.calm = false;
+        let aim = g.eye_camera();
+        g.phase = PI * 0.75;
+        assert_eq!(aim.position, g.eye_camera().position);
+        assert_eq!(aim.target, g.eye_camera().target);
+        g.reset_motion();
+        assert_eq!(g.chase.turn_load, 0.);
+    }
+    #[test]
+    fn motion_review_steps_move_the_eye_and_settle_without_aim_drift() {
+        let mut g = Game {
+            first_person: true,
+            ..Default::default()
+        };
+        let mut rise = 0_f32;
+        let mut sway = 0_f32;
+        let mut roll = 0_f32;
+        for _ in 0..60 {
+            g.velocity = dir(g.yaw) * 4.2;
+            g.foot_step(1. / 60., false, false);
+            let cam = g.eye_camera();
+            rise = rise
+                .max((cam.position.y - g.h - street::ground(g.p) - g.motion.head_height()).abs());
+            sway = sway.max(cam.position.xz().distance(g.p));
+            roll = roll.max(cam.up.x.abs());
+            assert_eq!(cam.position, g.eye_camera().position);
+        }
+        assert!(
+            (0.009..0.044).contains(&rise)
+                && (0.008..0.04).contains(&sway)
+                && (0.003..0.025).contains(&roll),
+            "{rise} {sway} {roll}"
+        );
+        g.velocity = Vec2::ZERO;
+        for _ in 0..48 {
+            g.foot_step(1. / 60., false, false);
+        }
+        let cam = g.eye_camera();
+        assert!(cam.position.xz().distance(g.p) < 0.0001 && cam.up.distance(Vec3::Y) < 0.0001);
+        assert_eq!((g.yaw, g.head_pitch), (0., 0.));
+    }
 
     #[test]
     fn combat_view_swap_preserves_the_aim_direction() {

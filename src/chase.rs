@@ -97,6 +97,7 @@ pub(crate) struct Chase {
     delay: f32,
     pub boom: Option<f32>,
     pub height_offset: f32,
+    pub turn_load: f32,
 }
 
 impl Chase {
@@ -105,6 +106,12 @@ impl Chase {
         self.delay = 0.;
         self.boom = None;
         self.height_offset = 0.;
+        self.turn_load = 0.;
+    }
+
+    pub fn step_turn(&mut self, delta: f32, dt: f32) {
+        let goal = (delta / (dt.max(0.001) * 3.6)).clamp(-1., 1.);
+        self.turn_load += (goal - self.turn_load) * (1. - (-13. * dt).exp());
     }
 
     // Smooth stair risers in the camera only. Never lag jumps, teleports

@@ -1779,7 +1779,7 @@ impl Game {
                 }
             }
         }
-        for (i, &p) in POSTS.iter().enumerate() {
+        for i in 0..POSTS.len() {
             if self.mode == PlayMode::Invasion
                 && let Some((pos, yaw, stride)) = self.raid.responder(i)
             {
@@ -1788,6 +1788,7 @@ impl Game {
                 }
                 continue;
             }
+            let p = door(i);
             if self
                 .pursuit
                 .as_ref()
@@ -1796,8 +1797,8 @@ impl Game {
             {
                 person(
                     s,
-                    door(i),
-                    floor(door(i)),
+                    p,
+                    floor(p),
                     PI,
                     (0., 0.),
                     Ride::Ready(Weapon::Stick),

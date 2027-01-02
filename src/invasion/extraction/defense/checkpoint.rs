@@ -646,6 +646,44 @@ mod tests {
     }
 
     #[test]
+    fn guard_resume_isolated_during_planning_next_wave_and_results() {
+        let scene = campus::world();
+        for relaxed in [false, true] {
+            let mut g = planning_game();
+            plan(&mut g).relaxed = relaxed;
+            // Default storage is in memory. Return to a populated campus
+            // before using the same Continue action as the menu.
+            g.sync_guard(0.);
+            g.leave_extraction();
+            let start = life::traffic::Frame::capture(&g);
+            g.step_traffic(&scene, start, 0.05);
+            assert!(std::cell::LazyCell::get(&g.crowd).is_some());
+            assert!(g.continue_guard());
+            g.prepare_defense_resume(&scene);
+            assert!(g.raid.planning());
+            assert_eq!(plan(&mut g).relaxed, relaxed);
+            let check = |g: &mut Game| {
+                let start = life::traffic::Frame::capture(g);
+                g.nearby_solids(&scene);
+                g.step_people(0.05, &scene);
+                g.step_traffic(&scene, start, 0.05);
+                assert!(!g.campus_npcs());
+                assert!(g.motion.pedestrians.is_empty());
+                assert!(std::cell::LazyCell::get(&g.crowd).is_none());
+                assert!(g.raid.support_positions().next().is_none());
+            };
+            check(&mut g);
+            plan(&mut g).pick(0);
+            plan(&mut g).launch();
+            assert!(!g.raid.planning() && !g.raid.finished());
+            check(&mut g);
+            g.raid.finish_defense(false);
+            assert!(g.raid.finished());
+            check(&mut g);
+        }
+    }
+
+    #[test]
     fn difficulty_follows_the_checkpoint_and_old_runs_are_standard() {
         let mut g = planning_game();
         plan(&mut g).relaxed = false;

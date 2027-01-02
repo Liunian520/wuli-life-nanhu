@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::HashMap;
 use traversal::{Solid, ease};
+mod spacing;
 
 pub(super) const RADIUS: f32 = 0.34;
 const NOTICE: f32 = 13.;
@@ -184,6 +185,9 @@ impl Surroundings<'_> {
 
 pub struct Crowd {
     pub(super) people: Vec<Option<Alert>>,
+    // Reuse the narrow-phase set. It is never populated for a defense or race.
+    close: Vec<spacing::Body>,
+    fixed: Vec<spacing::Body>,
     // Retain the last two corrected positions for swept pedestrian contacts.
     traffic_offset: Vec<Vec2>,
     previous_offset: Vec<Vec2>,
@@ -195,6 +199,8 @@ impl Default for Crowd {
     fn default() -> Self {
         Self {
             people: vec![None; COUNT],
+            close: Vec::new(),
+            fixed: Vec::new(),
             patches: HashMap::new(),
             traffic_offset: vec![Vec2::ZERO; COUNT],
             previous_offset: vec![Vec2::ZERO; COUNT],
@@ -213,6 +219,7 @@ impl Crowd {
         walls: &[Block],
     ) {
         self.traffic_time = time;
+        self.close.clear();
         self.previous_offset.copy_from_slice(&self.traffic_offset);
         for i in 0..COUNT {
             let offset = &mut self.traffic_offset[i];
@@ -264,6 +271,9 @@ impl Crowd {
                 *offset = Vec2::ZERO;
             } else {
                 *offset = p - goal;
+            }
+            if p.distance_squared(focus) < 48. * 48. {
+                self.close.push(spacing::Body::walker(i, p));
             }
         }
     }
@@ -865,6 +875,113 @@ impl Alert {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lecturer_interaction_follows_the_person_after_making_room() {
+        let mut g = Game::default();
+        let base = student(FACULTY_START, g.time).p;
+        g.p = base + Vec2::X * 9.15;
+        g.crowd.traffic_offset[FACULTY_START] = Vec2::X * 0.42;
+        assert!(g.can_ask_lecturer(&Scene::default()));
+    }
+
+    #[test]
+    fn motion_review_campus_walk_stops_in_front_of_an_interactive_lecturer() {
+        let scene = world();
+        let lecturer = student(FACULTY_START, 0.).p;
+        let mut g = Game {
+            mode: PlayMode::Daily,
+            first_person: true,
+            p: lecturer + Vec2::Y * 1.55,
+            ..Default::default()
+        };
+        let dt = 1. / 30.;
+        for _ in 0..24 {
+            let start = life::traffic::Frame::capture(&g);
+            g.time += dt;
+            g.nearby_solids(&scene);
+            g.step_people(dt, &scene);
+            g.velocity = -Vec2::Y * 4.2;
+            g.foot_step(dt, false, false);
+            g.step_traffic(&scene, start, dt);
+            let other = g.crowd.walker(FACULTY_START, g.time).p;
+            assert!(g.p.y > other.y && g.p.distance(other) >= 0.63);
+        }
+        assert!(g.p.distance(lecturer) < 0.68);
+        assert!(g.can_ask_lecturer(&scene));
+        assert_eq!(g.health, 100.);
+    }
+
+    #[test]
+    fn motion_review_sprinting_and_dodging_cannot_cross_a_walker() {
+        for mode in [PlayMode::Daily, PlayMode::Sightseeing, PlayMode::Invasion] {
+            for fps in [10, 30, 60, 144] {
+                let dt = 1. / fps as f32;
+                let at = student(0, 0.).p;
+                let mut g = Game {
+                    mode,
+                    p: at - Vec2::X * 0.94,
+                    ..Default::default()
+                };
+                let scene = Scene::default();
+                g.motion.grounded = true;
+                g.start_dodge(1.);
+                for _ in 0..(fps / 5) {
+                    g.velocity = Vec2::X * 7.;
+                    g.nearby_solids(&scene);
+                    g.foot_step(dt, false, false);
+                    assert!(
+                        g.p.x < at.x && g.p.distance(at) >= 0.625,
+                        "{mode:?} {fps} {:?}",
+                        g.p
+                    );
+                }
+                assert_eq!(g.health, 100.);
+                assert!(g.pursuit.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn simultaneous_contacts_leave_neither_shoulder_inside_the_player() {
+        let mut m = traversal::Motion::default();
+        let a = pt(-0.42, 0.);
+        let b = pt(0.42, 0.);
+        m.pedestrians = vec![(a, 0.), (b, 0.)];
+        let mut p = pt(0., 0.53);
+        for _ in 0..12 {
+            p = m.slide_past_people(p, -Vec2::Y * 0.08, 0., 0.);
+            assert!(p.distance(a).min(p.distance(b)) >= 0.639, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn motion_review_opposing_routes_and_stationary_player_keep_space() {
+        let scene = Scene::default();
+        // Same path, opposite directions. These two routes meet 46.5 m from the end.
+        let meet = 46.5 / 1.06;
+        let mut g = Game {
+            time: meet - 1.,
+            p: student(0, meet).p + Vec2::X * 3.,
+            ..Default::default()
+        };
+        for _ in 0..120 {
+            let start = life::traffic::Frame::capture(&g);
+            g.time += 1. / 60.;
+            g.step_traffic(&scene, start, 1. / 60.);
+            let a = g.crowd.walker(0, g.time).p;
+            let b = g.crowd.walker(30, g.time).p;
+            assert!(a.distance(b) >= 0.65, "{a:?} {b:?}");
+        }
+        assert!(g.crowd.walker(0, g.time).p.y > g.crowd.walker(30, g.time).p.y);
+        g.p = student(0, g.time).p;
+        let here = g.p;
+        let start = life::traffic::Frame::capture(&g);
+        g.time += 0.05;
+        g.step_traffic(&scene, start, 0.05);
+        assert_eq!(g.p, here);
+        assert!(g.crowd.walker(0, g.time).p.distance(here) >= 0.625);
+    }
 
     #[test]
     fn invasion_frightens_pedestrians_without_retaliation() {

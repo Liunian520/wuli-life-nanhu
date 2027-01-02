@@ -88,7 +88,7 @@ impl Game {
         {
             return false;
         }
-        let target = sample(0, self.time).p;
+        let target = self.crowd.walker(FACULTY_START, self.time).p;
         target.distance_squared(self.p) <= 9.0 * 9.0
             && clear_segment(&scene.walls, self.p, target, 0.02)
     }
@@ -111,7 +111,7 @@ impl Game {
             if self.crowd.people[i].is_some() {
                 continue;
             }
-            let who = sample(id, self.time);
+            let who = self.crowd.walker(i, self.time);
             let distance = who.p.distance(self.p);
             if distance > 11. || eye.distance_squared(who.p) < 0.4 {
                 continue;
