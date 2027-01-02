@@ -73,10 +73,15 @@ impl Batch<'_> {
 }
 
 fn restore<const N: usize>(data: &[u8], output: &mut [u8], flags: u32) {
-    for (lane, bytes) in data.chunks_exact(data.len() / N).enumerate() {
+    let (records, tail) = output.as_chunks_mut::<N>();
+    assert!(tail.is_empty() && data.len() == records.len() * N);
+    if records.is_empty() {
+        return;
+    }
+    for (lane, bytes) in data.chunks_exact(records.len()).enumerate() {
         let mut last = 0u8;
         let delta = flags & (1 << lane) != 0;
-        for (record, &b) in output.chunks_exact_mut(N).zip(bytes) {
+        for (record, &b) in records.iter_mut().zip(bytes) {
             last = if delta { last.wrapping_add(b) } else { b };
             record[lane] = last;
         }
