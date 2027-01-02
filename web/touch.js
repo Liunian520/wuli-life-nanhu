@@ -75,6 +75,12 @@
     pad.classList.toggle('mounted', !!(flags & 15));
     const scope = byId('scope'), reload = byId('reload'), weapon = byId('weapon');
     scope.setAttribute('aria-pressed', String(next.ads));
+    // Dismiss stale feedback after firing or swapping to a different mag.
+    if (byId('toast').textContent === '弹匣已满' &&
+        (!soloItem?.capacity || next.loaded < soloItem.capacity || next.loading)) {
+      clearTimeout(toastTimer);
+      byId('toast').textContent = '';
+    }
     const blade = next.kind === 9;
     if (flags & 32) byId('jump').textContent = next.intro ? '跳过' : jumpLabel(flags);
     // A blade encodes its catalogue index in the loaded-round field.
@@ -293,7 +299,11 @@
       if (kind === 'fire') firing = true;
       if (el.id === 'reload' && !el.disabled) {
         const info = raidState(state);
-        if (!(state & 32) && info.loaded >= [0,30,40,8,5,60,4,1,40][info.kind]) notify('弹匣已满');
+        // Invasion borrows the equipped armory model, including its magazine.
+        if (soloItem?.capacity && info.loaded >= soloItem.capacity) {
+          notify('弹匣已满');
+          return;
+        }
       }
       queued |= Number(el.dataset.raid);
     } else if (kind === 'menu') {

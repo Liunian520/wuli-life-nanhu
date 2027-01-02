@@ -527,10 +527,7 @@ impl Game {
         };
         self.velocity = Vec2::ZERO;
         self.bird = false;
-        self.bike = false;
-        self.driving = false;
-        self.scooter = false;
-        self.suspension = Default::default();
+        self.park_vehicle();
         self.h = traversal::surface_height(self.p, 99.);
         self.vy = 0.;
         self.face = 0.;

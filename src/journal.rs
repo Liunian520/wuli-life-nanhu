@@ -390,10 +390,7 @@ impl Game {
         }
         self.reset_motion();
         self.bird = false;
-        self.driving = false;
-        self.scooter = false;
-        self.bike = false;
-        self.suspension = Default::default();
+        self.park_vehicle();
         match t {
             Run => {
                 (self.p, self.yaw) = sports::runner(0.);

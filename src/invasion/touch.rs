@@ -159,13 +159,18 @@ impl super::Raid {
             }) << 30);
         #[link(wasm_import_module = "env")]
         unsafe extern "C" {
-            safe fn nanhu_solo_item(ptr: *const u8, len: usize, reserve: f64);
+            safe fn nanhu_solo_item(ptr: *const u8, len: usize, reserve: f64, capacity: u32);
         }
         if let Some(kind) = self.equipped_firearm {
             let (loaded, reserve) = self.round_counts(kind);
             if let Some(id) = self.gun_id(kind) {
                 let name = crate::armory::GUNS[id].name;
-                nanhu_solo_item(name.as_ptr(), name.len(), reserve as f64);
+                nanhu_solo_item(
+                    name.as_ptr(),
+                    name.len(),
+                    reserve as f64,
+                    u32::from(self.magazine.capacity(kind)),
+                );
             }
             flags |= ((kind.index() as i32 + 1) << 10)
                 | (i32::from(loaded) << 14)
@@ -173,7 +178,7 @@ impl super::Raid {
         }
         if let Some(blade) = self.blade_pose() {
             let name = crate::armory::KNIVES[usize::from(blade.kind)];
-            nanhu_solo_item(name.as_ptr(), name.len(), 0.);
+            nanhu_solo_item(name.as_ptr(), name.len(), 0., 0);
             flags |= (9 << 10) | (i32::from(blade.kind) << 14);
         }
         flags

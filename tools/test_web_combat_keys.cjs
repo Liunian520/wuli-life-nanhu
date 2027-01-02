@@ -24,6 +24,14 @@ async function exercise(browser, origin, scenario) {
   try {
     await ctx.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
     const page = await ctx.newPage(), errors = [];
+    if (mobile) await page.addInitScript(() => {
+      // Isolated inventory with a 50-round P90 in the SMG slot. Its capacity
+      // differs from the default 40-round MP7 even though both use kind 2.
+      const guns = Array(35).fill(0);
+      guns[15] = guns[31] = 1;
+      localStorage.setItem('nanhu.extraction.v3', 'NANHU3 ' +
+        [0,7,0,15,31,1,1,120,20,2,240,40,4,0,0,...guns,0,0,1,1].join(' '));
+    });
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
       const original = WebAssembly.instantiate;
@@ -70,6 +78,21 @@ async function exercise(browser, origin, scenario) {
     assert.equal(start.library, guard);
     assert.equal(start.kind, 2);
     if (mobile) {
+      assert.equal(start.rounds, 50);
+      await page.tap('#reload');
+      await page.waitForFunction(() => document.querySelector('#toast').textContent === '弹匣已满');
+      assert(!(await state()).loading);
+      await page.tap('#fire');
+      await page.waitForFunction(n => hud.rounds < n, start.rounds);
+      const spent = await state();
+      assert.equal(await page.locator('#toast').textContent(), '');
+      await page.tap('#reload');
+      await page.waitForFunction(() => hud.loading);
+      assert.notEqual(await page.locator('#toast').textContent(), '弹匣已满');
+      await page.waitForFunction(() => !hud.loading);
+      const refill = await state();
+      assert.equal(refill.rounds, start.rounds);
+      assert.equal(refill.reserve, spent.reserve - start.rounds + spent.rounds);
       await page.tap('#skills');
       await page.tap('#spells button:not(.solo-only)[data-code="Digit3"]');
       await weapon(9);

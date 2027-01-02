@@ -540,6 +540,16 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
     let u = Hud::new(font);
     let l = u.layout;
     let (w, h) = (l.w, l.h);
+    // Render the shared car interior behind prompts. Looking around,
+    // dismounting or switching views restores the ordinary compact HUD.
+    let cabin = g.driving
+        && g.eye_view()
+        && !g.vehicle_action_active()
+        && g.head_pitch.abs() < 0.37
+        && (g.yaw - g.face).cos() > 0.78;
+    if cabin {
+        crate::race::cockpit::draw(&u, g, g.velocity.length() * 3.6);
+    }
     let hp = [(
         "生命",
         g.health / 100.,
@@ -750,7 +760,7 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
     if let Some(msg) = warning {
         u.toast(msg, h - 170., SUN);
     }
-    if !dashboard && !touch {
+    if !dashboard && !cabin && !touch {
         let x = w - 204.;
         u.surface(x, h - 98., 182., 76.);
         u.text(state, x + 15., h - 67., 17., PAPER);
@@ -836,7 +846,31 @@ pub fn campus(g: &Game, s: &Scene, font: &Font) {
                 slot.name = "停用";
             }
         }
-        u.dock(&slots);
+        if cabin {
+            // Keep the existing shortcuts, but let both gauges remain readable.
+            let pitch = (w / 6.5).min(96.);
+            let y = h - (h / 680.).min(w / 1170.) * 211. - 18.;
+            u.tile(
+                w * 0.5 - 3. * pitch,
+                y,
+                6. * pitch,
+                29.,
+                8.,
+                tint(NIGHT, 0.86),
+            );
+            for (i, slot) in slots.iter().enumerate() {
+                u.center(
+                    &format!("{} {}", slot.key, slot.name),
+                    w * 0.5 + (i as f32 - 2.5) * pitch,
+                    y + 20.,
+                    14.,
+                    if slot.active { SUN } else { PAPER },
+                    pitch - 5.,
+                );
+            }
+        } else {
+            u.dock(&slots);
+        }
     }
     g.shop_book(font);
     if g.can_ask_lecturer(s) && g.ttl <= 0. {

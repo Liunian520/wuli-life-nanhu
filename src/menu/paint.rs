@@ -905,7 +905,7 @@ impl Menu {
             ),
             (
                 PlayMode::Race.label(),
-                "三条校园赛道，第一人称驾驶，挑战最佳圈速。",
+                "六条校园赛道，第一人称驾驶，挑战最佳圈速。",
                 "通过全部计时门，连续完成三圈。",
                 0,
             ),
@@ -929,7 +929,7 @@ impl Menu {
                     1 => "校园互动、设施损坏与追捕。",
                     2 => "选择专业，与同学一起守卫南湖。",
                     3 => "守卫图书馆或单人搜打撤。",
-                    4 => "三条赛道，第一人称三圈计时赛。",
+                    4 => "六条赛道，分别排名。",
                     _ => first,
                 };
                 l.fit(
@@ -991,22 +991,31 @@ impl Menu {
     fn circuits(&self, l: &Layout, font: &Font) {
         l.fit(
             font,
-            "三圈总用时含罚时，越快越靠前。每条赛道单独排名。",
+            "经典赛  /  三圈含罚时",
             pt(2., 178.),
             18.,
-            590.,
+            235.,
             c(PALE),
         );
-        for (i, t) in race::TRACKS.iter().enumerate() {
+        l.fit(
+            font,
+            "加长挑战  /  三圈含罚时",
+            pt(307., 178.),
+            18.,
+            230.,
+            c(PALE),
+        );
+        for i in 0..race::COURSES {
+            let t = race::track(i);
             let r = self.page.row(i);
             let active = i == self.selected;
             let ink = if active { c(NAVY) } else { WHITE };
             let accent = if active { ink } else { c(SUN) };
             l.option(r, active);
-            let mid = pt(61., r.y + r.h * 0.5);
+            let mid = pt(r.x + 36., r.y + r.h * 0.5);
             let lo = t.pts.iter().copied().reduce(Vec2::min).unwrap();
             let hi = t.pts.iter().copied().reduce(Vec2::max).unwrap();
-            let map = |p: Vec2| mid + (p - (lo + hi) * 0.5) * (60. / (hi - lo).max_element());
+            let map = |p: Vec2| mid + (p - (lo + hi) * 0.5) * (51. / (hi - lo).max_element());
             for j in 0..t.pts.len() {
                 l.line(
                     map(t.pts[j]),
@@ -1020,41 +1029,46 @@ impl Menu {
                 Rect::new(pin.x - 3., pin.y - 3., 6., 6.),
                 if active { WHITE } else { c(0x60ead0) },
             );
-            l.text(font, t.name, 122., r.y + 35., 24., ink);
+            let distance: f32 = (0..t.pts.len()).map(|j| race::leg(t, j).3).sum();
             l.fit(
                 font,
-                t.blurb,
-                pt(122., r.y + 67.),
-                17.,
-                337.,
-                if active { ink } else { c(PALE) },
+                &format!("{}  {}", i + 1, t.name),
+                pt(r.x + 73., r.y + 36.),
+                23.,
+                152.,
+                ink,
             );
-            l.text(
+            l.fit(
                 font,
-                &format!("{} 个计时门", t.gates.len()),
-                333.,
-                r.y + 34.,
+                &format!("{:.2} km   /   {} 门", distance * 0.001, t.gates.len()),
+                pt(r.x + 73., r.y + 65.),
                 17.,
-                accent,
+                153.,
+                if active {
+                    ink
+                } else if i >= race::TRACKS.len() {
+                    c(0x60ead0)
+                } else {
+                    c(PALE)
+                },
             );
-            l.chevron(456., mid.y, 1., accent);
-            let rank = i + race::TRACKS.len();
+            let rank = i + race::COURSES;
             let area = self.page.row(rank);
             let focused = self.selected == rank;
             l.option(area, focused);
             let tint = if focused { c(NAVY) } else { c(SUN) };
             l.icon(6, area.center().x, mid.y - 14., tint);
-            l.text(font, "排行榜", area.x + 24., mid.y + 25., 20., tint);
+            l.fit(font, "排行", pt(area.x + 9., mid.y + 25.), 19., 38., tint);
         }
         let tips = if controls::touch_screen() {
             [
                 "左手控制方向，右手加速、倒车或拉手刹。",
-                "每场有三次氮气加速。错过计时门时可复位，罚时 3 秒。",
+                "加长路线连续无碰撞过三门补一次氮气。复位罚时 3 秒。",
             ]
         } else {
             [
                 "W 加速    S 制动与倒车    A / D 转向    空格 手刹    Shift 氮气",
-                "1 / 2 / 3 选赛道    B 看榜    F 复位 +3 秒    R 重开    Esc 暂停",
+                "1–3 经典    4–6 加长    B 本赛道榜    F 复位 +3 秒    R 重开    Esc 暂停",
             ]
         };
         for (i, tip) in tips.iter().enumerate() {

@@ -906,10 +906,7 @@ impl Game {
         }
         self.reset_motion();
         self.bird = false;
-        self.bike = false;
-        self.driving = false;
-        self.scooter = false;
-        self.suspension = Default::default();
+        self.park_vehicle();
         self.clear_activity();
         self.h = library::DECK;
         self.p = library::CENTER

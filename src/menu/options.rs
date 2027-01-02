@@ -22,7 +22,11 @@ impl Options {
             track: music.track(),
             muted,
             sensitivity: (10. * controls.sensitivity).round() as u8,
-            first: g.first_person,
+            first: if g.race.active {
+                g.race.previous_view
+            } else {
+                g.first_person
+            },
             free: g.chase.free,
             calm: g.calm,
             lite: g.lite,
@@ -33,7 +37,9 @@ impl Options {
         controls.sensitivity = self.sensitivity as f32 / 10.;
         music.set_level(self.volume, self.muted);
         music.set_track(self.track);
-        if self.first != g.first_person {
+        if g.race.active {
+            g.race.previous_view = self.first;
+        } else if self.first != g.first_person {
             g.first_person = self.first;
             g.bird = false;
             g.head_pitch = 0.;

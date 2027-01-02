@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{
 async function testRace(browser,origin,width,height,touch) {
   const ctx = await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch});
   await ctx.route('**/*',r => new URL(r.request().url()).origin===origin?r.continue():r.abort());
-  const boards = ['race_central','race_outer','race_academy'];
+  const boards = ['race_central','race_outer','race_academy','race_south','race_double','race_switchback'];
   const viewed=[];
   // Serve isolated standings, without creating real runs or sending player data.
   await ctx.route('**/api/v1/app/leaderboards/**', async route=>{
@@ -53,10 +53,20 @@ async function testRace(browser,origin,width,height,touch) {
       await menuClick(180,499);
       await shot('picker');
       const i=width===844?1:width===390?2:0;
-      await menuClick(543,239+98*i);
+      await menuClick(267,239+98*i);
       await shot('rank');
       assert.deepEqual(viewed,[boards[i]]);
       await menuClick(525,598,660);
+      await menuClick(572,239+98*i);
+      await shot('long-rank');
+      assert.deepEqual(viewed,[boards[i],boards[i+3]]);
+      await menuClick(525,598,660);
+      // Preview the matching endurance layout, then cancel the fitting
+      // screen and confirm the original ranked course is still selectable.
+      await menuClick(360,239+98*i);
+      await page.waitForSelector('#glcanvas[data-menu-page=fitting]',{timeout:5000});
+      await shot('long-fitting');
+      await key('Escape');
       await menuClick(230,239+98*i);
     }else{
       await key('Enter');await shot('modes');
@@ -64,7 +74,10 @@ async function testRace(browser,origin,width,height,touch) {
       await key('Enter');await shot('picker');
       await key('b'); await shot('rank');
       assert.deepEqual(viewed,[boards[0]]);
-      await key('Escape');await key('Escape');await key('Enter');await key('1');
+      await key('Escape');await key('Escape');await key('Enter');
+      await key('6');
+      await page.waitForSelector('#glcanvas[data-menu-page=fitting]',{timeout:5000});
+      await key('Escape');await key('1');
     }
     await page.waitForSelector('#glcanvas[data-menu-page=fitting]',{timeout:5000});
     await key('Enter');await mode('playing');await phase('grid');await shot('grid');
@@ -86,6 +99,7 @@ async function testRace(browser,origin,width,height,touch) {
       assert.equal(await page.locator('#race-pad .active').count(),0);
       await button('KeyF').tap();await wait(450);await shot('recovered');
       await button('KeyR').tap();await phase('grid');
+      await button('KeyT').tap();await wait(280);await shot('next-grid');
       await button('Backspace').tap();
     }else{
       await key('Numpad3');await phase('run');
@@ -94,7 +108,19 @@ async function testRace(browser,origin,width,height,touch) {
       await key('Enter');await mode('playing');await key('r');await phase('grid');await key('Backspace');
     }
     await page.waitForFunction(()=>!document.querySelector('#pad').dataset.race,null,{timeout:5200});
-    await mode('playing');assert.deepEqual(errors,[]);
+    await mode('playing');
+    if (touch) {
+      // Leaving the cockpit returns to Daily. Start and reset a commute
+      // through the actual palette, without carrying the challenge bike out.
+      await page.tap('#more');
+      await page.tap('#extras button:not(.raid-only)[data-code="F3"]');
+      await page.waitForFunction(()=>document.querySelector('#ride').textContent==='下车');
+      await page.tap('#more');
+      await page.tap('#extras [data-code="KeyR"]');
+      await page.waitForFunction(()=>document.querySelector('#ride').textContent==='骑车');
+      await shot('daily-reset');
+    }
+    assert.deepEqual(errors,[]);
     console.log('PASS race',width,height,'selection, driving, recovery, restart, exit');
   } catch (e) {await shot('failed');throw e} finally {await ctx.close()}
 }

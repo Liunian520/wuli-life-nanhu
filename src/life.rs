@@ -1682,6 +1682,26 @@ mod tests {
         }
     }
     #[test]
+    fn leaving_a_borrowed_cycle_for_a_foot_activity_returns_the_slot() {
+        for route in 0..5 {
+            let mut g = Game {
+                bike: true,
+                borrowed: Some(parking::Bike { row: 9, slot: 2 }),
+                ..Game::default()
+            };
+            match route {
+                0 => g.practice(),
+                1 => g.watch_next(),
+                2 => g.visit_garden(),
+                3 => g.start_race(),
+                _ => g.start_ride(&[], 1),
+            }
+            assert!(g.borrowed.is_none(), "route {route}");
+            assert_eq!(g.bike, route == 4);
+        }
+    }
+
+    #[test]
     fn delivery_reaches_real_residence_doors() {
         let scene = world();
         for i in buildings::dorm_ids() {

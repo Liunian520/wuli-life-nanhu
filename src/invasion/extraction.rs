@@ -157,6 +157,9 @@ impl Sortie {
 
 impl Game {
     pub(crate) fn roam_view(&self) -> bool {
+        if self.race.active {
+            return self.race.previous_view;
+        }
         self.raid
             .sortie
             .as_ref()

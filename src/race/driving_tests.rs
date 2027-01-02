@@ -69,13 +69,19 @@ fn lookahead(t: &Track, p: Vec2, mut metres: f32) -> Vec2 {
 #[test]
 fn campus_three_laps_at_the_wheel() {
     let s = campus::world();
-    for (index, t) in TRACKS.iter().enumerate() {
+    for fps in [30, 60, 144] {
+        run_three_laps(&s, fps);
+    }
+}
+
+fn run_three_laps(s: &Scene, fps: usize) {
+    for index in 0..COURSES {
+        let t = track(index);
         let mut g = Game::default();
-        g.journal.workshop.track = index;
-        g.start_race();
-        let dt = 1. / 30.;
+        g.start_circuit(index);
+        let dt = 1. / fps as f32;
         let (mut hits, mut gates, mut distance) = (0, 0, 0.);
-        for frame in 0..30 * 420 {
+        for frame in 0..fps * 420 {
             if g.race.finished() {
                 break;
             }
@@ -86,7 +92,7 @@ fn campus_three_laps_at_the_wheel() {
                 if let Some(a) = q.question().map(|a| a.right) {
                     g.race.answer(a);
                 }
-                g.race_step(dt, g.p, &s);
+                g.race_step(dt, g.p, s);
                 continue;
             }
             let f = dir(g.face);
@@ -125,9 +131,9 @@ fn campus_three_laps_at_the_wheel() {
             } else {
                 0.
             };
-            g.nearby_solids(&s);
+            g.nearby_solids(s);
             let prev = (g.p, g.race.wall, g.race.next);
-            g.advance_car(dt, &s, gas, steer, false);
+            g.advance_car(dt, s, gas, steer, false);
             distance += g.p.distance(prev.0);
             if g.race.wall > prev.1 {
                 hits += 1;
@@ -135,7 +141,7 @@ fn campus_three_laps_at_the_wheel() {
             if g.race.next != prev.2 || g.race.finished() {
                 gates += 1;
             }
-            if frame % 1800 == 1799 {
+            if (frame + 1) % (fps * 60) == 0 {
                 eprintln!(
                     "{} {frame} {:?} lap {} next {} {:.1}m/s",
                     t.name, g.p, g.race.lap, g.race.next, speed
@@ -143,9 +149,12 @@ fn campus_three_laps_at_the_wheel() {
             }
         }
         eprintln!(
-            "{} time {:.2} splits {:?} penalties {:.2} distance {distance:.0}m rail_contacts {hits} gates {gates}",
+            "{} {fps}fps time {:.2} splits {:?} penalties {:.2} distance {distance:.0}m rail_contacts {hits} gates {gates}",
             t.name, g.race.clock, g.race.splits, g.race.penalty
         );
+        assert!(g.race.pace.delta.is_some());
+        assert!(g.race.pace.longest <= g.race.pace.clean);
+        assert!(usize::from(g.race.pace.clean) <= gates);
         assert!(hits < 4 && distance > 1500.);
         assert!(g.race.finished() && gates == t.gates.len() * usize::from(LAPS));
     }

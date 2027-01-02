@@ -1618,6 +1618,7 @@ impl Game {
             self.raid.ads = 0.;
         }
         let can_ads = !self.motion.dive.submerged()
+            && !self.vehicle_action_active()
             && !self.bird
             && !self.bike
             && !self.driving

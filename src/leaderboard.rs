@@ -22,6 +22,9 @@ pub enum BoardKey {
     RaceCentral,
     RaceOuter,
     RaceAcademy,
+    RaceSouth,
+    RaceDouble,
+    RaceSwitchback,
 }
 
 impl BoardKey {
@@ -35,7 +38,12 @@ impl BoardKey {
     pub fn is_race(self) -> bool {
         matches!(
             self,
-            Self::RaceCentral | Self::RaceOuter | Self::RaceAcademy
+            Self::RaceCentral
+                | Self::RaceOuter
+                | Self::RaceAcademy
+                | Self::RaceSouth
+                | Self::RaceDouble
+                | Self::RaceSwitchback
         )
     }
     pub fn is_library(self) -> bool {
@@ -50,6 +58,9 @@ impl BoardKey {
             Self::RaceCentral => "race_central",
             Self::RaceOuter => "race_outer",
             Self::RaceAcademy => "race_academy",
+            Self::RaceSouth => "race_south",
+            Self::RaceDouble => "race_double",
+            Self::RaceSwitchback => "race_switchback",
         }
     }
     pub fn short_label(self) -> &'static str {
@@ -61,6 +72,9 @@ impl BoardKey {
             Self::RaceCentral => "飞车 · 中环经典",
             Self::RaceOuter => "飞车 · 外环长线",
             Self::RaceAcademy => "飞车 · 学府环线",
+            Self::RaceSouth => "飞车 · 南湖大环",
+            Self::RaceDouble => "飞车 · 南北双环",
+            Self::RaceSwitchback => "飞车 · 学府折返",
         }
     }
     pub fn next(self) -> Self {
@@ -71,7 +85,10 @@ impl BoardKey {
             Self::LibraryRelaxed => Self::RaceCentral,
             Self::RaceCentral => Self::RaceOuter,
             Self::RaceOuter => Self::RaceAcademy,
-            Self::RaceAcademy => Self::InvasionScore,
+            Self::RaceAcademy => Self::RaceSouth,
+            Self::RaceSouth => Self::RaceDouble,
+            Self::RaceDouble => Self::RaceSwitchback,
+            Self::RaceSwitchback => Self::InvasionScore,
         }
     }
 }
@@ -108,7 +125,12 @@ impl LeaderboardEntry {
                 }
             }
             BoardKey::CampusTrial => return self.vehicle.clone(),
-            BoardKey::RaceCentral | BoardKey::RaceOuter | BoardKey::RaceAcademy => {
+            BoardKey::RaceCentral
+            | BoardKey::RaceOuter
+            | BoardKey::RaceAcademy
+            | BoardKey::RaceSouth
+            | BoardKey::RaceDouble
+            | BoardKey::RaceSwitchback => {
                 return self.fastest_lap_ms.map_or_else(
                     || "三圈完赛".to_owned(),
                     |ms| format!("最快圈 {}", race_time(ms)),
@@ -183,9 +205,12 @@ pub fn format_score(board: BoardKey, score_value: i64) -> String {
         BoardKey::InvasionScore | BoardKey::LibraryDefense | BoardKey::LibraryRelaxed => {
             format!("{score_value} 分")
         }
-        BoardKey::RaceCentral | BoardKey::RaceOuter | BoardKey::RaceAcademy => {
-            race_time(score_value)
-        }
+        BoardKey::RaceCentral
+        | BoardKey::RaceOuter
+        | BoardKey::RaceAcademy
+        | BoardKey::RaceSouth
+        | BoardKey::RaceDouble
+        | BoardKey::RaceSwitchback => race_time(score_value),
         BoardKey::CampusTrial => {
             let secs = (score_value.max(0) as f64) / 1000.0;
             format!("{secs:.2} 秒")
@@ -1803,14 +1828,15 @@ mod tests {
         c.finish(Action::Run(3, board), Err("offline".into()));
         assert!(!c.status_banner.unwrap().ok);
         assert_eq!(c.board, board);
-        for (i, track) in crate::race::TRACKS.iter().enumerate() {
-            assert!(track.board.short_label().contains(track.name));
+        for i in 0..crate::race::COURSES {
+            let track = crate::race::track(i);
+            assert!(crate::race::BOARDS[i].short_label().contains(track.name));
             assert_eq!(
-                track.board.next(),
-                if i == 2 {
+                crate::race::BOARDS[i].next(),
+                if i + 1 == crate::race::COURSES {
                     BoardKey::InvasionScore
                 } else {
-                    crate::race::TRACKS[i + 1].board
+                    crate::race::BOARDS[i + 1]
                 }
             );
         }
@@ -1822,10 +1848,12 @@ mod tests {
         assert_eq!(BoardKey::CampusTrial.next(), board);
         assert_eq!(board.next(), BoardKey::LibraryRelaxed);
         assert_eq!(board.next().next(), BoardKey::RaceCentral);
-        assert_eq!(
-            board.next().next().next().next().next(),
-            BoardKey::InvasionScore
-        );
+        let mut current = board.next();
+        for race_board in crate::race::BOARDS {
+            current = current.next();
+            assert_eq!(current, race_board);
+        }
+        assert_eq!(current.next(), BoardKey::InvasionScore);
         assert_eq!(board.path(), "/api/v1/app/leaderboards/library_defense");
         let mut c = LeaderboardClient {
             device: Some("c".repeat(64)),

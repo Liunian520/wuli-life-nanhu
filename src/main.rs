@@ -533,6 +533,7 @@ impl Game {
             calm: self.calm,
             best_trial: self.best_trial,
             ride_bests: std::mem::take(&mut self.ride_bests),
+            race: self.race.between_rounds(),
             lb,
 
             ..Self::default()
@@ -731,12 +732,8 @@ impl Game {
             self.scooter = action.kind == VehicleKind::Scooter;
             self.suspension = Default::default();
         } else {
-            self.driving = false;
-            self.bike = false;
-            self.scooter = false;
-            self.borrowed = None;
+            self.park_vehicle();
             self.h = traversal::vehicle_ground(self.p);
-            self.suspension = Default::default();
         }
         self.vehicle_action = None;
         if let Some(service) = action.service {
@@ -1007,21 +1004,7 @@ impl Game {
         let reset =
             self.can_travel() && is_key_pressed(if invasion { KeyCode::Home } else { KeyCode::R });
         if reset {
-            self.clear_activity();
-            self.reset_motion();
-            self.dorm = None;
-            self.p = START;
-            self.h = 0.;
-            self.vy = 0.;
-            self.suspension = Default::default();
-            self.yaw = 0.;
-            self.face = 0.;
-            self.velocity = Vec2::ZERO;
-            self.pitch = if self.trial { 0.22 } else { -0.038 };
-            self.bird = false;
-            self.vehicle_action = None;
-            self.vehicle_pending = None;
-            self.zoom = 4.9;
+            self.return_to_start();
         }
         if !invasion
             && !self.has_firearm_rig()
@@ -1204,6 +1187,8 @@ impl Game {
         let last_face = self.face;
         self.suspension.drive = Vec2::ZERO;
         if self.driving {
+            self.suspension.cabin_steer +=
+                (keys.x - self.suspension.cabin_steer) * (1. - (-10. * dt).exp());
             let gas = keys.y;
             let brake = input.down(KeyCode::Space);
             let v = self.velocity.dot(dir(self.face));
@@ -1407,6 +1392,44 @@ impl Game {
             );
         }
     }
+    // A reset ends the commute. Leave regular vehicles alone, but return
+    // the temporary challenge bike and retire the old destination message.
+    fn return_to_start(&mut self) {
+        let ride = self.challenge.is_some();
+        if ride {
+            self.park_vehicle();
+        }
+        self.clear_activity();
+        self.reset_motion();
+        self.dorm = None;
+        self.p = START;
+        self.suspension = Default::default();
+        self.yaw = 0.;
+        self.face = 0.;
+        self.pitch = if self.trial { 0.22 } else { -0.038 };
+        self.bird = false;
+        self.zoom = 4.9;
+        self.path.clear();
+        if self.mode != PlayMode::Invasion {
+            self.say(
+                if ride {
+                    "通学挑战已结束  /  已回到起点"
+                } else {
+                    "已回到起点"
+                }
+                .into(),
+            );
+        }
+    }
+    // Only for an intentional dismount. Fatal crashes keep their loan for
+    // the fallen-bike pose until the round resets.
+    fn park_vehicle(&mut self) {
+        self.bike = false;
+        self.scooter = false;
+        self.driving = false;
+        self.borrowed = None;
+        self.suspension = Default::default();
+    }
     fn visit_zhiyuan(&mut self) {
         if !self.can_travel() {
             return;
@@ -1565,6 +1588,11 @@ impl Game {
             .sum()
     }
     fn navigate(&mut self, w: &[Block]) {
+        // Race guidance comes from the circuit. Don't plan a walking route
+        // to a daily objective every time the car moves.
+        if self.race.active {
+            return;
+        }
         if self.ride_navigation() {
             return;
         }
@@ -1842,7 +1870,10 @@ impl Game {
         }
         let motion = if self.calm { 0.22 } else { 1. };
         let pitch = self.pitch
-            - (self.suspension.pitch * 0.28 + self.suspension.head_pitch * 0.48) * motion;
+            - (self.suspension.pitch * 0.28
+                + self.suspension.head_pitch * 0.48
+                + self.suspension.bump.y * 0.58)
+                * motion;
         let sight = xyz(d * pitch.cos(), -pitch.sin());
         let lift = if self.bike {
             self.suspension.rider_lift + self.suspension.seat_lift
@@ -1852,7 +1883,11 @@ impl Game {
         let shoulder = ads_k * (1. - ir_k);
         let base = xyz(
             self.p,
-            self.h + eye + self.suspension.road_lift + lift * motion + self.chase.height_offset,
+            self.h
+                + eye
+                + self.suspension.road_lift
+                + (lift + self.suspension.bump.x * 0.8) * motion
+                + self.chase.height_offset,
         );
         // Sweep the actual shoulder offset and changing pivot height, so
         // that backing up against a wall doesn't push the sight through it.
@@ -3265,7 +3300,8 @@ async fn main() {
                 }
             }
         } else if g.race.active {
-            if !hide {
+            // H hides driving instruments, never a blocking question or the result.
+            if !hide || g.race.quiz_active() || g.race.finished() {
                 race::hud(&g, &font);
             }
         } else {
@@ -4342,6 +4378,20 @@ mod tests {
         game.navigate(&[]);
         assert!(game.path.is_empty());
     }
+    #[test]
+    fn return_from_commute_clears_the_loan_and_obsolete_start_prompt() {
+        let mut g = Game::default();
+        g.start_ride(&[], 1);
+        assert!(g.bike && g.challenge.is_some() && g.commuting);
+        g.return_to_start();
+        assert_eq!(g.p, START);
+        assert!(!g.bike && g.challenge.is_none() && !g.commuting);
+        assert!(g.path.is_empty() && g.toast.contains("挑战已结束"));
+        g.driving = true;
+        g.return_to_start();
+        assert!(g.driving && !g.toast.contains("通学"));
+    }
+
     #[test]
     fn vehicle_mount_and_dismount_actions_finish_in_order() {
         let mut g = Game::default();

@@ -301,10 +301,8 @@ impl Game {
         self.reset_motion();
         self.bird = false;
         self.wildlife.watching = false;
+        self.park_vehicle();
         self.bike = true;
-        self.scooter = false;
-        self.driving = false;
-        self.suspension = Default::default();
         self.p = if dorm == 0 {
             pt(-395., 101.)
         } else {

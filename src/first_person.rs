@@ -87,7 +87,8 @@ impl Game {
             };
             height +=
                 (eye - height + wheel.road_lift + lift * motion - self.motion.fx.sink) * seated;
-            pitch += (tilt - 0.06 - wheel.head_pitch * motion) * seated;
+            height += wheel.bump.x * motion * seated;
+            pitch += (tilt - 0.06 - (wheel.head_pitch + wheel.bump.y) * motion) * seated;
             fovy += seated * (0.055 + 0.085 * motion * traversal::ease(speed / 15.));
             if kind == VehicleKind::Car {
                 pitch -= wheel.pitch * 0.36 * motion;

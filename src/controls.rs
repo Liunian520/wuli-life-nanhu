@@ -291,7 +291,7 @@ impl Controls {
         }
     }
 
-    fn dragging(&self) -> bool {
+    pub(crate) fn dragging(&self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
             self.last_status == 2

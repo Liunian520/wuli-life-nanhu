@@ -10,10 +10,13 @@ const QUIT: Rect = Rect::new(673., 10., 149., 50.);
 const PREV: Rect = Rect::new(24., 398., 128., 60.);
 const NEXT: Rect = Rect::new(180., 398., 128., 60.);
 const ROUTE: Rect = Rect::new(350., 234., 470., 170.);
-const TRACK_CHIPS: [Rect; 3] = [
-    Rect::new(358., 162., 116., 34.),
-    Rect::new(480., 162., 116., 34.),
-    Rect::new(602., 162., 116., 34.),
+const TRACK_CHIPS: [Rect; race::COURSES] = [
+    Rect::new(358., 162., 72., 36.),
+    Rect::new(435., 162., 72., 36.),
+    Rect::new(512., 162., 72., 36.),
+    Rect::new(589., 162., 72., 36.),
+    Rect::new(666., 162., 72., 36.),
+    Rect::new(743., 162., 72., 36.),
 ];
 fn row(i: usize) -> Rect {
     Rect::new(24., 88. + i as f32 * 76., 284., 68.)
@@ -208,7 +211,7 @@ impl Game {
             w.select((page + 1) % pages * PAGE);
         }
         if workshop::pack_of(w.selected).is_none() && is_key_pressed(T) {
-            w.track = (w.track + 1) % race::TRACKS.len();
+            w.track = (w.track + 1) % race::COURSES;
             w.preview = 0;
         }
         for (i, chip) in TRACK_CHIPS.into_iter().enumerate() {
@@ -436,7 +439,7 @@ impl Game {
                         format!(
                             "{} 圈计时  /  {} 条赛道  /  {} 个计时点",
                             race::LAPS,
-                            race::TRACKS.len(),
+                            race::COURSES,
                             race::track(self.journal.workshop.track).gates.len()
                         ),
                         status,
@@ -485,10 +488,9 @@ impl Game {
             let t = race::track(w.track);
             text("武理飞车", 358., 110., 26., white);
             text("内置活动  /  日常模式的南湖校区", 358., 142., 16., sub);
-            text("T 换赛道  ·  开局按 1 2 3 直选", 588., 110., 13., gold);
-            // Track picker: three circuits, the chosen one carries the accent.
-            for (i, track) in race::TRACKS.iter().enumerate() {
-                let r = TRACK_CHIPS[i];
+            text("T 换赛道  ·  1–3 经典  4–6 加长", 588., 110., 13., gold);
+            for (i, r) in TRACK_CHIPS.into_iter().enumerate() {
+                let track = race::track(i);
                 let on = i == w.track;
                 p.rect(
                     r.x,
@@ -505,10 +507,14 @@ impl Game {
                 );
                 text(
                     track.name,
-                    r.x + 12.,
-                    r.y + 24.,
-                    17.,
-                    if on { 0x0b1a29 } else { white },
+                    r.x + 7.,
+                    r.y + 23.,
+                    14.,
+                    if on || i < race::TRACKS.len() {
+                        white
+                    } else {
+                        mint
+                    },
                 );
             }
             text(t.blurb, 358., 216., 15., white);
@@ -521,7 +527,7 @@ impl Game {
                 if i == 0 {
                     text("起点  /  三圈计时", 583., y + 24., 16., sub);
                 } else {
-                    let gap = gate.at.distance(t.gates[i - 1].at);
+                    let gap = race::route_to(t, t.gates[i - 1].at, gate.at, |_, _| {});
                     text(&format!("{gap:.0} 米"), 583., y + 24., 17., sub);
                 }
             }

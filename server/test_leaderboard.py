@@ -48,6 +48,8 @@ class BoardTest(unittest.TestCase):
 
         now = int(lb.time.time())
         player = self.subject
+        self.assertEqual(set(lb.RACE_BOARDS), {"race_central", "race_outer", "race_academy",
+                                              "race_south", "race_double", "race_switchback"})
         for i, board in enumerate(lb.RACE_BOARDS):
             self.board = board
             self.subject = player

@@ -1,10 +1,14 @@
-//! 武理飞车：南湖校区三条赛道的三圈计时赛。
+//! 武理飞车：三条经典路线及三条加长挑战，分赛道排名。
 //! 从模式选择或工坊进入，独立处理驾驶输入、计时和判罚。
 use super::*;
 
+pub(crate) mod cockpit;
 #[cfg(test)]
 mod driving_tests;
+mod endurance;
 mod handling;
+mod meeting;
+mod pace;
 
 pub(crate) const LAPS: u8 = 3;
 const COUNTDOWN: f32 = 3.;
@@ -13,6 +17,10 @@ const RAIL_GAP: f32 = 1.5;
 /// How far ahead the guide starts calling the corner.
 const CALL_AHEAD: f32 = 76.;
 pub(crate) const NITRO_USES: u8 = 3;
+const CONE_RADIUS: f32 = 1.55;
+const BARRIER_RADIUS: f32 = 2.1;
+const WALKER_RADIUS: f32 = 1.7;
+const COUNSELOR_RADIUS: f32 = 1.9;
 const NITRO_TIME: f32 = 2.2;
 const NITRO_COOL: f32 = 12.;
 const NITRO_TOP: f32 = 52.;
@@ -30,7 +38,6 @@ pub(crate) struct Gate {
 /// One circuit: a closed centreline, the gates on it and the obstacles.
 pub(crate) struct Track {
     pub key: &'static str,
-    pub board: leaderboard::BoardKey,
     pub name: &'static str,
     pub blurb: &'static str,
     pub grid: Vec2,
@@ -296,7 +303,6 @@ static C_CROSSINGS: [(Vec2, Vec2, f32); 3] = [
 pub(crate) static TRACKS: [Track; 3] = [
     Track {
         key: "中环经典",
-        board: leaderboard::BoardKey::RaceCentral,
         name: "中环经典",
         blurb: "南湖中环约 940 米，四个直角弯，练走线",
         grid: Vec2::new(-26., 87.),
@@ -310,9 +316,8 @@ pub(crate) static TRACKS: [Track; 3] = [
     },
     Track {
         key: "外环长线",
-        board: leaderboard::BoardKey::RaceOuter,
         name: "外环长线",
-        blurb: "绕校区外圈约 1.3 公里，长直道配一座环岛",
+        blurb: "绕校区外圈约 1.25 公里，长直道配一座环岛",
         grid: Vec2::new(4., 87.),
         heading: PI * 0.5,
         half: 4.,
@@ -324,9 +329,8 @@ pub(crate) static TRACKS: [Track; 3] = [
     },
     Track {
         key: "学府环线",
-        board: leaderboard::BoardKey::RaceAcademy,
         name: "学府环线",
-        blurb: "环博学主楼的弯道小环约 540 米，最考技术",
+        blurb: "环博学主楼的弯道小环约 560 米，最考技术",
         grid: Vec2::new(66., -217.),
         heading: -PI * 0.5,
         half: 6.,
@@ -338,8 +342,33 @@ pub(crate) static TRACKS: [Track; 3] = [
     },
 ];
 
+pub(crate) const COURSES: usize = TRACKS.len() + endurance::LONG.len();
+pub(crate) const SELECT_KEYS: [KeyCode; COURSES] = [
+    KeyCode::Key1,
+    KeyCode::Key2,
+    KeyCode::Key3,
+    KeyCode::Key4,
+    KeyCode::Key5,
+    KeyCode::Key6,
+];
+
+// Board order is shared by the picker, run ticket and finish receipt.
+pub(crate) const BOARDS: [leaderboard::BoardKey; COURSES] = [
+    leaderboard::BoardKey::RaceCentral,
+    leaderboard::BoardKey::RaceOuter,
+    leaderboard::BoardKey::RaceAcademy,
+    leaderboard::BoardKey::RaceSouth,
+    leaderboard::BoardKey::RaceDouble,
+    leaderboard::BoardKey::RaceSwitchback,
+];
+fn ranked_board(i: usize) -> Option<leaderboard::BoardKey> {
+    BOARDS.get(i).copied()
+}
+
 pub(crate) fn track(i: usize) -> &'static Track {
-    &TRACKS[i.min(TRACKS.len() - 1)]
+    TRACKS
+        .get(i)
+        .unwrap_or_else(|| &endurance::LONG[(i - TRACKS.len()).min(endurance::LONG.len() - 1)])
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -377,6 +406,14 @@ struct Walker {
 }
 
 impl Walker {
+    fn walk(&mut self, dt: f32) {
+        let facing = if self.axis.x + self.axis.y >= 0. {
+            1.
+        } else {
+            -1.
+        };
+        self.phase += self.speed * dt * facing;
+    }
     fn pos(self) -> Vec2 {
         self.at + self.axis * (self.phase.sin() * self.span)
     }
@@ -404,6 +441,9 @@ pub(crate) struct Quiz {
     pub tries: u8,
     /// Answer feedback: (correct?, seconds left). Input is ignored until it ends.
     pub flash: Option<(bool, f32)>,
+    // Snapshot the submitted choice. A replacement is drawn immediately but
+    // must not appear behind feedback belonging to the preceding question.
+    submitted: Option<(usize, u8)>,
 }
 
 /// Feedback on the last answer, plus the running tally.
@@ -520,7 +560,7 @@ static ASKS: [Ask; 10] = [
 
 pub(crate) struct Race {
     pub active: bool,
-    /// Index into [`TRACKS`].
+    /// Course index, including the local challenges.
     pub track: usize,
     phase: Phase,
     countdown: f32,
@@ -541,7 +581,10 @@ pub(crate) struct Race {
     reverse_delay: f32,
     pub(crate) chassis: handling::Chassis,
     // Session records never carry from the short course to a longer circuit.
-    records: [Option<f32>; TRACKS.len()],
+    records: [Option<f32>; COURSES],
+    traces: [pace::Trace; COURSES],
+    pace: pace::Pace,
+    pub(crate) previous_view: bool,
     pub wrong: f32,
     /// Nitro charges left this race, the burn timer and the recharge timer.
     pub nitro: u8,
@@ -586,7 +629,10 @@ impl Race {
             steer: 0.,
             reverse_delay: 0.,
             chassis: Default::default(),
-            records: [None; TRACKS.len()],
+            records: [None; COURSES],
+            traces: Default::default(),
+            pace: Default::default(),
+            previous_view: false,
             wrong: 0.,
             nitro: NITRO_USES,
             boost: 0.,
@@ -627,7 +673,7 @@ impl Race {
         r
     }
     pub(crate) fn stop(&mut self) {
-        *self = Self::default();
+        *self = self.between_rounds();
     }
     pub(crate) fn phase(&self) -> Phase {
         self.phase
@@ -682,6 +728,7 @@ impl Race {
         self.penalty += seconds;
         self.flash = 1.6;
         if self.phase == Phase::Running {
+            self.break_streak();
             self.added_ms = self
                 .added_ms
                 .saturating_add((seconds * 1000.).round() as u32);
@@ -716,8 +763,12 @@ impl Race {
     }
     fn restart_on(&mut self, index: usize, seed: u64) {
         let mut records = self.records;
-        records[self.track] = self.best;
+        if self.active {
+            records[self.track] = self.best;
+        }
         *self = Self {
+            traces: std::mem::take(&mut self.traces),
+            previous_view: self.previous_view,
             best: records[index],
             records,
             ..Self::start(index, seed)
@@ -739,13 +790,14 @@ impl Race {
             return false;
         }
         let slot = usize::from(q.stage - 1);
+        q.submitted = Some((q.order[slot], pick));
         if ASKS[q.order[slot]].right == pick {
             q.picked[slot] = pick as i8;
             q.right += 1;
             q.flash = Some((true, 0.75));
             return false;
         }
-        q.tries += 1;
+        q.tries = q.tries.saturating_add(1);
         q.picked[slot] = -1;
         q.flash = Some((false, 1.45));
         // Draw a fresh question the player has not seen in this meeting.
@@ -777,6 +829,7 @@ impl Race {
             return;
         }
         q.flash = None;
+        q.submitted = None;
         if !ok {
             q.picked[usize::from(q.stage - 1)] = -1;
             return;
@@ -799,6 +852,7 @@ impl Race {
         self.spawn = COUNSELOR_GAP.0 + self.rand() * (COUNSELOR_GAP.1 - COUNSELOR_GAP.0);
     }
     fn open_quiz(&mut self) {
+        self.break_streak();
         self.phase = Phase::Quiz;
         self.boost = 0.;
         self.counselor = None;
@@ -820,33 +874,46 @@ impl Race {
             right: 0,
             tries: 0,
             flash: None,
+            submitted: None,
         });
     }
     fn spawn_counselor(&mut self, t: &'static Track) {
         let n = t.pts.len();
-        let mut fallback = None;
-        for _ in 0..10 {
-            let i = (self.rand() * n as f32) as usize % n;
-            let (a, _, d, len) = leg(t, i);
-            let u = 8. + self.rand() * (len * 0.8 - 8.).max(1.);
-            let at = a + d * u.min(len - 2.) + d.perp() * (self.rand() * 2. - 1.) * (t.half - 2.6);
-            if t.gates.iter().all(|g| g.at.distance(at) > 24.) {
-                self.counselor = Some(Counselor {
-                    at,
-                    face: d.x.atan2(-d.y) + PI,
-                    sway: self.rand() * 6.,
-                });
-                return;
+        // Sampling by arc length keeps a densely subdivided bend from
+        // attracting most meetings. Leave braking distance at the first sighting.
+        let length: f32 = (0..n).map(|i| leg(t, i).3).sum();
+        for _ in 0..24 {
+            let mut remaining = self.rand() * length;
+            for i in 0..n {
+                let (a, _, d, len) = leg(t, i);
+                if remaining >= len {
+                    remaining -= len;
+                    continue;
+                }
+                let at = a + d * remaining + d.perp() * (self.rand() * 2. - 1.) * (t.half - 2.6);
+                if self.prev.distance_squared(at) > 72. * 72.
+                    && t.gates
+                        .iter()
+                        .all(|g| g.at.distance_squared(at) > 24. * 24.)
+                    && t.barriers
+                        .iter()
+                        .chain(t.cones)
+                        .all(|p| p.distance_squared(at) > 12. * 12.)
+                    && t.crossings
+                        .iter()
+                        .all(|(p, _, _)| p.distance_squared(at) > 10. * 10.)
+                {
+                    self.counselor = Some(Counselor {
+                        at,
+                        face: d.x.atan2(-d.y) + PI,
+                        sway: self.rand() * 6.,
+                    });
+                    return;
+                }
+                break;
             }
-            fallback = Some(at);
         }
-        if let Some(at) = fallback {
-            self.counselor = Some(Counselor {
-                at,
-                face: 0.,
-                sway: 0.,
-            });
-        }
+        // If no safe position exists, leave this interval empty.
     }
 
     /// One simulation step. `from`/`to` are the car positions around the step.
@@ -865,8 +932,7 @@ impl Race {
         for w in &mut self.walkers {
             w.flee = (w.flee - dt).max(0.);
             if w.flee <= 0. {
-                let facing = if w.axis.x + w.axis.y >= 0. { 1. } else { -1. };
-                w.phase += w.speed * dt * facing;
+                w.walk(dt);
             }
         }
         if let Some(c) = self.counselor.as_mut() {
@@ -877,6 +943,7 @@ impl Race {
                 self.countdown -= dt;
                 if self.countdown <= 0. {
                     self.phase = Phase::Running;
+                    self.sample(to);
                     return Some(Tell::Go);
                 }
                 Some(Tell::Countdown)
@@ -886,6 +953,7 @@ impl Race {
                 self.clock += dt;
                 self.lap_clock += dt;
                 self.penalty += dt;
+                self.sample(to);
                 self.advance_quiz(dt);
                 if self.quiz_cleared() {
                     self.close_quiz();
@@ -903,9 +971,22 @@ impl Race {
                 }
                 let gate = &t.gates[self.next];
                 if !crossed(gate, from, to) {
+                    self.sample(to);
                     return None;
                 }
+                // Compare both cars at the crossing, not at the next rendered frame.
+                let axis = dir(gate.heading);
+                let tail = ((to - gate.at).dot(axis) / (to - from).dot(axis)).clamp(0., 1.);
+                let carry = dt * tail;
+                self.mark_gate(self.lap_clock - carry, to.lerp(from, tail));
+                if self.track >= TRACKS.len()
+                    && self.pace.streak > 0
+                    && self.pace.streak.is_multiple_of(3)
+                {
+                    self.nitro = (self.nitro + 1).min(NITRO_USES);
+                }
                 if self.next > 0 {
+                    self.sample(to);
                     self.next = if self.next == t.gates.len() - 1 {
                         0
                     } else {
@@ -914,8 +995,6 @@ impl Race {
                     return Some(Tell::Gate(self.next));
                 }
                 // Give the fraction after the finish line to the next lap.
-                let axis = dir(gate.heading);
-                let carry = dt * ((to - gate.at).dot(axis) / (to - from).dot(axis)).clamp(0., 1.);
                 self.lap_clock -= carry;
                 self.splits[usize::from(self.lap - 1)] = self.lap_clock;
                 let lap = self.lap_clock;
@@ -958,6 +1037,33 @@ pub(crate) fn leg_at(t: &Track, p: Vec2) -> usize {
             gap(*a).total_cmp(&gap(*b))
         })
         .unwrap_or(0)
+}
+
+/// Measure the actual road between projections, including the finish wrap.
+pub(crate) fn route_to(t: &Track, from: Vec2, to: Vec2, mut draw: impl FnMut(Vec2, Vec2)) -> f32 {
+    let first = leg_at(t, from);
+    let last = leg_at(t, to);
+    let mut metres = 0.;
+    for step in 0..=t.pts.len() {
+        let i = (first + step) % t.pts.len();
+        let (a, _, d, len) = leg(t, i);
+        let u = if step == 0 {
+            (from - a).dot(d).clamp(0., len)
+        } else {
+            0.
+        };
+        let v = (to - a).dot(d).clamp(0., len);
+        let end = i == last && v >= u;
+        let stop = if end { v } else { len };
+        if stop > u {
+            draw(a + d * u, a + d * stop);
+            metres += stop - u;
+        }
+        if end {
+            break;
+        }
+    }
+    metres
 }
 
 /// Where the road goes: the signed turn and the distance to the bend.
@@ -1090,6 +1196,16 @@ fn crossed(g: &Gate, from: Vec2, to: Vec2) -> bool {
 
 impl Game {
     pub(crate) fn start_race(&mut self) {
+        let index = self.journal.workshop.track;
+        self.start_circuit(if index < COURSES {
+            index
+        } else {
+            TRACKS.len() - 1
+        });
+    }
+    pub(crate) fn start_circuit(&mut self, index: usize) {
+        self.journal.workshop.track = index;
+        self.journal.workshop.preview = 0;
         self.clear_activity();
         self.wildlife.watching = false;
         self.deliveries.tracking = None;
@@ -1099,13 +1215,12 @@ impl Game {
         self.trial = false;
         self.bird = false;
         self.mode = PlayMode::Race;
+        self.park_vehicle();
         self.driving = true;
-        self.bike = false;
-        self.scooter = false;
+        self.race.previous_view = self.roam_view();
         self.first_person = true;
-        let index = self.journal.workshop.track.min(TRACKS.len() - 1);
         let seed = (self.time * 1_000.) as u64 ^ 0x5f3a_2b91;
-        self.race = Race::start(index, seed);
+        self.race.restart_on(index, seed);
         self.place_on_grid();
         let name = track(index).name;
         self.say(format!("武理飞车  /  {name}  /  三圈计时赛"));
@@ -1128,13 +1243,13 @@ impl Game {
         self.race.prev = t.grid;
     }
     pub(crate) fn stop_race(&mut self) {
+        self.first_person = self.race.previous_view;
         self.race.stop();
         self.driving = false;
         self.bike = false;
         self.velocity = Vec2::ZERO;
         self.h = traversal::vehicle_ground(self.p);
         self.suspension = Default::default();
-        self.first_person = self.roam_view();
         if self.mode == PlayMode::Race {
             self.mode = PlayMode::Daily;
         }
@@ -1167,22 +1282,20 @@ impl Game {
             return;
         }
         // Before the lights go out the circuit can still be swapped: T cycles,
-        // 1/2/3 jump straight to one, so the three layouts are impossible to miss.
+        // 1–3 pick classic routes, 4–6 pick a longer challenge.
         if matches!(self.race.phase(), Phase::Countdown) {
             let mut pick = None;
             if is_key_pressed(KeyCode::T) {
-                pick = Some((self.race.track + 1) % TRACKS.len());
+                pick = Some((self.race.track + 1) % COURSES);
             }
-            for (i, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]
-                .into_iter()
-                .enumerate()
-            {
+            for (i, key) in SELECT_KEYS.into_iter().enumerate() {
                 if controls::command_pressed(key) {
                     pick = Some(i);
                 }
             }
             if let Some(i) = pick {
                 self.journal.workshop.track = i;
+                self.journal.workshop.preview = 0;
                 let seed = (self.time * 1_000.) as u64 ^ 0x5f3a_2b91;
                 self.race.restart_on(i, seed);
                 self.place_on_grid();
@@ -1190,7 +1303,7 @@ impl Game {
                 self.say(format!(
                     "赛道 {} / {}  /  {}  /  {}",
                     i + 1,
-                    TRACKS.len(),
+                    COURSES,
                     t.name,
                     t.blurb
                 ));
@@ -1204,7 +1317,7 @@ impl Game {
             self.say("重新开始".into());
         }
         if self.race.quiz_active() {
-            self.quiz_keys();
+            self.quiz_keys(input.dragging());
             self.race.steer += (0. - self.race.steer) * (1. - (-14. * dt).exp());
             self.yaw = self.face;
             self.velocity = Vec2::ZERO;
@@ -1230,6 +1343,54 @@ impl Game {
             self.say(format!("氮气加速  /  还剩 {left} 次"));
         }
         self.advance_car(dt, scene, gas, steer, brake);
+    }
+
+    // Short look-ahead along actual travel, not the nose of a sliding car.
+    // Only warn about hazards projected to occupy the player's lane.
+    fn race_hazard(&self) -> Option<(&'static str, f32)> {
+        let r = &self.race;
+        let speed = self.velocity.length();
+        if speed < 6. || self.velocity.dot(dir(self.face)) < 0. {
+            return None;
+        }
+        let axis = self.velocity / speed;
+        let mut nearest = None;
+        let mut check = |name, position: Vec2, radius: f32| {
+            let rel = position - self.p;
+            let d = rel.dot(axis);
+            if d > 0.
+                && d <= speed * 1.65
+                && rel.dot(axis.perp()).abs() <= radius + 0.25
+                && nearest.is_none_or(|(_, prev)| d < prev)
+            {
+                nearest = Some((name, d));
+            }
+        };
+        for (at, cooldown) in track(r.track).barriers.iter().zip(&r.barriers) {
+            if *cooldown <= 0. {
+                check("路障", *at, BARRIER_RADIUS);
+            }
+        }
+        for cone in &r.cones {
+            if cone.knocked <= 0. {
+                check("锥桶", cone.at, CONE_RADIUS);
+            }
+        }
+        if let Some(c) = r.counselor {
+            check("辅导员", c.at, COUNSELOR_RADIUS);
+        }
+        for w in &r.walkers {
+            if w.flee > 0. {
+                continue;
+            }
+            let eta = (w.at - self.p).dot(axis) / speed;
+            if (0. ..=1.65).contains(&eta) {
+                let mut predicted = *w;
+                predicted.walk(eta);
+                check("行人", predicted.pos(), WALKER_RADIUS);
+            }
+        }
+        nearest
     }
 
     fn advance_car(&mut self, dt: f32, scene: &Scene, gas: f32, steer: f32, brake: bool) {
@@ -1290,12 +1451,23 @@ impl Game {
         self.say("回到上一个计时门  /  罚时 +3 秒".into());
     }
 
-    fn quiz_keys(&mut self) {
+    fn quiz_keys(&mut self, free_cursor: bool) {
         let Some(stage) = self.race.quiz.as_ref().map(|q| q.stage) else {
             return;
         };
+        let click = if free_cursor
+            && !controls::touch_screen()
+            && is_mouse_button_pressed(MouseButton::Left)
+        {
+            meeting::hit(overlay::Layout::screen(), mouse_position().into())
+        } else {
+            None
+        };
         if stage == 0 {
-            if controls::command_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
+            if click == Some(2)
+                || controls::command_pressed(KeyCode::Enter)
+                || is_key_pressed(KeyCode::Space)
+            {
                 if let Some(q) = self.race.quiz.as_mut() {
                     q.stage = 1;
                 }
@@ -1321,7 +1493,7 @@ impl Game {
             .into_iter()
             .enumerate()
         {
-            if controls::command_pressed(key) {
+            if click == Some(i) || controls::command_pressed(key) {
                 let pick = i as u8;
                 self.race.answer(pick);
                 if pick == right {
@@ -1372,6 +1544,9 @@ impl Game {
                 .fx
                 .hit(xyz(point - normal * 1.1, self.h + 0.58), normal, strongest);
         }
+        if strongest > 1. {
+            self.race.break_streak();
+        }
         if strongest > 1. && self.race.wall <= 0. {
             self.race.wall = 1.4;
             self.say("撞上护栏  /  收一点油".into());
@@ -1381,23 +1556,31 @@ impl Game {
     fn race_step(&mut self, dt: f32, old: Vec2, scene: &Scene) {
         let t = track(self.race.track);
         let travelled = self.p - old;
+        let charges = self.race.nitro;
         if let Some(tell) = self.race.tick(dt, old, self.p, t) {
             match tell {
                 Tell::Go => {
                     // Lock the board only once the final countdown choice is known.
-                    self.lb.begin_run(t.board);
+                    if let Some(board) = ranked_board(self.race.track) {
+                        self.lb.begin_run(board);
+                    }
                     self.say("出发".into());
                 }
                 Tell::Countdown => {}
+                Tell::Gate(i) if charges < self.race.nitro => {
+                    self.say(format!("连续无碰撞  /  氮气 +1  /  {}", t.gates[i].name))
+                }
                 Tell::Gate(i) => self.say(format!("下一门  /  {}", t.gates[i].name)),
                 Tell::Lap(lap) => self.say(format!(
-                    "第 {} 圈  /  {:.2} 秒",
+                    "第 {} 圈  /  {:.2} 秒  /  蓝圈追踪最佳圈",
                     lap - 1,
                     self.race.splits[usize::from(lap - 2)]
                 )),
                 Tell::Finish => {
                     let laps = self.race.lap_times_ms();
-                    self.lb.submit_race(t.board, laps, self.race.added_ms);
+                    if let Some(board) = ranked_board(self.race.track) {
+                        self.lb.submit_race(board, laps, self.race.added_ms);
+                    }
                     self.say(format!(
                         "完赛  /  {}",
                         leaderboard::race_time(laps.into_iter().map(i64::from).sum())
@@ -1409,6 +1592,9 @@ impl Game {
             self.velocity = Vec2::ZERO;
             return;
         }
+        if travelled == Vec2::ZERO {
+            self.race.wrong = 0.;
+        }
         if self.race.finished() || travelled == Vec2::ZERO {
             return;
         }
@@ -1418,6 +1604,7 @@ impl Game {
         }
         let speed = self.velocity.length();
         if speed < 0.6 {
+            self.race.wrong = 0.;
             return;
         }
         // Check the entire step at boost speed, including the edges of hazards.
@@ -1428,7 +1615,7 @@ impl Game {
         };
         for i in 0..self.race.cones.len() {
             let cone = self.race.cones[i];
-            if cone.knocked > 0. || gap(cone.at) > 1.55 {
+            if cone.knocked > 0. || gap(cone.at) > CONE_RADIUS {
                 continue;
             }
             self.race.cones[i].knocked = 6.;
@@ -1442,12 +1629,12 @@ impl Game {
             self.say("压到锥桶  /  罚时 +0.6 秒".into());
         }
         for (i, at) in t.barriers.iter().enumerate() {
-            if self.race.barriers[i] > 0. || gap(*at) > 2.1 {
+            if self.race.barriers[i] > 0. || gap(*at) > BARRIER_RADIUS {
                 continue;
             }
             self.race.barriers[i] = 4.;
             // A clip at the edge scrubs much less speed than a central hit.
-            let direct = 1. - (gap(*at) / 2.1).min(1.);
+            let direct = 1. - (gap(*at) / BARRIER_RADIUS).min(1.);
             self.velocity *= 0.87 - 0.45 * direct;
             self.race.chassis.impact = (speed / 25.).min(1.) * (0.2 + direct * 0.55);
             if direct > 0.45 {
@@ -1463,7 +1650,7 @@ impl Game {
         }
         for i in 0..self.race.walkers.len() {
             let walker = self.race.walkers[i];
-            if walker.flee > 0. || gap(walker.pos()) > 1.7 {
+            if walker.flee > 0. || gap(walker.pos()) > WALKER_RADIUS {
                 continue;
             }
             self.race.walkers[i].flee = 2.2;
@@ -1473,7 +1660,7 @@ impl Game {
             self.say("行人避让  /  罚时 +1.0 秒".into());
         }
         if let Some(c) = self.race.counselor
-            && gap(c.at) < 1.9
+            && gap(c.at) < COUNSELOR_RADIUS
         {
             self.velocity = Vec2::ZERO;
             self.race.chassis = Default::default();
@@ -1512,8 +1699,13 @@ pub(crate) fn hud(g: &Game, font: &Font) {
     let k = l.k;
     let m = |x: f32| x * k;
     let speed = g.velocity.length() * 3.6;
-    // Cockpit first: the cage braces live under the timing panels.
-    cockpit(&u, g, speed);
+    if let Some(q) = &r.quiz {
+        return meeting::draw(&u, q, r.clock);
+    }
+    if r.finished() {
+        return result(&u, g);
+    }
+    cockpit::draw(&u, g, speed);
     let mint = overlay::MINT;
     let sun = overlay::SUN;
     let paper = overlay::PAPER;
@@ -1527,11 +1719,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         21.,
         paper,
     );
-    let total = if r.finished() {
-        r.splits.iter().sum::<f32>()
-    } else {
-        r.clock
-    };
+    let total = r.clock;
     u.text(
         &format!("总时长  {}", race_clock(total)),
         40.,
@@ -1541,12 +1729,8 @@ pub(crate) fn hud(g: &Game, font: &Font) {
     );
     // Thumb controls cover the physical gauges on phones.
     if controls::touch_screen() {
-        let gear = if g.velocity.dot(dir(g.face)) < -0.1 {
-            "R"
-        } else {
-            "D"
-        };
-        u.text(&format!("{gear} {speed:.0}"), 167., 48., 18., mint);
+        let gear = cockpit::transmission(speed, g.velocity.dot(dir(g.face)) < 0.).0;
+        u.center(&format!("{gear} {speed:.0}"), 204., 48., 18., mint, 80.);
         u.text("km/h", 192., 76., 13., muted);
     }
     // Nitro bottle: charges left, the burn bar and the recharge bar.
@@ -1558,6 +1742,18 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         16.,
         paper,
     );
+    if r.released() {
+        let (state, color) = if r.boost > 0. {
+            (format!("加速 {:.1}s", r.boost), 0x6fd3ff)
+        } else if r.nitro == 0 {
+            ("已用完".into(), muted)
+        } else if r.cool > 0. {
+            (format!("冷却 {:.1}s", (r.cool * 10.).ceil() / 10.), sun)
+        } else {
+            ("就绪".into(), mint)
+        };
+        u.center(&state, 191., 133., 16., color, 96.);
+    }
     for i in 0..usize::from(NITRO_USES) {
         let on = i < usize::from(r.nitro);
         let col = if on { 0x6fd3ff } else { 0x27404f };
@@ -1565,7 +1761,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
     }
     if r.boost > 0. {
         u.meter(40., 150., 190., 4., r.boost / NITRO_TIME, 0x6fd3ff);
-    } else {
+    } else if r.nitro > 0 {
         u.meter(
             40.,
             150.,
@@ -1575,7 +1771,7 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             if r.cool <= 0. { mint } else { 0x3f657e },
         );
     }
-    if !r.finished() {
+    {
         u.surface(w * 0.5 - 150., 16., 300., 76.);
         u.text(
             &format!("本圈  {}", race_clock(r.lap_clock)),
@@ -1591,6 +1787,19 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             16.,
             muted,
         );
+        let delta = r.pace.delta;
+        u.center(
+            &r.chase_label(),
+            w * 0.5 + 87.,
+            48.,
+            16.,
+            if delta.is_some_and(|d| d >= 0.005) {
+                sun
+            } else {
+                mint
+            },
+            104.,
+        );
         if r.penalty > 0. {
             let warn = if r.flash > 0. { sun } else { overlay::CORAL };
             u.text(
@@ -1604,17 +1813,17 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         // Track map: the circuit outline, the next gates and a corner call-out,
         // so the driver can read the turn before it arrives.
         let gate = &t.gates[r.next];
-        let gap = g.p.distance(gate.at);
         let ahead = dir(g.face);
         let (turn, bend) = track_guide(t, g.p, g.face);
         let (mx, my, mw, mh) = (w - 268., 16., 244., 186.);
         u.surface(mx, my, mw, mh);
-        u.text(
+        u.line(
             &format!("{}  /  {}", t.key, gate.name),
-            mx + 16.,
-            my + 26.,
+            pt(mx + 16., my + 26.),
             14.,
             mint,
+            mw - 32.,
+            false,
         );
         let (bx, by, bw, bh) = (mx + 12., my + 32., mw - 24., 112.);
         let mut lo = pt(f32::MAX, f32::MAX);
@@ -1640,16 +1849,9 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             let (a, b, _, _) = leg(t, i);
             line(a, b, 0x3f7089, 4.6);
         }
-        // The stretch of road the car is on glows mint.
-        let (seg_a, seg_b, _, _) = leg(t, leg_at(t, g.p));
-        line(seg_a, seg_b, mint, 3.2);
-        // A short pointer from the car toward the gate, plus a ring on the
-        // gate itself: no line cuts across the infield.
-        let from = mapper(g.p);
+        // Follow the curve rather than drawing through the infield.
+        let gap = route_to(t, g.p, gate.at, |a, b| line(a, b, mint, 3.2));
         let to = mapper(gate.at);
-        let dirn = (to - from).normalize_or_zero();
-        let head = from + dirn * (to - from).length().min(26.);
-        draw_line(m(from.x), m(from.y), m(head.x), m(head.y), m(2.4), c(mint));
         draw_circle(m(to.x), m(to.y), m(7.5), c(0x2f7f74));
         for (i, gate) in t.gates.iter().enumerate() {
             let p = mapper(gate.at);
@@ -1658,6 +1860,13 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             } else {
                 draw_circle(m(p.x), m(p.y), m(2.8), c(0x5f7f92));
             }
+        }
+        // The hollow blue dot replays this course's fastest completed lap at
+        // the same elapsed time, including quiz waits and recovery penalties.
+        if let Some(pos) = r.ghost() {
+            let p = mapper(pos);
+            draw_circle(m(p.x), m(p.y), m(6.1), c(0x091c33));
+            draw_circle_lines(m(p.x), m(p.y), m(5.4), m(2.6), c(0x83deff));
         }
         // The car itself, pointing where the bonnet points.
         let me = mapper(g.p);
@@ -1706,6 +1915,62 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         );
         arrow(mx + mw - 26., my + 165., turn, hot, k);
     }
+    if r.released() {
+        // Per-lap gate ticks. Contrast clean streaks against mistakes
+        // without changing times, nitro or official standings.
+        let count = t.gates.len();
+        let passed = if r.next == 0 { count - 1 } else { r.next - 1 };
+        u.surface(24., 172., 232., 66.);
+        let hazard = g.race_hazard();
+        let target = if r.wrong > 1.2 {
+            if controls::touch_screen() {
+                "逆行  /  点复位".to_owned()
+            } else {
+                "逆行  /  F 复位".to_owned()
+            }
+        } else if let Some((name, d)) = hazard {
+            format!("前方{name}  {d:.0} m")
+        } else if r.pace.dirty {
+            "下一段重新计数".to_owned()
+        } else if r.track >= TRACKS.len() && r.nitro < NITRO_USES {
+            format!("无碰撞 {}/3  补氮气", r.pace.streak % 3)
+        } else if r.pace.streak > 0 {
+            format!("连续无碰撞  ×{}", r.pace.streak)
+        } else {
+            "挑战无碰撞".to_owned()
+        };
+        u.text(
+            &target,
+            40.,
+            199.,
+            16.,
+            if hazard.is_some() {
+                overlay::CORAL
+            } else if r.wrong > 1.2 || r.pace.dirty {
+                sun
+            } else {
+                mint
+            },
+        );
+        u.text(&format!("{passed} / {count}"), 192., 199., 14., paper);
+        for i in 0..count {
+            let color = if i < passed {
+                mint
+            } else if i == passed {
+                sun
+            } else {
+                0x395368
+            };
+            u.tile(
+                40. + 200. / count as f32 * i as f32,
+                213.,
+                200. / count as f32 - 5.,
+                7.,
+                3.,
+                c(color),
+            );
+        }
+    }
     if let Phase::Countdown = r.phase() {
         let prompt = r.prompt();
         let px = if prompt == "出发" { 96. } else { 120. };
@@ -1714,7 +1979,11 @@ pub(crate) fn hud(g: &Game, font: &Font) {
         // doubles as the switch hint, so the other two layouts get noticed.
         u.surface(w * 0.5 - 250., h * 0.44 + 74., 500., 82.);
         u.center(
-            &format!("赛道 {} / {}   {}", r.track + 1, TRACKS.len(), t.name),
+            &if r.track >= TRACKS.len() {
+                format!("{}   /   连续无碰撞过 3 门补氮气", t.name)
+            } else {
+                format!("赛道 {} / {}   {}", r.track + 1, COURSES, t.name)
+            },
             w * 0.5,
             h * 0.44 + 106.,
             23.,
@@ -1722,10 +1991,14 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             480.,
         );
         u.center(
-            if controls::touch_screen() {
+            if r.track >= TRACKS.len() {
+                t.blurb
+            } else if r.best.is_some() {
+                "蓝圈是本赛道最佳圈  /  每过一门对比用时"
+            } else if controls::touch_screen() {
                 t.blurb
             } else {
-                "T 切换赛道    /    1 2 3 直接选    /    F 复位"
+                "T 换赛道   /   1–3 经典   4–6 加长   /   F 复位"
             },
             w * 0.5,
             h * 0.44 + 134.,
@@ -1734,21 +2007,19 @@ pub(crate) fn hud(g: &Game, font: &Font) {
             480.,
         );
     }
-    if r.quiz_active() {
-        quiz_panel(&u, g);
-    }
-    if r.finished() {
-        result(&u, g);
-    }
-    if g.ttl > 0. && !r.quiz_active() {
+    if g.ttl > 0. && r.released() {
         u.toast(&g.toast, h - 214., sun);
     }
 }
 
 fn race_clock(s: f32) -> String {
-    let m = (s / 60.).floor() as u32;
-    let rest = s - m as f32 * 60.;
-    format!("{}:{:05.2}", m, rest)
+    let ticks = (s * 100.).round() as u32;
+    format!(
+        "{}:{:02}.{:02}",
+        ticks / 6000,
+        ticks / 100 % 60,
+        ticks % 100
+    )
 }
 
 fn arrow(x: f32, y: f32, turn: f32, col: u32, k: f32) {
@@ -1762,646 +2033,10 @@ fn arrow(x: f32, y: f32, turn: f32, col: u32, k: f32) {
     draw_triangle(tip, right, base, c(col));
 }
 
-/// Break a line of Chinese text on punctuation so it fits the popup column.
-fn wrap(s: &str, n: usize) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let mut end = (i + n).min(chars.len());
-        if end < chars.len() {
-            let mut cut = end;
-            while cut > i + n / 2 {
-                if matches!(chars[cut - 1], '，' | '。' | '、' | '？' | '）') {
-                    break;
-                }
-                cut -= 1;
-            }
-            if cut > i + n / 2 {
-                end = cut;
-            }
-        }
-        out.push(chars[i..end].iter().collect());
-        i = end;
-    }
-    out
-}
-
-/// The counsellor's grade meeting: sign-in page, then the three questions.
-///
-/// The card is measured from the wrapped text instead of using fixed slots, so
-/// a long question or a long option can never overlap the next line or spill out
-/// of the panel.
-fn quiz_panel(u: &overlay::Hud, g: &Game) {
-    let Some(q) = g.race.quiz.as_ref() else {
-        return;
-    };
-    let l = u.layout;
-    let (w, h) = (l.w, l.h);
-    let (cx, cy) = (w * 0.5, h * 0.5 - 14.);
-    overlay::rounded(
-        Rect::new(0., 0., w, h),
-        0.,
-        Color::new(0.01, 0.03, 0.05, 0.55),
-    );
-    let pw = 760f32.min(w - 48.);
-    if q.stage == 0 {
-        let ph = 320.;
-        overlay::rounded(
-            Rect::new(cx - pw * 0.5, cy - ph * 0.5, pw, ph),
-            20.,
-            Color::new(0.043, 0.10, 0.16, 0.98),
-        );
-        draw_rectangle(
-            cx - pw * 0.5 + 18.,
-            cy - ph * 0.5,
-            pw - 36.,
-            3.,
-            c(overlay::SUN),
-        );
-        u.center(
-            "你已撞到辅导员，请配合参加年级周会",
-            cx,
-            cy - 108.,
-            25.,
-            overlay::SUN,
-            pw - 60.,
-        );
-        for (i, line) in [
-            "周会内容为反诈宣传，请完成三道反诈宣传的题目，",
-            "答题总耗时将计入本圈时长。",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            u.center(
-                line,
-                cx,
-                cy - 68. + i as f32 * 24.,
-                17.,
-                overlay::PAPER,
-                pw - 60.,
-            );
-        }
-        draw_rectangle(cx - pw * 0.5 + 30., cy - 18., pw - 60., 1.4, c(0x27404f));
-        u.center(
-            "辅导员已在车前停下，比赛计时仍在继续",
-            cx,
-            cy + 16.,
-            16.,
-            overlay::MUTED,
-            pw - 60.,
-        );
-        overlay::rounded(Rect::new(cx - 130., cy + 38., 260., 58.), 14., c(0x2b7d72));
-        u.center("确认参加周会", cx, cy + 74., 21., overlay::NIGHT, 240.);
-        u.center(
-            if controls::touch_screen() {
-                "点下方按钮开始"
-            } else {
-                "按 Enter 或 空格 确认"
-            },
-            cx,
-            cy + 122.,
-            14.,
-            overlay::MUTED,
-            300.,
-        );
-        return;
-    }
-    let Some(ask) = q.question() else {
-        return;
-    };
-    let qlines = wrap(ask.q, 27);
-    let opts: Vec<Vec<String>> = ask.opts.iter().map(|o| wrap(o, 26)).collect();
-    let feedback = q.feedback();
-    // Header, question, options (or the feedback line), footer.
-    let mut body = qlines.len() as f32 * 25. + 16.;
-    if feedback.is_some() {
-        body += 74.;
-    } else {
-        for lines in &opts {
-            body += lines.len() as f32 * 23. + 14.;
-        }
-    }
-    let ph = 74. + body + 44.;
-    let top = cy - ph * 0.5;
-    overlay::rounded(
-        Rect::new(cx - pw * 0.5, top, pw, ph),
-        20.,
-        Color::new(0.043, 0.10, 0.16, 0.98),
-    );
-    draw_rectangle(cx - pw * 0.5 + 18., top, pw - 36., 3., c(overlay::MINT));
-    let left = cx - pw * 0.5 + 34.;
-    u.text(
-        &format!("年级周会  /  反诈答题  {} / 3", q.stage.min(3)),
-        left,
-        top + 34.,
-        15.,
-        overlay::MINT,
-    );
-    u.text(
-        &format!("已答对 {}  /  答错 {} 次", q.right, q.tries),
-        left + 320.,
-        top + 34.,
-        14.,
-        overlay::MUTED,
-    );
-    let mut y = top + 62.;
-    for line in &qlines {
-        u.text(line, left, y + 18., 19., overlay::PAPER);
-        y += 25.;
-    }
-    y += 16.;
-    match feedback {
-        Some((ok, _)) => {
-            let (text, col) = if ok {
-                ("回答正确  /  下一题", overlay::MINT)
-            } else {
-                ("回答错误  /  换一道题再答", overlay::CORAL)
-            };
-            overlay::rounded(
-                Rect::new(left, y - 6., pw - 68., 60.),
-                12.,
-                if ok {
-                    Color::new(0.06, 0.22, 0.19, 1.)
-                } else {
-                    Color::new(0.24, 0.09, 0.08, 1.)
-                },
-            );
-            u.center(text, cx, y + 32., 20., col, pw - 90.);
-        }
-        None => {
-            for (i, lines) in opts.iter().enumerate() {
-                u.key(&format!("{}", i + 1), left, y, 26., false);
-                for (j, line) in lines.iter().enumerate() {
-                    u.text(
-                        line,
-                        left + 36.,
-                        y + 17. + j as f32 * 23.,
-                        17.,
-                        overlay::PAPER,
-                    );
-                }
-                y += lines.len() as f32 * 23. + 14.;
-            }
-            let hint = if q.tries > 0 {
-                "答对才能进入下一题，计时仍在继续"
-            } else {
-                if controls::touch_screen() {
-                    "点下方数字作答，答完自动继续比赛"
-                } else {
-                    "按 1 / 2 / 3 作答，答完自动继续比赛"
-                }
-            };
-            u.center(hint, cx, top + ph - 22., 14., overlay::MUTED, pw - 60.);
-        }
-    }
-}
-
 /// Rim rotation for a steering input. Screen space has y pointing down, so a
 /// right turn needs a growing angle; the hands ride the same angle.
 fn wheel_angle(steer: f32) -> f32 {
     steer.clamp(-1., 1.) * 0.8 - PI * 0.5
-}
-
-/// Dashboard, instrument cluster and steering wheel drawn over the lower screen.
-fn cockpit(u: &overlay::Hud, g: &Game, speed: f32) {
-    let l = u.layout;
-    let k = l.k;
-    let (w, h) = (l.w, l.h);
-    let m = |x: f32| x * k;
-    let dash = c(0x0e1c28);
-    let edge = h - 178.;
-    // Soft cowl silhouette: the leading edge of the dash.
-    let top = |x: f32| edge + 18. * (1. - (2. * x / w - 1.).powi(2));
-    let (wheel_x, wheel_y, wheel_r) = (w * 0.5 - 6., h - 66., 116.);
-    for i in 0..120 {
-        let x = w * i as f32 / 120.;
-        let t = top(x);
-        draw_rectangle(m(x), m(t), m(w / 120. + 1.6), m(14.), c(0x24425a));
-        draw_rectangle(m(x), m(t + 14.), m(w / 120. + 1.6), m(h - t), dash);
-        draw_rectangle(m(x), m(t + 14.), m(w / 120. + 1.6), m(2.), c(0x37637e));
-    }
-    // Carbon weave: two faint diagonal families over the dash face.
-    let mut i = 0;
-    while i < 140 {
-        let x = w * 0.02 + i as f32 * 7.4;
-        draw_line(m(x), m(h - 140.), m(x + 30.), m(h), m(1.), c(0x152b3c));
-        draw_line(m(x), m(h - 140.), m(x - 30.), m(h), m(1.), c(0x0a1724));
-        i += 1;
-    }
-    // Red stitching along the seam keeps the leather/carbon read.
-    let mut x = w * 0.03;
-    while x < w * 0.97 {
-        draw_rectangle(m(x), m(top(x) + 16.5), m(9.), m(1.7), c(0x8e3427));
-        x += 17.;
-    }
-    // Air vents with slats.
-    for vx in [w * 0.062, w * 0.938] {
-        overlay::rounded(
-            Rect::new(m(vx - 30.), m(h - 132.), m(60.), m(26.)),
-            m(9.),
-            c(0x06111b),
-        );
-        overlay::rounded(
-            Rect::new(m(vx - 26.), m(h - 128.), m(52.), m(18.)),
-            m(7.),
-            c(0x152c3e),
-        );
-        for s in 0..4 {
-            let y = h - 125. + s as f32 * 4.2;
-            draw_line(m(vx - 31.), m(y), m(vx + 31.), m(y), m(1.6), c(0x31536c));
-        }
-    }
-    // Wipers parked at the base of the glass are the strongest cockpit cue
-    // that survives a wide lens without hiding the road.
-    for (x0, x1) in [(w * 0.32, w * 0.42), (w * 0.56, w * 0.66)] {
-        let (y0, y1) = (top(x0) - 6., top(x1) - 16.);
-        draw_line(m(x0), m(y0), m(x1), m(y1), m(4.6), c(0x12232f));
-        draw_line(m(x0), m(y0 - 1.8), m(x1), m(y1 - 1.8), m(1.4), c(0x2c4a5f));
-        draw_circle(m(x0), m(y0), m(4.6), c(0x1a3040));
-    }
-    // Roll-cage braces in the top corners sell the caged track car.
-    for side in [0., 1.] {
-        let (x0, x1) = if side == 0. {
-            (w * 0.045, w * 0.135)
-        } else {
-            (w * 0.955, w * 0.865)
-        };
-        draw_line(m(x0), m(0.), m(x1), m(h * 0.30), m(11.), c(0x232a31));
-        draw_line(m(x0), m(0.), m(x1), m(h * 0.30), m(4.), c(0x3c4349));
-        draw_circle(
-            m(w * 0.5 + (x1 - w * 0.5) * 0.62),
-            m(h * 0.186),
-            m(7.),
-            c(0x2e353c),
-        );
-    }
-    // A-pillars and a light vignette frame the glass.
-    let pillar = Color::new(0.03, 0.10, 0.15, 0.88);
-    draw_triangle(pt(0., 0.), pt(m(62.), 0.), pt(0., m(252.)), pillar);
-    draw_triangle(pt(m(w), 0.), pt(m(w - 62.), 0.), pt(m(w), m(252.)), pillar);
-    for i in 0..10 {
-        let a = 0.16 * (1. - i as f32 / 10.);
-        draw_rectangle(
-            0.,
-            m(i as f32 * 4.),
-            m(w),
-            m(4.),
-            Color::new(0.02, 0.06, 0.09, a),
-        );
-    }
-    // Shift lights above the wheel, lit by road speed.
-    let rev = (speed.abs() / 120.).clamp(0., 1.);
-    let lamps = 13;
-    let (lw, lgap) = (15., 3.);
-    let span = lamps as f32 * (lw + lgap);
-    let lx = w * 0.5 - span * 0.5 + lgap * 0.5;
-    for i in 0..lamps {
-        let t = (i + 1) as f32 / lamps as f32;
-        let on = rev >= t * 0.98;
-        let col = if t > 0.78 {
-            if on { 0xff4a33 } else { 0x3a1a17 }
-        } else if on {
-            0x39e0a6
-        } else {
-            0x14342a
-        };
-        draw_rectangle(
-            m(lx + i as f32 * (lw + lgap)),
-            m(edge + 22.),
-            m(lw),
-            m(9.),
-            c(col),
-        );
-    }
-    // Instrument cluster: speedometer (left) and rev counter (right).
-    let (cx, cy, r) = (w * 0.5 - 300., h - 104., 64.);
-    draw_circle(m(cx), m(cy), m(r + 12.), Color::new(0., 0., 0., 0.36));
-    draw_circle(m(cx), m(cy), m(r + 9.), c(0x31536c));
-    draw_circle(m(cx), m(cy), m(r + 3.), c(0x0d1d2a));
-    draw_circle(m(cx), m(cy), m(r), c(0x07131e));
-    let sweep = 240f32;
-    let ang = |t: f32| (150. + sweep * t).to_radians();
-    let v = (speed / 200.).clamp(0., 1.);
-    // Red zone over the last stretch of the scale.
-    let arc = |from: f32, to: f32, rad: f32, thick: f32, col: u32, steps: i32| {
-        let mut prev = pt(cx + rad * ang(from).cos(), cy + rad * ang(from).sin());
-        for i in 1..=steps {
-            let t = from + (to - from) * i as f32 / steps as f32;
-            let a = ang(t);
-            let q = pt(cx + rad * a.cos(), cy + rad * a.sin());
-            draw_line(m(prev.x), m(prev.y), m(q.x), m(q.y), m(thick), c(col));
-            prev = q;
-        }
-    };
-    arc(0.86, 1., r - 9., 6., 0x8f2f24, 8);
-    let mut prev = pt(cx + (r - 9.) * ang(0.).cos(), cy + (r - 9.) * ang(0.).sin());
-    for i in 1..=48 {
-        let t = i as f32 / 48. * v;
-        let a = ang(t);
-        let q = pt(cx + (r - 9.) * a.cos(), cy + (r - 9.) * a.sin());
-        let col = if t < 0.5 {
-            overlay::MINT
-        } else if t < 0.86 {
-            overlay::SUN
-        } else {
-            overlay::CORAL
-        };
-        draw_line(m(prev.x), m(prev.y), m(q.x), m(q.y), m(5.5), c(col));
-        prev = q;
-    }
-    for i in 0..=14 {
-        let t = i as f32 / 14.;
-        let a = ang(t);
-        let long = i % 2 == 0;
-        let inner = r - if long { 18. } else { 12. };
-        let (sn, cs) = (a.sin(), a.cos());
-        draw_line(
-            m(cx + cs * inner),
-            m(cy + sn * inner),
-            m(cx + cs * (r - 4.)),
-            m(cy + sn * (r - 4.)),
-            m(if long { 2.4 } else { 1.4 }),
-            c(if t * 1.02 <= v { 0xf5faff } else { 0x3d5a6e }),
-        );
-    }
-    let a = ang(v);
-    let (sn, cs) = (a.sin(), a.cos());
-    draw_line(
-        m(cx - cs * 10.),
-        m(cy - sn * 10.),
-        m(cx + cs * (r - 14.)),
-        m(cy + sn * (r - 14.)),
-        m(3.4),
-        c(overlay::SUN),
-    );
-    draw_circle(m(cx), m(cy), m(6.), c(0x1d3243));
-    u.center(
-        &format!("{:.0}", speed),
-        cx,
-        cy + 34.,
-        27.,
-        overlay::PAPER,
-        80.,
-    );
-    u.center("km/h", cx, cy + 50., 12., overlay::MUTED, 40.);
-    for (t, label) in [(0.25, "50"), (0.5, "100"), (0.75, "150")] {
-        let a = ang(t);
-        let (sn, cs) = (a.sin(), a.cos());
-        let p = pt(cx + cs * (r - 28.), cy + sn * (r - 28.));
-        u.center(label, p.x, p.y + 4., 11., overlay::MUTED, 26.);
-    }
-    // Pedal travel beside the cluster.
-    u.text("油门", cx + 78., cy - 24., 12., overlay::MUTED);
-    u.meter(
-        cx + 78.,
-        cy - 16.,
-        72.,
-        6.,
-        g.suspension.throttle.abs().min(1.),
-        overlay::MINT,
-    );
-    u.text("制动", cx + 78., cy + 2., 12., overlay::MUTED);
-    u.meter(
-        cx + 78.,
-        cy + 10.,
-        72.,
-        6.,
-        g.suspension.brake.min(1.),
-        overlay::CORAL,
-    );
-    let gear = if speed < 0.5 {
-        "N"
-    } else if g.velocity.dot(dir(g.face)) < 0. {
-        "R"
-    } else {
-        "D"
-    };
-    let (tx, ty, tr) = (w * 0.5 + 300., h - 104., 52.);
-    draw_circle(m(tx), m(ty), m(tr + 10.), Color::new(0., 0., 0., 0.36));
-    draw_circle(m(tx), m(ty), m(tr + 7.), c(0x31536c));
-    draw_circle(m(tx), m(ty), m(tr + 2.), c(0x0d1d2a));
-    draw_circle(m(tx), m(ty), m(tr), c(0x07131e));
-    let tang = |t: f32| (150. + sweep * t).to_radians();
-    let mut p0 = pt(
-        tx + (tr - 7.) * tang(0.8).cos(),
-        ty + (tr - 7.) * tang(0.8).sin(),
-    );
-    for i in 1..=12 {
-        let t = 0.8 + 0.2 * i as f32 / 12.;
-        let a = tang(t);
-        let q = pt(tx + (tr - 7.) * a.cos(), ty + (tr - 7.) * a.sin());
-        draw_line(m(p0.x), m(p0.y), m(q.x), m(q.y), m(5.), c(0x8f2f24));
-        p0 = q;
-    }
-    let mut prev = pt(
-        tx + (tr - 7.) * tang(0.).cos(),
-        ty + (tr - 7.) * tang(0.).sin(),
-    );
-    for i in 1..=36 {
-        let t = i as f32 / 36. * rev;
-        let a = tang(t);
-        let q = pt(tx + (tr - 7.) * a.cos(), ty + (tr - 7.) * a.sin());
-        draw_line(m(prev.x), m(prev.y), m(q.x), m(q.y), m(4.2), c(0x8fe8c4));
-        prev = q;
-    }
-    for i in 0..=10 {
-        let t = i as f32 / 10.;
-        let a = tang(t);
-        let (sn, cs) = (a.sin(), a.cos());
-        draw_line(
-            m(tx + cs * (tr - 13.)),
-            m(ty + sn * (tr - 13.)),
-            m(tx + cs * (tr - 4.)),
-            m(ty + sn * (tr - 4.)),
-            m(1.6),
-            c(0x3d5a6e),
-        );
-    }
-    u.center(gear, tx, ty + 16., 34., overlay::SUN, 60.);
-    u.center("转速", tx, ty + 34., 11., overlay::MUTED, 50.);
-    // Lap splits on the right slope of the dash.
-    if !controls::touch_screen() {
-        let splits = g.race.splits;
-        for (i, split) in splits.iter().enumerate() {
-            let y = h - 150. + i as f32 * 22.;
-            let text = if *split > 0. {
-                format!("第 {} 圈  {}", i + 1, race_clock(*split))
-            } else {
-                format!("第 {} 圈  —", i + 1)
-            };
-            let col = if *split > 0. && Some(*split) == g.race.best {
-                overlay::MINT
-            } else if *split > 0. {
-                overlay::PAPER
-            } else {
-                overlay::MUTED
-            };
-            u.text(&text, w - 210., y, 15., col);
-        }
-    }
-    // Steering wheel: rim, flat bottom, spokes and hub, rotated with the input.
-    let angle = wheel_angle(g.race.steer);
-    let ring = |rad: f32, thick: f32, col: Color| {
-        let mut prev = pt(wheel_x + rad * angle.cos(), wheel_y + rad * angle.sin());
-        for i in 1..=48 {
-            let a = angle + i as f32 * TAU / 48.;
-            let p = pt(wheel_x + rad * a.cos(), wheel_y + rad * a.sin());
-            draw_line(m(prev.x), m(prev.y), m(p.x), m(p.y), m(thick), col);
-            prev = p;
-        }
-    };
-    draw_circle(
-        m(wheel_x),
-        m(wheel_y),
-        m(wheel_r + 20.),
-        Color::new(0., 0., 0., 0.26),
-    );
-    // Paddle shifters sit behind the rim, half hidden.
-    for side in [-1., 1.] {
-        overlay::rounded(
-            Rect::new(
-                m(wheel_x + side * (wheel_r + 18.) - 26.),
-                m(wheel_y - 42.),
-                m(52.),
-                m(26.),
-            ),
-            m(10.),
-            c(0x101f2b),
-        );
-        draw_rectangle(
-            m(wheel_x + side * (wheel_r + 18.) - 14.),
-            m(wheel_y - 34.),
-            m(28.),
-            m(2.),
-            c(0x2f5167),
-        );
-    }
-    ring(wheel_r, 19., c(0x14212d));
-    ring(wheel_r - 9., 3., c(0x34536a));
-    ring(wheel_r + 9., 2., c(0x0b1520));
-    // Red 12 o'clock marker.
-    let (sn, cs) = (angle.sin(), angle.cos());
-    draw_line(
-        m(wheel_x + cs * (wheel_r - 13.)),
-        m(wheel_y + sn * (wheel_r - 13.)),
-        m(wheel_x + cs * (wheel_r + 12.)),
-        m(wheel_y + sn * (wheel_r + 12.)),
-        m(7.),
-        c(0xb8402f),
-    );
-    for spoke in [0., PI * 0.5, -PI * 0.5] {
-        let a = angle + spoke;
-        draw_line(
-            m(wheel_x + a.cos() * 24.),
-            m(wheel_y + a.sin() * 24.),
-            m(wheel_x + a.cos() * (wheel_r - 6.)),
-            m(wheel_y + a.sin() * (wheel_r - 6.)),
-            m(14.),
-            c(0x1e3548),
-        );
-        draw_line(
-            m(wheel_x + a.cos() * 30.),
-            m(wheel_y + a.sin() * 30.),
-            m(wheel_x + a.cos() * (wheel_r - 14.)),
-            m(wheel_y + a.sin() * (wheel_r - 14.)),
-            m(3.),
-            c(0x3a5d76),
-        );
-    }
-    draw_circle(m(wheel_x), m(wheel_y), m(34.), c(0x22384a));
-    draw_circle(m(wheel_x), m(wheel_y), m(28.), c(0x152639));
-    // Hub plate with the school mark.
-    draw_rectangle(
-        m(wheel_x - 26.),
-        m(wheel_y - 14.),
-        m(52.),
-        m(28.),
-        c(0x0f1f2c),
-    );
-    u.center("武", wheel_x, wheel_y + 9., 22., overlay::SUN, 46.);
-    for side in [-1., 1.] {
-        draw_circle(
-            m(wheel_x + side * 20.),
-            m(wheel_y - 9.),
-            m(2.6),
-            c(0x39e0a6),
-        );
-    }
-    // Two hands gripping the rim at nine and three. Both anchors ride the
-    // wheel angle, so a turn visibly carries the hands round with the rim;
-    // the loaded hand closes its fingers a little.
-    let load = g.race.steer.clamp(-1., 1.);
-    let (skin, shade, knuckle) = (0xd9a982, 0xb9805d, 0xe8bd98);
-    for side in [-1f32, 1.] {
-        let a = angle + side * 1.45;
-        let (sn, cs) = (a.sin(), a.cos());
-        let (px, py) = (wheel_x + cs * wheel_r, wheel_y + sn * wheel_r);
-        let inward = pt(-cs, -sn);
-        let tangent = pt(-sn, cs);
-        let grip = (load * side).max(0.);
-        // Forearm out of the bottom corner of the glass, sleeve to the wrist.
-        let wrist = pt(px + side * 24., py + 40.);
-        let elbow = pt(px + side * 130., h + 40.);
-        for (t1, wide, col) in [
-            (1., 48., 0x212d3a),
-            (0.82, 38., 0x2b3b4c),
-            (0.6, 26., 0x364a5e),
-        ] {
-            let a1 = wrist + (elbow - wrist) * t1;
-            draw_line(m(wrist.x), m(wrist.y), m(a1.x), m(a1.y), m(wide), c(col));
-        }
-        // Sleeve cuff band with the mint seam.
-        draw_line(
-            m(wrist.x + side * 3.),
-            m(wrist.y + 12.),
-            m(wrist.x + side * 16.),
-            m(wrist.y + 30.),
-            m(44.),
-            c(0x1b2733),
-        );
-        draw_line(
-            m(wrist.x + side * 3.),
-            m(wrist.y + 13.),
-            m(wrist.x + side * 16.),
-            m(wrist.y + 30.),
-            m(4.),
-            c(0x65efce),
-        );
-        // Wrist and palm in skin, so the hand reads as a hand.
-        draw_line(m(wrist.x), m(wrist.y), m(px), m(py), m(26.), c(shade));
-        draw_line(
-            m(wrist.x),
-            m(wrist.y - 2.),
-            m(px),
-            m(py - 2.),
-            m(22.),
-            c(skin),
-        );
-        draw_circle(m(px), m(py), m(21.), c(shade));
-        draw_circle(m(px), m(py), m(18.), c(skin));
-        // Four fingers curling over the rim toward the hub.
-        for f in 0..4 {
-            let off = (f as f32 - 1.5) * 8.4;
-            let root = pt(px, py) + tangent * off - inward * 6.;
-            let reach = 20. - grip * 4.;
-            let tip = root + inward * reach;
-            draw_line(m(root.x), m(root.y), m(tip.x), m(tip.y), m(10.), c(shade));
-            draw_line(m(root.x), m(root.y), m(tip.x), m(tip.y), m(7.), c(skin));
-            draw_circle(m(tip.x), m(tip.y), m(4.4), c(knuckle));
-        }
-        // Thumb hooked on the inside of the rim.
-        let t0 = pt(px, py) + inward * 10. + tangent * (side * 8.);
-        let t1 = t0 - tangent * (side * 30.);
-        draw_line(m(t0.x), m(t0.y), m(t1.x), m(t1.y), m(11.), c(shade));
-        draw_line(m(t0.x), m(t0.y), m(t1.x), m(t1.y), m(8.), c(skin));
-        draw_circle(m(t1.x), m(t1.y), m(4.6), c(knuckle));
-    }
-    if g.race.wrong > 0.9 {
-        u.surface(w * 0.5 - 110., h - 226., 220., 48.);
-        u.center("逆 行", w * 0.5, h - 193., 23., overlay::CORAL, 180.);
-    }
 }
 
 fn result(u: &overlay::Hud, g: &Game) {
@@ -2409,16 +2044,21 @@ fn result(u: &overlay::Hud, g: &Game) {
     let (w, h) = (l.w, l.h);
     let r = &g.race;
     let total = leaderboard::race_time(r.lap_times_ms().into_iter().map(i64::from).sum());
-    overlay::rounded(
-        Rect::new(w * 0.5 - 260., h * 0.5 - 148., 520., 300.),
+    u.tile(0., 0., w, h, 0., overlay::tint(0x041527, 0.48));
+    u.tile(
+        w * 0.5 - 260.,
+        h * 0.5 - 148.,
+        520.,
+        300.,
         18.,
         Color::new(0.043, 0.10, 0.16, 0.97),
     );
-    draw_rectangle(
+    u.tile(
         w * 0.5 - 260. + 18.,
         h * 0.5 - 148.,
         520. - 36.,
         2.4,
+        0.,
         c(overlay::SUN),
     );
     u.center(
@@ -2430,7 +2070,13 @@ fn result(u: &overlay::Hud, g: &Game) {
         420.,
     );
     u.center(
-        track(r.track).board.short_label(),
+        &format!(
+            "{}   无碰撞 {}/{} 段   最长连续 {} 段",
+            ranked_board(r.track).map_or(track(r.track).name, |b| b.short_label()),
+            r.pace.clean,
+            track(r.track).gates.len() * usize::from(LAPS),
+            r.pace.longest
+        ),
         w * 0.5,
         h * 0.5 - 82.,
         16.,
@@ -2486,7 +2132,7 @@ fn result(u: &overlay::Hud, g: &Game) {
     );
     u.center(
         if controls::touch_screen() {
-            "点下方按钮重开或结束比赛"
+            "点上方按钮重开或结束比赛"
         } else {
             "R 再跑一次    Backspace 结束比赛"
         },
@@ -2604,6 +2250,18 @@ fn counselor_at(s: &mut Scene, c: Counselor, time: f32) {
 /// kerb, white panel, red cap rail and posts. Reads as a hard edge from the
 /// driving seat without hiding the campus behind it.
 fn fence_line(s: &mut Scene, a: Vec2, b: Vec2) {
+    // Break long southern runs at grade changes instead of hanging the
+    // whole panel at the midpoint's altitude.
+    if a.y.max(b.y) > 94.
+        && a.x.max(b.x) > 0.
+        && a.y.min(b.y) < 412.
+        && a.distance_squared(b) > 14. * 14.
+    {
+        let mid = (a + b) * 0.5;
+        fence_line(s, a, mid);
+        fence_line(s, mid, b);
+        return;
+    }
     let span = b - a;
     let len = span.length().max(1.);
     let along = span / len;
@@ -2901,7 +2559,7 @@ mod tests {
     fn recovery_uses_only_the_last_credited_gate_on_each_course() {
         let mut g = Game::default();
         g.start_race();
-        for i in 0..TRACKS.len() {
+        for i in 0..COURSES {
             g.race.restart_on(i, 5);
             release(&mut g.race);
             let t = track(i);
@@ -2921,7 +2579,7 @@ mod tests {
             }
             g.race.best = Some(60. + i as f32);
         }
-        for i in 0..TRACKS.len() {
+        for i in 0..COURSES {
             g.race.restart_on(i, 7);
             assert_eq!(g.race.best, Some(60. + i as f32));
         }
@@ -2929,7 +2587,7 @@ mod tests {
 
     #[test]
     fn three_laps_count_splits_and_finish_on_every_track() {
-        for index in 0..TRACKS.len() {
+        for index in 0..COURSES {
             let mut r = Race::start(index, 9 + index as u64);
             release(&mut r);
             let t = track(index);
@@ -2957,6 +2615,111 @@ mod tests {
             r.tick(1., t.grid, t.grid, t);
             assert_eq!(r.clock, frozen);
         }
+    }
+
+    #[test]
+    fn best_line_and_gate_deltas_follow_the_same_completed_lap_only() {
+        let mut g = Game::default();
+        g.start_race();
+        let t = track(0);
+        let r = &mut g.race;
+        release(r);
+        r.tick(0.25, t.grid, t.grid + pt(5., 0.), t);
+        for i in 1..t.gates.len() {
+            pass(r, i);
+        }
+        assert_eq!(r.pace.delta, None);
+        pass(r, 0);
+        assert_eq!(r.pace.clean, 6);
+        let best = r.best.unwrap();
+        assert!(r.ghost().unwrap().distance(t.grid) < 1.);
+        r.penalize(3.);
+        pass(r, 1);
+        assert!((r.pace.delta.unwrap() - 2.758).abs() < 0.001);
+        assert_eq!((r.pace.clean, r.pace.streak, r.pace.longest), (6, 0, 6));
+        for i in 2..t.gates.len() {
+            pass(r, i);
+        }
+        pass(r, 0);
+        assert_eq!(r.best, Some(best));
+        assert_eq!((r.pace.clean, r.pace.streak), (11, 5));
+        r.restart_on(1, 22);
+        assert!(r.best.is_none() && r.ghost().is_none());
+        r.restart_on(0, 33);
+        assert_eq!(r.best, Some(best));
+        assert_eq!((r.pace.streak, r.pace.clean, r.pace.delta), (0, 0, None));
+        assert_eq!(r.ghost(), Some(t.grid));
+        g.stop_race();
+        g.reset_round(false);
+        g.start_race();
+        assert_eq!(g.race.ghost(), Some(t.grid));
+        assert_eq!(g.race.best, Some(best));
+    }
+
+    #[test]
+    fn obstacle_callouts_follow_the_lane_and_skip_cleared_hazards() {
+        let mut g = Game::default();
+        g.start_race();
+        g.p = pt(84., -22.);
+        g.face = 0.;
+        g.velocity = pt(0., -22.);
+        assert_eq!(g.race_hazard(), Some(("路障", 22.)));
+        g.p.x += 3.;
+        assert!(g.race_hazard().is_none());
+        g.p.x -= 3.;
+        g.race.barriers[0] = 3.;
+        assert!(g.race_hazard().is_none());
+        g.race.barriers[0] = 0.;
+        g.velocity = -g.velocity;
+        assert!(g.race_hazard().is_none());
+        g.velocity = pt(0., -9.);
+        assert!(g.race_hazard().is_none());
+    }
+    #[test]
+    fn practice_streak_breaks_on_contact_recovery_and_meetings() {
+        let mut g = Game::default();
+        g.start_race();
+        release(&mut g.race);
+        pass(&mut g.race, 1);
+        assert_eq!(g.race.pace.streak, 1);
+        g.recover_race();
+        assert!(g.race.pace.dirty && g.race.ghost().is_none());
+        pass(&mut g.race, 2);
+        pass(&mut g.race, 3);
+        assert_eq!((g.race.pace.streak, g.race.pace.clean), (1, 2));
+        let t = track(0);
+        g.p = t.grid + pt(0., t.half);
+        g.velocity = pt(12., 7.);
+        g.clamp_track();
+        assert!(g.race.pace.dirty && g.race.pace.streak == 0);
+        pass(&mut g.race, 4);
+        pass(&mut g.race, 5);
+        g.race.open_quiz();
+        assert!(g.race.pace.dirty && g.race.pace.streak == 0);
+        assert_eq!(g.race.added_ms, 3000);
+    }
+
+    #[test]
+    fn cockpit_does_not_replace_the_saved_camera_on_exit_or_reset() {
+        for first_person in [false, true] {
+            let mut g = Game {
+                first_person,
+                ..Game::default()
+            };
+            g.start_race();
+            g.race.restart_on(2, 7);
+            assert!(g.first_person);
+            assert_eq!(g.roam_view(), first_person);
+            g.stop_race();
+            assert_eq!(g.first_person, first_person);
+            g.start_race();
+            g.mode = PlayMode::Daily;
+            g.reset_round(false);
+            assert_eq!(g.first_person, first_person);
+            assert!(!g.race.active && !g.driving);
+        }
+        assert_eq!(race_clock(59.999), "1:00.00");
+        assert_eq!(race_clock(125.125), "2:05.13");
     }
 
     #[test]
@@ -3011,9 +2774,10 @@ mod tests {
 
     #[test]
     fn every_track_is_a_closed_loop_with_gates_on_the_road() {
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             assert!(t.pts.len() >= 4, "track {index}");
-            assert_eq!(t.gates.len(), 6, "track {index}");
+            assert_eq!(t.gates.len(), [6, 6, 6, 9, 12, 8][index], "track {index}");
             // A track has to leave the car room to steer: 4 m each side of
             // the line is the floor. Track B sits exactly at 4.0 because its
             // southern corners follow the 8.95 m pavement ring round the west
@@ -3048,7 +2812,8 @@ mod tests {
 
     #[test]
     fn gates_are_ordered_along_each_loop() {
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             let mut seen = vec![];
             for (i, gate) in t.gates.iter().enumerate() {
                 let at = leg_at(t, gate.at);
@@ -3066,7 +2831,8 @@ mod tests {
 
     #[test]
     fn fences_keep_the_car_on_every_circuit() {
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             assert!(wall_hit(t, t.grid).is_none(), "track {index} grid");
         }
         // Track A: straight across the east fence is pushed back inside.
@@ -3089,7 +2855,8 @@ mod tests {
 
     #[test]
     fn the_whole_racing_line_is_inside_the_fences() {
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             for i in 0..t.pts.len() {
                 let (a, _, d, len) = leg(t, i);
                 for k in 0..=10 {
@@ -3108,7 +2875,13 @@ mod tests {
 
     #[test]
     fn fence_geometry_lands_on_every_circuit() {
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
+            eprintln!(
+                "{} lap distance {:.1}",
+                t.name,
+                (0..t.pts.len()).map(|i| leg(t, i).3).sum::<f32>()
+            );
             let mut sc = Scene::render_only();
             fences(&mut sc, t);
             let (mut lo, mut hi) = (
@@ -3139,7 +2912,20 @@ mod tests {
                 lo.z >= a.y - rail && hi.z <= b.y + rail,
                 "track {index} {lo:?} {hi:?}"
             );
-            assert!(hi.y <= 1.4, "track {index} fence is too tall: {}", hi.y);
+            if index < TRACKS.len() {
+                assert!(hi.y <= 1.4, "track {index} fence is too tall: {}", hi.y);
+            } else {
+                // The southern approach climbs. Check actual height above
+                // the local shoulder, not altitude relative to the start.
+                for v in sc.parts.iter().flat_map(|part| &part.vertices) {
+                    let x = v.position;
+                    let above = x.y - traversal::vehicle_ground(pt(x.x, x.z));
+                    assert!(
+                        (-0.28..=1.4).contains(&above),
+                        "track {index} {x:?} height {above}"
+                    );
+                }
+            }
         }
     }
 
@@ -3188,6 +2974,24 @@ mod tests {
             "cut the infield at {:?}",
             g.p
         );
+    }
+
+    #[test]
+    fn route_lengths_follow_bends_and_wrap_to_the_finish() {
+        for i in 0..COURSES {
+            let t = track(i);
+            let mut total = 0.;
+            for (j, g) in t.gates.iter().enumerate() {
+                let dest = t.gates[(j + 1) % t.gates.len()].at;
+                let distance = route_to(t, g.at, dest, |a, b| {
+                    assert!(wall_hit(t, (a + b) * 0.5).is_none());
+                });
+                assert!(distance > 0.);
+                total += distance;
+            }
+            let lap: f32 = (0..t.pts.len()).map(|j| leg(t, j).3).sum();
+            assert!((total - lap).abs() < 0.1);
+        }
     }
 
     #[test]
@@ -3247,7 +3051,8 @@ mod tests {
         // The campus geometry moves with the main line (v1.6/v1.7 rebuilt the
         // east and north roads), so a circuit must be re-checked after a merge.
         let s = crate::campus::roads_only();
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             let (mut on, mut total) = (0, 0);
             for i in 0..t.pts.len() {
                 let (a, b, _, len) = leg(t, i);
@@ -3308,7 +3113,8 @@ mod tests {
         const ISLANDS: [(f32, f32, f32, f32); 2] =
             [(254., -213., 23., 11.5), (-250., -217., 26., 16.5)];
         let foot = 0.21;
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             for side in [-1f32, 1.] {
                 let line = offset_loop(t.pts, side * (t.half - 0.15));
                 for (i, p) in line.iter().enumerate() {
@@ -3336,7 +3142,8 @@ mod tests {
 
     #[test]
     fn corner_hits_never_throw_the_car_across_the_track() {
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             let keep = t.half - RAIL_GAP;
             for i in 0..t.pts.len() {
                 let (_, corner, d, _) = leg(t, i);
@@ -3413,10 +3220,12 @@ mod tests {
         let swapped = r.quiz.map(|q| q.order[0]).unwrap_or(0);
         assert_ne!(swapped, first, "a wrong answer asks something else");
         assert!(r.quiz.map(|q| q.seen[swapped]).unwrap_or(false));
+        assert_eq!(r.quiz.unwrap().submitted.unwrap().0, first);
         // The feedback pause swallows input, then the new question is live.
         assert!(!r.answer(0), "keys are ignored during feedback");
         r.tick(1.6, t.grid, t.grid, t);
         assert!(r.quiz.map(|q| q.feedback().is_none()).unwrap_or(false));
+        assert_eq!(r.quiz.unwrap().submitted, None);
         assert_eq!(r.quiz.map(|q| q.stage), Some(1));
         // Three right answers, each after its own feedback pause.
         for i in 0..3usize {
@@ -3443,13 +3252,48 @@ mod tests {
     }
 
     #[test]
+    fn six_unique_rankings_and_clean_gate_rewards_only_on_long_courses() {
+        for i in 0..COURSES {
+            let t = track(i);
+            let classic = i < TRACKS.len();
+            let board = ranked_board(i).unwrap();
+            assert!(board.short_label().contains(t.name));
+            assert!(!BOARDS[..i].contains(&board));
+            if !classic {
+                let parent = track(i - TRACKS.len());
+                let length = |t: &Track| (0..t.pts.len()).map(|j| leg(t, j).3).sum::<f32>();
+                assert!(length(t) > 1.6 * length(parent));
+            }
+            let mut r = Race::start(i, 7);
+            release(&mut r);
+            assert!(r.burn());
+            pass(&mut r, 1);
+            r.penalize(1.);
+            for n in 2..=4 {
+                pass(&mut r, n);
+            }
+            assert_eq!(r.nitro, NITRO_USES - 1);
+            pass(&mut r, 5);
+            assert_eq!(r.nitro, NITRO_USES - u8::from(classic));
+        }
+    }
+
+    #[test]
     fn the_counsellor_spawns_on_the_road_away_from_the_gates() {
-        for index in 0..TRACKS.len() {
+        for index in 0..COURSES {
             let mut r = Race::start(index, 21 + index as u64);
             let t = track(index);
             for _ in 0..6 {
+                r.counselor = None;
                 r.spawn_counselor(t);
                 let at = r.counselor.expect("spawned").at;
+                assert!(r.prev.distance(at) > 72.);
+                assert!(
+                    t.barriers
+                        .iter()
+                        .chain(t.cones)
+                        .all(|p| p.distance(at) > 12.)
+                );
                 assert!(wall_hit(t, at).is_none(), "track {index} off the road");
                 assert!(t.gates.iter().all(|g| g.at.distance(at) > 20.));
             }
@@ -3465,6 +3309,10 @@ mod tests {
         assert_eq!(g.mode, PlayMode::Race);
         assert!(g.driving && g.first_person && !g.bike);
         assert!(g.race.active);
+        g.visited = 0;
+        g.navigate(&[]);
+        assert!(g.path.is_empty());
+        g.visited = 127;
         assert_eq!(g.p, track(g.race.track).grid);
         assert_eq!(g.face, track(g.race.track).heading);
         g.stop_race();
@@ -3483,6 +3331,12 @@ mod tests {
         assert_eq!(g.p, track(2).grid);
         assert_eq!(g.face, track(2).heading);
         // Out of range choices fall back to the last circuit.
+        for i in TRACKS.len()..COURSES {
+            g.journal.workshop.track = i;
+            g.start_race();
+            assert_eq!(g.race.track, i);
+            g.stop_race();
+        }
         g.journal.workshop.track = 9;
         g.start_race();
         assert_eq!(g.race.track, TRACKS.len() - 1);
@@ -3497,7 +3351,8 @@ mod tests {
         // solids, not just the centre line.
         let s = crate::campus::world();
         let r = 1.02;
-        for (index, t) in TRACKS.iter().enumerate() {
+        for index in 0..COURSES {
+            let t = track(index);
             let keep = (t.half - RAIL_GAP).max(1.2);
             for i in 0..t.pts.len() {
                 let (a, b, d, len) = leg(t, i);

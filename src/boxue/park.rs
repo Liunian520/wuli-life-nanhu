@@ -385,10 +385,7 @@ impl Game {
         self.p = p;
         self.h = grade(p);
         self.bird = false;
-        self.driving = false;
-        self.bike = false;
-        self.scooter = false;
-        self.suspension = Default::default();
+        self.park_vehicle();
         self.dorm = None;
         self.path.clear();
         self.face = (look.x - p.x).atan2(p.y - look.y);

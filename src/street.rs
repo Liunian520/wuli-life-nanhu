@@ -365,6 +365,10 @@ pub struct Suspension {
     pub(crate) road_roll: Option<f32>,
     pub(crate) seat_lift: f32,
     pub(crate) head_pitch: f32,
+    // Camera-only seat travel (metres) and nod (radians), separate from wheel
+    // contacts so increasing the kick never changes speed loss or lap times.
+    pub(crate) bump: Vec2,
+    bump_rate: Vec2,
     wheels: [Spring; 4],
     struts: [Strut; 2],
     bar_angle: f32,
@@ -384,6 +388,8 @@ pub struct Suspension {
     pub brake: f32,
     pub lean: f32,
     pub steer: f32,
+    /// Cosmetic steering rack for the car. Independent of handlebar physics.
+    pub(crate) cabin_steer: f32,
     pub rider_lift: f32,
     pub rider_pitch: f32,
     lift_rate: f32,
@@ -516,6 +522,7 @@ impl Suspension {
 
     pub fn center_steering(&mut self) {
         self.steering_input = 0.;
+        self.cabin_steer = 0.;
     }
 
     pub fn rider_input(&mut self, throttle: f32, brake: bool, speed: f32, dt: f32) {
@@ -646,6 +653,18 @@ impl Suspension {
                     }
                 }
                 let rise = self.wheels[i].update(surface, step, car);
+                if rise > 0. && across > 0.25 {
+                    // Integrate actual tyre climb, not frames in contact. The
+                    // rear axle kicks the seat harder and reverses the nod.
+                    let load = ((across - 0.25) / 13.).min(1.);
+                    let share = if car { 0.5 } else { 0.64 };
+                    let axle = if i % 2 == 0 {
+                        pt(26., 19.)
+                    } else {
+                        pt(33., -16.)
+                    };
+                    self.bump_rate += axle * (rise * share * load);
+                }
                 if ebike {
                     self.struts[i].step(self.wheels[i].y, i == 0, self.brake, step);
                 }
@@ -664,6 +683,11 @@ impl Suspension {
                     self.pulse = 0.62;
                 }
             }
+            // Short, damped rebound. Run on the same swept substeps even
+            // after leaving the strip, including a high-speed single-frame pass.
+            self.bump_rate -= (self.bump * 784. + self.bump_rate * 22.) * step;
+            self.bump =
+                (self.bump + self.bump_rate * step).clamp(pt(-0.036, -0.034), pt(0.065, 0.034));
             if !car {
                 self.rider_step(step, speed, scooter);
             }
@@ -1242,6 +1266,47 @@ mod tests {
                     && v.normal.is_finite()
                     && v.normal.truncate().length_squared() > 0.99)
         );
+    }
+
+    #[test]
+    fn hump_seat_kick_tracks_both_axles_and_settles_at_different_frame_rates() {
+        let h = HUMPS[0];
+        let dir = dir(h.angle);
+        let measure = |speed: f32, hz: usize, car: bool, scooter: bool| {
+            let mut ride = Suspension::default();
+            let mut pos = h.p - dir * 2.5;
+            let mut peak = 0_f32;
+            let mut front = 0_f32;
+            let mut rear = 0_f32;
+            let dt = 1. / hz as f32;
+            for _ in 0..hz * 4 {
+                let next = if (pos - h.p).dot(dir) < 3. {
+                    pos + dir * speed * dt
+                } else {
+                    pos
+                };
+                ride.step(pos, next, h.angle, dt, car, scooter);
+                peak = peak.max(ride.bump.x);
+                front = front.max(ride.bump.y);
+                rear = rear.max(-ride.bump.y);
+                pos = next;
+            }
+            assert!(ride.bump.length() < 0.0001);
+            (peak, front, rear)
+        };
+        for (car, scooter) in [(true, false), (false, true), (false, false)] {
+            let slow = measure(2., 60, car, scooter).0;
+            let fast = measure(15., 144, car, scooter).0;
+            for hz in [30, 60, 144] {
+                let (peak, front, rear) = measure(15., hz, car, scooter);
+                assert!(
+                    peak > slow * 2. && peak > 0.015 && peak <= 0.065,
+                    "{peak} {slow}"
+                );
+                assert!((peak - fast).abs() < 0.01);
+                assert!(front > 0.006 && rear > 0.006, "{front} {rear}");
+            }
+        }
     }
 
     #[test]

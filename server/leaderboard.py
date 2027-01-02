@@ -17,7 +17,8 @@ CN = timezone(timedelta(hours=8))
 PREFIX = "/api/v1/app/leaderboards/"
 LIBRARY_BOARDS = ("library_defense", "library_relaxed")
 # Conservative per-lap bounds from the three road lengths and boost top speed.
-RACE_BOARDS = {"race_central": 15000, "race_outer": 20000, "race_academy": 9000}
+RACE_BOARDS = {"race_central": 15000, "race_outer": 20000, "race_academy": 9000,
+               "race_south": 27000, "race_double": 35000, "race_switchback": 18000}
 ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC", **dict.fromkeys(LIBRARY_BOARDS, "DESC"),
           **dict.fromkeys(RACE_BOARDS, "ASC")}
 SCHEMA = """

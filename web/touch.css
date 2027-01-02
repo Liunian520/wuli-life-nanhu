@@ -303,13 +303,34 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 #race-pad .race-pedals {right:calc(3% + var(--right));display:grid;grid-template-columns:repeat(2,1fr)}
 #race-pad .race-tools, #race-pad .race-answers {left:50%;transform:translateX(-50%)}
 #race-pad .race-tools {top:calc(20% + var(--top));bottom:auto}
+/* Keep race modals clear of the driving toolbar and frame counter. */
+#pad:is([data-race="brief"],[data-race="quiz"],[data-race="finish"]) #race-pad .race-tools {
+  top:calc(2% + var(--top));
+}
+#stage:has(#pad:is([data-race="brief"],[data-race="quiz"],[data-race="finish"])[data-mode="1"]) #fps {
+  top:calc(3% + var(--top));
+}
 #race-pad button {border-radius:13px;font-size:clamp(12px,3vmin,16px);padding:3px 9px;background:#0b2039bd}
-#race-pad .race-drive button, #race-pad .race-answers button {width:clamp(50px,15vmin,85px);height:clamp(41px,12.8vmin,68px)}
+#race-pad .race-drive button {width:clamp(50px,15vmin,85px);height:clamp(41px,12.8vmin,68px)}
 #race-pad .race-wheel button {height:clamp(56px,18vmin,92px);font-size:20px}
 #race-pad .race-pedals [data-code="KeyW"] {background:#116959e6;border-color:#77ffda}
 #race-pad .race-pedals [data-code="ShiftLeft"] {color:#ffd775}
-#race-pad .race-answers [data-code="Enter"] {width:auto}
+
 #pad #race-pad button.active {background:#ffd171;color:#081e34;transform:scale(.96)}
 
 /* Keep the performance meter clear of both the course and the pedals. */
-#stage:has(#pad[data-race][data-mode="1"]) #fps {top:45%}
+#stage:has(#pad:is([data-race="grid"],[data-race="run"])[data-mode="1"]) #fps {top:45%}
+
+/* Same stage fractions as race/meeting.rs, also after forced rotation.
+   The canvas draws the labels, the actual buttons cover the full rows. */
+#pad:is([data-race="brief"],[data-race="quiz"])[data-mode="1"] {inset:0}
+#race-pad .race-answers {
+  top:42.5%; bottom:auto; width:min(84%,126vmin); width:min(84%,126dvmin);
+  height:40%; flex-direction:column; gap:5%;
+}
+#pad[data-race="brief"] .race-answers {justify-content:flex-end}
+#pad #race-pad .race-answers button {
+  flex:0 0 30%; width:100%; min-height:0; color:transparent; background:transparent;
+  border:0; box-shadow:none; padding:0; transform:none;
+}
+#pad #race-pad .race-answers button.active {background:#91fff51c}
