@@ -35,6 +35,47 @@ class BoardTest(unittest.TestCase):
                             score_value=score, metadata={"edition": "standard", "cleared": waves,
                                                          "wave_kills": kills, "flawless": flawless})
 
+    def test_race_boards_keep_each_personal_fastest_three_laps(self):
+        def run():
+            return self.request("runs")["run_uid"]
+
+        def finish(uid, lap=40000, added=3000, **fields):
+            meta = dict(lap1_ms=lap + added, lap2_ms=lap, lap3_ms=lap, added_ms=added)
+            meta.update(fields)
+            with patch("leaderboard.time.time", return_value=now + 200):
+                return self.request("submit", run_uid=uid, idempotency_key=uid,
+                                    score_value=3 * lap + added, duration_ms=3 * lap, metadata=meta)
+
+        now = int(lb.time.time())
+        player = self.subject
+        for i, board in enumerate(lb.RACE_BOARDS):
+            self.board = board
+            self.subject = player
+            self.assertEqual(self.request("")["total"], 0)
+            uid = run()
+            for other in lb.RACE_BOARDS:
+                if board != other:
+                    self.board = other
+                    with self.assertRaises(lb.Denied):
+                        finish(uid)
+            self.board = board
+            for bad in (dict(lap1_ms=None), dict(lap2_ms=1), dict(lap3_ms=40001),
+                        dict(added_ms=0), dict(added_ms=True)):
+                with self.assertRaises(lb.Denied):
+                    finish(uid, **bad)
+            result = finish(uid)
+            self.assertEqual(finish(uid), result)
+            self.assertEqual(finish(run(), 50000)["decision"], "ignored_not_better")
+            self.assertEqual(finish(run(), 39000 + i)["decision"], "accepted")
+            self.subject = lb.guest("b"*64)
+            self.assertEqual(finish(run(), 38000)["rank"], 1)
+        self.subject = player
+        for i, self.board in enumerate(lb.RACE_BOARDS):
+            self.assertEqual(self.request("me")["rank"], 2)
+            self.assertEqual(self.request("")["entries"][1]["score_value"], 120000 + i * 3)
+        self.board = "campus_trial"
+        self.assertEqual(self.request("")["total"], 0)
+
     def test_defense_best_rank_and_isolation(self):
         self.play(1000)
         self.board = "library_defense"

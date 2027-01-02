@@ -96,7 +96,13 @@ impl Game {
                     // a wider lens that opens up with speed.
                     offset += forward.perp() * (-0.36 * seated);
                     height -= 0.06 * seated;
-                    pitch += 0.012;
+                    let chassis = &self.race.chassis;
+                    // Keep the horizon readable while communicating weight transfer.
+                    roll += chassis.load * 0.018 * motion;
+                    pitch += 0.012 + (wheel.brake * 0.026 + chassis.impact * 0.039) * motion;
+                    offset += (forward * chassis.impact * 0.10
+                        - forward.perp() * chassis.load * 0.052)
+                        * motion;
                     fovy += seated * (0.10 + 0.16 * traversal::ease(speed / 34.));
                 }
             } else {
@@ -123,7 +129,12 @@ impl Game {
             + self.motion.fx.shake() * 0.32 * motion * shake_scale
             + shake;
         let (s, c) = pitch.clamp(-1.36, 1.4).sin_cos();
-        let sight = xyz(dir(self.yaw) * c, -s);
+        let look = if self.race.active {
+            self.yaw + self.race.chassis.slide * 0.22 * motion
+        } else {
+            self.yaw
+        };
+        let sight = xyz(dir(look) * c, -s);
         Camera3D {
             position,
             target: position + sight,

@@ -16,7 +16,10 @@ DENY = (ROOT / "assets/leaderboard-deny.txt").read_text("utf8").split()
 CN = timezone(timedelta(hours=8))
 PREFIX = "/api/v1/app/leaderboards/"
 LIBRARY_BOARDS = ("library_defense", "library_relaxed")
-ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC", **dict.fromkeys(LIBRARY_BOARDS, "DESC")}
+# Conservative per-lap bounds from the three road lengths and boost top speed.
+RACE_BOARDS = {"race_central": 15000, "race_outer": 20000, "race_academy": 9000}
+ORDERS = {"invasion_score": "DESC", "campus_trial": "ASC", **dict.fromkeys(LIBRARY_BOARDS, "DESC"),
+          **dict.fromkeys(RACE_BOARDS, "ASC")}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players(
  subject TEXT PRIMARY KEY, name TEXT NOT NULL, next_change INTEGER NOT NULL DEFAULT 0
@@ -164,6 +167,15 @@ def submit(db, board, subject, payload, now):
     if not isinstance(meta, dict):
         raise Denied("对局信息无效")
     clean = defense_result(score, duration, meta) if board in LIBRARY_BOARDS else {}
+    if board in RACE_BOARDS:
+        laps = [meta.get(f"lap{i}_ms") for i in range(1, 4)]
+        added = meta.get("added_ms")
+        if (any(type(lap) is not int or lap < RACE_BOARDS[board] for lap in laps) or
+                type(added) is not int or added < 0 or added % 100 or
+                duration < 3 * RACE_BOARDS[board] or score > 86400000 or
+                score != sum(laps) or duration + added != score):
+            raise Denied("飞车圈速、罚时与总用时不符")
+        clean = dict(lap1_ms=laps[0], lap2_ms=laps[1], lap3_ms=laps[2], added_ms=added)
     for key in ("grade", "major", "vehicle"):
         value = meta.get(key)
         if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9一-鿿 +·-]{1,24}", value):

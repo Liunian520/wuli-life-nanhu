@@ -17,6 +17,21 @@ const server=http.createServer((req,res)=>{
 async function testRace(browser,origin,width,height,touch) {
   const ctx = await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch});
   await ctx.route('**/*',r => new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  const boards = ['race_central','race_outer','race_academy'];
+  const viewed=[];
+  // Serve isolated standings, without creating real runs or sending player data.
+  await ctx.route('**/api/v1/app/leaderboards/**', async route=>{
+    const u=new URL(route.request().url());
+    const board=u.pathname.split('/').pop();
+    if (!boards.includes(board)) return route.abort();
+    if (route.request().method()==='OPTIONS') return route.fulfill({status:204,
+      headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'GET',
+        'access-control-allow-headers':'*'}});
+    viewed.push(board);
+    return route.fulfill({status:200,headers:{'access-control-allow-origin':origin},
+      json:{ok:true,data:{total:1,entries:[{rank:1,display_name:'赛道测试',score_value:153120,
+        metadata:{lap1_ms:53000,lap2_ms:50120,lap3_ms:50000}}]}}});
+  });
   const page = await ctx.newPage(), errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   const wait = t=>page.waitForTimeout(t);
@@ -37,12 +52,19 @@ async function testRace(browser,origin,width,height,touch) {
       await menuClick(110,307,480);
       await menuClick(180,499);
       await shot('picker');
-      await menuClick(230,335);
+      const i=width===844?1:width===390?2:0;
+      await menuClick(543,239+98*i);
+      await shot('rank');
+      assert.deepEqual(viewed,[boards[i]]);
+      await menuClick(525,598,660);
+      await menuClick(230,239+98*i);
     }else{
       await key('Enter');await shot('modes');
       for(let i=0;i<4;i++)await key('ArrowDown');
       await key('Enter');await shot('picker');
-      await key('Escape');await key('Enter');await key('1');
+      await key('b'); await shot('rank');
+      assert.deepEqual(viewed,[boards[0]]);
+      await key('Escape');await key('Escape');await key('Enter');await key('1');
     }
     await page.waitForSelector('#glcanvas[data-menu-page=fitting]',{timeout:5000});
     await key('Enter');await mode('playing');await phase('grid');await shot('grid');

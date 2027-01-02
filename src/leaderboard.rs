@@ -19,6 +19,9 @@ pub enum BoardKey {
     CampusTrial,
     LibraryDefense,
     LibraryRelaxed,
+    RaceCentral,
+    RaceOuter,
+    RaceAcademy,
 }
 
 impl BoardKey {
@@ -29,6 +32,12 @@ impl BoardKey {
             Self::LibraryDefense
         }
     }
+    pub fn is_race(self) -> bool {
+        matches!(
+            self,
+            Self::RaceCentral | Self::RaceOuter | Self::RaceAcademy
+        )
+    }
     pub fn is_library(self) -> bool {
         matches!(self, Self::LibraryDefense | Self::LibraryRelaxed)
     }
@@ -38,6 +47,9 @@ impl BoardKey {
             Self::CampusTrial => "campus_trial",
             Self::LibraryDefense => "library_defense",
             Self::LibraryRelaxed => "library_relaxed",
+            Self::RaceCentral => "race_central",
+            Self::RaceOuter => "race_outer",
+            Self::RaceAcademy => "race_academy",
         }
     }
     pub fn short_label(self) -> &'static str {
@@ -46,6 +58,9 @@ impl BoardKey {
             Self::CampusTrial => "环校竞速榜",
             Self::LibraryDefense => "守馆标准榜",
             Self::LibraryRelaxed => "守馆轻松榜",
+            Self::RaceCentral => "飞车 · 中环经典",
+            Self::RaceOuter => "飞车 · 外环长线",
+            Self::RaceAcademy => "飞车 · 学府环线",
         }
     }
     pub fn next(self) -> Self {
@@ -53,7 +68,10 @@ impl BoardKey {
             Self::InvasionScore => Self::CampusTrial,
             Self::CampusTrial => Self::LibraryDefense,
             Self::LibraryDefense => Self::LibraryRelaxed,
-            Self::LibraryRelaxed => Self::InvasionScore,
+            Self::LibraryRelaxed => Self::RaceCentral,
+            Self::RaceCentral => Self::RaceOuter,
+            Self::RaceOuter => Self::RaceAcademy,
+            Self::RaceAcademy => Self::InvasionScore,
         }
     }
 }
@@ -70,6 +88,7 @@ pub struct LeaderboardEntry {
     pub major: String,
     pub integrity_pct: Option<i64>,
     pub vehicle: String,
+    pub fastest_lap_ms: Option<i64>,
     pub edition: String,
 }
 
@@ -89,6 +108,12 @@ impl LeaderboardEntry {
                 }
             }
             BoardKey::CampusTrial => return self.vehicle.clone(),
+            BoardKey::RaceCentral | BoardKey::RaceOuter | BoardKey::RaceAcademy => {
+                return self.fastest_lap_ms.map_or_else(
+                    || "三圈完赛".to_owned(),
+                    |ms| format!("最快圈 {}", race_time(ms)),
+                );
+            }
             BoardKey::LibraryDefense | BoardKey::LibraryRelaxed => {
                 return DefenseScore::detail(self.score_value);
             }
@@ -148,10 +173,18 @@ impl DefenseScore {
     }
 }
 
+pub(crate) fn race_time(ms: i64) -> String {
+    let ms = ms.max(0);
+    format!("{}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+}
+
 pub fn format_score(board: BoardKey, score_value: i64) -> String {
     match board {
         BoardKey::InvasionScore | BoardKey::LibraryDefense | BoardKey::LibraryRelaxed => {
             format!("{score_value} 分")
+        }
+        BoardKey::RaceCentral | BoardKey::RaceOuter | BoardKey::RaceAcademy => {
+            race_time(score_value)
         }
         BoardKey::CampusTrial => {
             let secs = (score_value.max(0) as f64) / 1000.0;
@@ -678,6 +711,39 @@ impl LeaderboardClient {
             meta,
         });
     }
+    pub(crate) fn submit_race(&mut self, board: BoardKey, laps: [u32; 3], added_ms: u32) {
+        let Some(total) = laps.iter().try_fold(0u32, |sum, &lap| sum.checked_add(lap)) else {
+            return;
+        };
+        if !board.is_race()
+            || laps.contains(&0)
+            || total <= added_ms
+            || self
+                .active_run
+                .as_ref()
+                .is_some_and(|run| run.board != board)
+        {
+            return;
+        }
+        self.reset_board(board);
+        let meta = format!(
+            r#"{{"lap1_ms":{},"lap2_ms":{},"lap3_ms":{},"added_ms":{},"edition":{}}}"#,
+            laps[0],
+            laps[1],
+            laps[2],
+            added_ms,
+            json_escape(EDITION)
+        );
+        // The three splits already contain every penalty. Only fixed time
+        // additions are excluded from elapsed play time (quiz time is real).
+        self.submit(Score {
+            board,
+            score: i64::from(total),
+            duration_ms: total - added_ms,
+            meta,
+        });
+    }
+
     pub fn submit_trial(&mut self, elapsed_secs: f32, vehicle: &str) {
         let ms = (elapsed_secs.max(0.) * 1000.).round() as u32;
         let meta = format!(
@@ -706,6 +772,9 @@ impl LeaderboardClient {
             return;
         }
         let Some(run) = self.active_run.take() else {
+            if board.is_race() {
+                self.banner(false, "未取得开局回执，本次成绩未上传");
+            }
             let error = if self.run_error.is_empty() {
                 "未取得开局回执"
             } else {
@@ -719,6 +788,9 @@ impl LeaderboardClient {
             return;
         };
         let Some(headers) = self.device_auth() else {
+            if board.is_race() {
+                self.banner(false, "无法读取本机身份，本次成绩未上传");
+            }
             self.toast_queue = Some("授权凭据不可用".into());
             return;
         };
@@ -1192,6 +1264,11 @@ fn parse_standings_json(body: &str) -> Result<(Vec<LeaderboardEntry>, u32), Stri
                 integrity_pct: meta
                     .and_then(|m| m.get("integrity_pct"))
                     .and_then(Json::as_i64),
+                fastest_lap_ms: ["lap1_ms", "lap2_ms", "lap3_ms"]
+                    .iter()
+                    .filter_map(|k| meta?.get(k)?.as_i64())
+                    .filter(|&ms| ms > 0)
+                    .min(),
                 vehicle: meta
                     .and_then(|m| m.get("vehicle"))
                     .and_then(Json::as_str)
@@ -1707,11 +1784,48 @@ mod tests {
         assert!(parse_submit_json(r#"{"ok":true,"data":{"decision":"rejected"}}"#).is_err());
     }
     #[test]
+    fn race_receipt_is_specific_to_the_final_grid_and_counts_penalty_once() {
+        let mut c = LeaderboardClient {
+            run_id: 3,
+            run_pending: true,
+            ..Default::default()
+        };
+        let board = BoardKey::RaceOuter;
+        c.submit_race(board, [61000, 62000, 63000], 3000);
+        let waiting = c.waiting.as_ref().unwrap();
+        assert_eq!(waiting.score, 186000);
+        assert_eq!(waiting.duration_ms, 183000);
+        assert!(waiting.meta.contains("\"lap2_ms\":62000"));
+        assert_eq!(format_score(board, 186007), "3:06.007");
+        assert_eq!(format_score(board, 59999), "0:59.999");
+        c.finish(Action::Run(2, BoardKey::RaceCentral), Err("stale".into()));
+        assert!(c.waiting.is_some() && c.active_run.is_none());
+        c.finish(Action::Run(3, board), Err("offline".into()));
+        assert!(!c.status_banner.unwrap().ok);
+        assert_eq!(c.board, board);
+        for (i, track) in crate::race::TRACKS.iter().enumerate() {
+            assert!(track.board.short_label().contains(track.name));
+            assert_eq!(
+                track.board.next(),
+                if i == 2 {
+                    BoardKey::InvasionScore
+                } else {
+                    crate::race::TRACKS[i + 1].board
+                }
+            );
+        }
+    }
+
+    #[test]
     fn defense_uses_its_own_receipt_and_keeps_the_breakdown_until_registered() {
         let board = BoardKey::LibraryDefense;
         assert_eq!(BoardKey::CampusTrial.next(), board);
         assert_eq!(board.next(), BoardKey::LibraryRelaxed);
-        assert_eq!(board.next().next(), BoardKey::InvasionScore);
+        assert_eq!(board.next().next(), BoardKey::RaceCentral);
+        assert_eq!(
+            board.next().next().next().next().next(),
+            BoardKey::InvasionScore
+        );
         assert_eq!(board.path(), "/api/v1/app/leaderboards/library_defense");
         let mut c = LeaderboardClient {
             device: Some("c".repeat(64)),
@@ -1747,7 +1861,7 @@ mod tests {
             ok(r#"{"ok":true,"data":{"run_uid":"guard1"}}"#),
         );
         assert!(c.waiting.is_none() && c.active_run.is_none());
-        assert_eq!(c.board, BoardKey::InvasionScore);
+        assert_eq!(c.board, BoardKey::RaceCentral);
         assert_eq!(format_score(board, 30549), "30549 分");
         assert_eq!(DefenseScore::detail(30549), "3 波 · 再击败 5 · 完美 +49");
     }

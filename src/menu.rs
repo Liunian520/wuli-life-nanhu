@@ -78,7 +78,7 @@ impl Page {
             Settings => 13,
             Guide => 1,
             Modes(None) => 6,
-            Circuits => race::TRACKS.len() + 1,
+            Circuits => 2 * race::TRACKS.len() + 1,
             Modes(Some(_)) => 3,
             Majors => 11,
             Update => 3,
@@ -118,8 +118,14 @@ impl Page {
                 Rect::new(0., 196. + i as f32 * pitch, self.width(), pitch - 5.)
             }
             Circuits if i < race::TRACKS.len() => {
-                Rect::new(0., 194. + i as f32 * 98., self.width(), 89.)
+                Rect::new(0., 194. + i as f32 * 98., self.width() - 117., 89.)
             }
+            Circuits if i + 1 < self.count() => Rect::new(
+                492.,
+                194. + (i - race::TRACKS.len()) as f32 * 98.,
+                108.,
+                89.,
+            ),
             Extraction => Rect::new([0., 174., 366.][i], 548., [158., 175., 116.][i], 56.),
             Modes(_) if i + 1 < self.count() => {
                 Rect::new(0., 196. + i as f32 * 118., self.width(), 109.)
@@ -780,6 +786,15 @@ impl Menu {
             return Action::Stay;
         }
         if self.page == Circuits
+            && is_key_pressed(KeyCode::B)
+            && self.selected + 1 < self.page.count()
+        {
+            self.selected %= race::TRACKS.len();
+            g.lb.select_board(race::track(self.selected).board);
+            self.open(Leaderboard);
+            return Action::Stay;
+        }
+        if self.page == Circuits
             && let Some(i) = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]
                 .into_iter()
                 .position(controls::command_pressed)
@@ -789,7 +804,9 @@ impl Menu {
         }
         let pair = matches!(self.page, Return | Exit | Notice(..) | About | Circuits)
             || (self.page == Update && notice_len <= 1);
-        if is_key_pressed(Up) || is_key_pressed(W) || tab && reverse || pair && left {
+        if self.page == Circuits && (left || right) && self.selected + 1 < self.page.count() {
+            self.selected = (self.selected + race::TRACKS.len()) % (2 * race::TRACKS.len());
+        } else if is_key_pressed(Up) || is_key_pressed(W) || tab && reverse || pair && left {
             self.selected = (self.selected + self.page.count() - 1) % self.page.count();
         } else if is_key_pressed(Down) || is_key_pressed(S) || tab || pair && right {
             self.selected = (self.selected + 1) % self.page.count();
@@ -852,6 +869,11 @@ impl Menu {
                 Circuits,
                 g.journal.workshop.track.min(race::TRACKS.len() - 1),
             ),
+            (Circuits, i) if (race::TRACKS.len()..2 * race::TRACKS.len()).contains(&i) => {
+                self.selected = i - race::TRACKS.len();
+                g.lb.select_board(race::track(self.selected).board);
+                self.open(Leaderboard);
+            }
             (Circuits, i) if i < race::TRACKS.len() => {
                 return self.dress_before_start(g, Launch::Circuit(i));
             }

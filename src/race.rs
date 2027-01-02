@@ -2,6 +2,10 @@
 //! 从模式选择或工坊进入，独立处理驾驶输入、计时和判罚。
 use super::*;
 
+#[cfg(test)]
+mod driving_tests;
+mod handling;
+
 pub(crate) const LAPS: u8 = 3;
 const COUNTDOWN: f32 = 3.;
 /// Half width kept between the car centre and a fence line.
@@ -26,6 +30,7 @@ pub(crate) struct Gate {
 /// One circuit: a closed centreline, the gates on it and the obstacles.
 pub(crate) struct Track {
     pub key: &'static str,
+    pub board: leaderboard::BoardKey,
     pub name: &'static str,
     pub blurb: &'static str,
     pub grid: Vec2,
@@ -291,6 +296,7 @@ static C_CROSSINGS: [(Vec2, Vec2, f32); 3] = [
 pub(crate) static TRACKS: [Track; 3] = [
     Track {
         key: "中环经典",
+        board: leaderboard::BoardKey::RaceCentral,
         name: "中环经典",
         blurb: "南湖中环约 940 米，四个直角弯，练走线",
         grid: Vec2::new(-26., 87.),
@@ -304,6 +310,7 @@ pub(crate) static TRACKS: [Track; 3] = [
     },
     Track {
         key: "外环长线",
+        board: leaderboard::BoardKey::RaceOuter,
         name: "外环长线",
         blurb: "绕校区外圈约 1.3 公里，长直道配一座环岛",
         grid: Vec2::new(4., 87.),
@@ -317,6 +324,7 @@ pub(crate) static TRACKS: [Track; 3] = [
     },
     Track {
         key: "学府环线",
+        board: leaderboard::BoardKey::RaceAcademy,
         name: "学府环线",
         blurb: "环博学主楼的弯道小环约 540 米，最考技术",
         grid: Vec2::new(66., -217.),
@@ -524,12 +532,14 @@ pub(crate) struct Race {
     pub splits: [f32; LAPS as usize],
     pub best: Option<f32>,
     pub penalty: f32,
+    added_ms: u32,
     pub flash: f32,
     /// Cooldown before the next "hit the fence" call-out.
     pub wall: f32,
     /// Smoothed steering input, kept for the wheel angle.
     pub steer: f32,
     reverse_delay: f32,
+    pub(crate) chassis: handling::Chassis,
     // Session records never carry from the short course to a longer circuit.
     records: [Option<f32>; TRACKS.len()],
     pub wrong: f32,
@@ -570,10 +580,12 @@ impl Race {
             splits: [0.; LAPS as usize],
             best: None,
             penalty: 0.,
+            added_ms: 0,
             flash: 0.,
             wall: 0.,
             steer: 0.,
             reverse_delay: 0.,
+            chassis: Default::default(),
             records: [None; TRACKS.len()],
             wrong: 0.,
             nitro: NITRO_USES,
@@ -662,10 +674,17 @@ impl Race {
             _ => "出发",
         }
     }
+    fn lap_times_ms(&self) -> [u32; LAPS as usize] {
+        self.splits.map(|secs| (secs * 1000.).round() as u32)
+    }
+
     fn penalize(&mut self, seconds: f32) {
         self.penalty += seconds;
         self.flash = 1.6;
         if self.phase == Phase::Running {
+            self.added_ms = self
+                .added_ms
+                .saturating_add((seconds * 1000.).round() as u32);
             self.clock += seconds;
             self.lap_clock += seconds;
         }
@@ -894,15 +913,20 @@ impl Race {
                     };
                     return Some(Tell::Gate(self.next));
                 }
+                // Give the fraction after the finish line to the next lap.
+                let axis = dir(gate.heading);
+                let carry = dt * ((to - gate.at).dot(axis) / (to - from).dot(axis)).clamp(0., 1.);
+                self.lap_clock -= carry;
                 self.splits[usize::from(self.lap - 1)] = self.lap_clock;
                 let lap = self.lap_clock;
                 self.best = Some(self.best.map_or(lap, |b| b.min(lap)));
                 if self.lap >= LAPS {
+                    self.clock -= carry;
                     self.phase = Phase::Finished;
                     return Some(Tell::Finish);
                 }
                 self.lap += 1;
-                self.lap_clock = 0.;
+                self.lap_clock = carry;
                 self.next = 1;
                 Some(Tell::Lap(self.lap))
             }
@@ -941,11 +965,23 @@ pub(crate) fn track_guide(t: &'static Track, p: Vec2, face: f32) -> (f32, f32) {
     let here = leg_at(t, p);
     let (_, end, heading, _) = leg(t, here);
     let along = (end - p).dot(heading).max(0.);
-    let (_, _, next, _) = if along <= CALL_AHEAD {
-        leg(t, here + 1)
-    } else {
-        leg(t, here)
-    };
+    // The outer loop has short arc segments. Read through the curve so
+    // a 90 degree bend is not announced as a sequence of 11 degree nudges.
+    let mut next = heading;
+    let mut distance = along;
+    for i in 1..t.pts.len() {
+        if distance > CALL_AHEAD {
+            break;
+        }
+        let (_, _, out, len) = leg(t, here + i);
+        if heading.dot(out) < 0.999 {
+            next = out;
+        }
+        if len > 25. || heading.dot(next) < 0.08 {
+            break;
+        }
+        distance += len;
+    }
     let ahead = dir(face);
     let turn = ahead.perp().dot(next).atan2(ahead.dot(next));
     (turn, along)
@@ -1021,8 +1057,13 @@ pub(crate) fn wall_hit(t: &'static Track, p: Vec2) -> Option<(Vec2, Vec2)> {
 
 /// Wall response: place the car back inside and kill the speed going into
 /// the barrier, then scrub a little of what is left.
+#[cfg(test)]
 pub(crate) fn wall_arrest(t: &'static Track, p: Vec2, v: Vec2) -> Option<(Vec2, Vec2)> {
     let (fixed, normal) = wall_hit(t, p)?;
+    Some((fixed, rail_velocity(v, normal)))
+}
+
+fn rail_velocity(v: Vec2, normal: Vec2) -> Vec2 {
     let into = v.dot(normal);
     // Glancing blows lose only the normal component. Avoid a fixed 14%
     // friction tax per frame while rubbing along a fence.
@@ -1032,17 +1073,19 @@ pub(crate) fn wall_arrest(t: &'static Track, p: Vec2, v: Vec2) -> Option<(Vec2, 
     // sliding into the opposite rail at low speed cannot start a second bounce.
     let rebound = ((impact - 4.).max(0.) * 0.12).min(2.4);
     let scrub = (impact * 0.014).min(0.38);
-    Some((
-        fixed,
-        tangent * (1. - scrub) + normal * (into.max(0.) + rebound),
-    ))
+    tangent * (1. - scrub) + normal * (into.max(0.) + rebound)
 }
 
 fn crossed(g: &Gate, from: Vec2, to: Vec2) -> bool {
     let d = dir(g.heading);
     let before = (from - g.at).dot(d);
     let after = (to - g.at).dot(d);
-    before < 0. && after >= 0. && (to - g.at).dot(d.perp()).abs() <= g.half
+    before < 0.
+        && after >= 0.
+        && (from.lerp(to, -before / (after - before)) - g.at)
+            .dot(d.perp())
+            .abs()
+            <= g.half
 }
 
 impl Game {
@@ -1081,6 +1124,7 @@ impl Game {
         self.health = 100.;
         self.pursuit = None;
         self.thrown = None;
+        self.race.chassis = Default::default();
         self.race.prev = t.grid;
     }
     pub(crate) fn stop_race(&mut self) {
@@ -1104,8 +1148,17 @@ impl Game {
         self.nearby_solids(scene);
         self.suspension.drive = Vec2::ZERO;
         let down = |k: KeyCode| input.down(k);
-        let gas = (down(KeyCode::W) || down(KeyCode::Up)) as i8 as f32
-            - (down(KeyCode::S) || down(KeyCode::Down)) as i8 as f32;
+        // A held accelerator must not cancel the service brake on a second finger.
+        let throttle = down(KeyCode::W) || down(KeyCode::Up);
+        let pedal = down(KeyCode::S) || down(KeyCode::Down);
+        let gas = if pedal {
+            -1.
+        } else {
+            u8::from(throttle) as f32
+        };
+        if pedal && throttle {
+            self.race.reverse_delay = 0.18;
+        }
         let steer = (down(KeyCode::D) || down(KeyCode::Right)) as i8 as f32
             - (down(KeyCode::A) || down(KeyCode::Left)) as i8 as f32;
         let brake = down(KeyCode::Space);
@@ -1176,15 +1229,23 @@ impl Game {
             let left = self.race.nitro;
             self.say(format!("氮气加速  /  还剩 {left} 次"));
         }
+        self.advance_car(dt, scene, gas, steer, brake);
+    }
+
+    fn advance_car(&mut self, dt: f32, scene: &Scene, gas: f32, steer: f32, brake: bool) {
         let old = self.p;
         if self.race.released() {
             // Resolve tyre forces and body collision together, also on slower phones.
-            let steps = (dt * 90.).ceil().clamp(1., 12.) as u32;
+            let steps = (dt * 120.).ceil().clamp(1., 12.) as u32;
             let step = dt / steps as f32;
             for _ in 0..steps {
                 let previous = self.face;
                 self.drive_race(step, gas, steer, brake);
+                let proposed = self.face;
                 self.limit_vehicle_turn(previous);
+                if (self.face - proposed).abs() > 0.0001 {
+                    self.race.chassis.yaw_rate = 0.;
+                }
                 self.vehicle_step(step);
                 self.clamp_track();
             }
@@ -1219,6 +1280,7 @@ impl Game {
         self.velocity = Vec2::ZERO;
         self.vy = 0.;
         self.suspension = Default::default();
+        self.race.chassis = Default::default();
         self.race.prev = self.p;
         self.race.steer = 0.;
         self.race.reverse_delay = 0.;
@@ -1226,71 +1288,6 @@ impl Game {
         self.race.boost = 0.;
         self.race.penalize(3.);
         self.say("回到上一个计时门  /  罚时 +3 秒".into());
-    }
-
-    fn drive_race(&mut self, dt: f32, gas: f32, steer: f32, handbrake: bool) {
-        let forward = dir(self.face);
-        let old = self.velocity.dot(forward);
-        let speed = old.abs();
-        // Share pedal travel with the dash and engine, including brake-to-reverse.
-        let slowing = handbrake
-            || (gas * old < 0. && speed > 0.15)
-            || (gas < 0. && self.race.reverse_delay > 0.);
-        self.suspension
-            .rider_input(if slowing { 0. } else { gas.abs() }, slowing, speed, dt);
-        let hot = self.race.boost > 0.;
-        // Keyboard presses steer the rack, not the chassis. Fast centring and
-        // countersteering let a short correction settle without oscillation.
-        let response = if steer * self.race.steer <= 0. {
-            17.
-        } else {
-            10.
-        };
-        self.race.steer += (steer - self.race.steer) * (1. - (-response * dt).exp());
-        let bite = (speed / 6.).min(1.);
-        let rate = (2.12 - 0.027 * speed).clamp(0.82, 2.);
-        let yaw =
-            old.signum() * self.race.steer * bite * (rate + if handbrake { 0.55 } else { 0. }) * dt;
-        self.face += yaw;
-        // S brakes to rest before engaging reverse. Handbrake never reverses.
-        if gas >= 0. || handbrake {
-            self.race.reverse_delay = 0.;
-        } else if old > 0.15 {
-            self.race.reverse_delay = 0.18;
-        } else {
-            self.race.reverse_delay = (self.race.reverse_delay - dt).max(0.);
-        }
-        let (target, accel) = if handbrake {
-            (0., 21.)
-        } else if gas < 0. && (old > 0.15 || self.race.reverse_delay > 0.) {
-            (0., 25.)
-        } else if gas < 0. {
-            (-8., 7.5)
-        } else if gas > 0. || hot {
-            let top = if hot { NITRO_TOP } else { BASE_TOP };
-            let pull = 13.2 - (speed / top).min(1.) * 7.5;
-            (
-                top,
-                if old < 0. {
-                    22.
-                } else if hot {
-                    pull + 11.
-                } else {
-                    pull
-                },
-            )
-        } else {
-            (0., 2.3 + speed * 0.085)
-        };
-        let next = old + (target - old).clamp(-accel * dt, accel * dt);
-        let axis = dir(self.face);
-        // Rotate the velocity through tyre grip, conserving speed in a skid.
-        // Releasing the handbrake pulls the car straight progressively.
-        let grip = if handbrake { 3.4 } else { 11. };
-        let lateral = self.velocity.dot(axis.perp()) * (-dt * grip).exp();
-        let drag = (1. - yaw.abs() * (0.06 + speed * 0.003)).max(0.);
-        self.velocity = (axis * next + axis.perp() * lateral).clamp_length_max(next.abs()) * drag;
-        self.suspension.drive = axis * ((next - old) / dt.max(0.0001));
     }
 
     fn quiz_keys(&mut self) {
@@ -1341,12 +1338,41 @@ impl Game {
     /// going into the barrier is dropped, so nobody can leave the circuit.
     fn clamp_track(&mut self) {
         let t = track(self.race.track);
-        let Some((fixed, velocity)) = wall_arrest(t, self.p, self.velocity) else {
+        // Test the centre and both axles. Resolve penetration at each point,
+        // then apply exactly one impulse, even at a two-panel corner.
+        let axis = dir(self.face);
+        let mut contact = None;
+        let mut strongest = -1.;
+        for arm in [0., 1.28, -1.28] {
+            let point = self.p + axis * arm;
+            let Some((fixed, normal)) = wall_hit(t, point) else {
+                continue;
+            };
+            self.p += fixed - point;
+            let impact = (-self.velocity.dot(normal)).max(0.);
+            if impact > strongest {
+                strongest = impact;
+                contact = Some((point, normal, arm));
+            }
+        }
+        let Some((point, normal, arm)) = contact else {
             return;
         };
-        self.p = fixed;
-        self.velocity = velocity;
-        if self.race.wall <= 0. {
+        self.h = traversal::vehicle_ground(self.p);
+        self.velocity = rail_velocity(self.velocity, normal);
+        let torque = axis.perp().dot(normal) * arm * strongest;
+        let c = &mut self.race.chassis;
+        c.yaw_rate = (c.yaw_rate + torque * 0.075).clamp(-1.9, 1.9);
+        if strongest > 4. {
+            c.impact = c.impact.max((strongest / 19.).min(1.));
+            if strongest > 8. {
+                self.race.boost = 0.;
+            }
+            self.motion
+                .fx
+                .hit(xyz(point - normal * 1.1, self.h + 0.58), normal, strongest);
+        }
+        if strongest > 1. && self.race.wall <= 0. {
             self.race.wall = 1.4;
             self.say("撞上护栏  /  收一点油".into());
         }
@@ -1357,7 +1383,11 @@ impl Game {
         let travelled = self.p - old;
         if let Some(tell) = self.race.tick(dt, old, self.p, t) {
             match tell {
-                Tell::Go => self.say("出发".into()),
+                Tell::Go => {
+                    // Lock the board only once the final countdown choice is known.
+                    self.lb.begin_run(t.board);
+                    self.say("出发".into());
+                }
                 Tell::Countdown => {}
                 Tell::Gate(i) => self.say(format!("下一门  /  {}", t.gates[i].name)),
                 Tell::Lap(lap) => self.say(format!(
@@ -1366,8 +1396,12 @@ impl Game {
                     self.race.splits[usize::from(lap - 2)]
                 )),
                 Tell::Finish => {
-                    let msg = format!("完赛  /  {:.2} 秒", self.race.splits.iter().sum::<f32>());
-                    self.say(msg);
+                    let laps = self.race.lap_times_ms();
+                    self.lb.submit_race(t.board, laps, self.race.added_ms);
+                    self.say(format!(
+                        "完赛  /  {}",
+                        leaderboard::race_time(laps.into_iter().map(i64::from).sum())
+                    ));
                 }
             }
         }
@@ -1398,7 +1432,7 @@ impl Game {
                 continue;
             }
             self.race.cones[i].knocked = 6.;
-            self.velocity *= 0.62;
+            self.velocity *= 0.94;
             self.race.penalize(0.6);
             self.motion.fx.hit(
                 xyz(cone.at, traversal::vehicle_ground(cone.at) + 0.4),
@@ -1412,7 +1446,13 @@ impl Game {
                 continue;
             }
             self.race.barriers[i] = 4.;
-            self.velocity *= 0.42;
+            // A clip at the edge scrubs much less speed than a central hit.
+            let direct = 1. - (gap(*at) / 2.1).min(1.);
+            self.velocity *= 0.87 - 0.45 * direct;
+            self.race.chassis.impact = (speed / 25.).min(1.) * (0.2 + direct * 0.55);
+            if direct > 0.45 {
+                self.race.boost = 0.;
+            }
             self.race.penalize(1.5);
             self.motion.fx.hit(
                 xyz(*at, traversal::vehicle_ground(*at) + 0.6),
@@ -1436,6 +1476,7 @@ impl Game {
             && gap(c.at) < 1.9
         {
             self.velocity = Vec2::ZERO;
+            self.race.chassis = Default::default();
             self.race.open_quiz();
             self.say("撞到辅导员  /  请配合参加年级周会".into());
             return;
@@ -1455,10 +1496,10 @@ impl Game {
 
 // Leave 0.35 s to react, then allow comfortable braking before turn-in.
 fn brake_for_bend(speed: f32, degrees: f32, distance: f32) -> bool {
-    let target = (26. - degrees * 0.15).clamp(10., 22.);
+    let target = (24. - degrees * 0.16).clamp(9., 21.);
     degrees >= 30.
         && speed > target
-        && distance <= speed * 0.35 + (speed * speed - target * target) / 40.
+        && distance <= speed * 0.35 + (speed * speed - target * target) / 22.
 }
 
 /// Screen-space HUD: cockpit dash, wheel and timing. Called instead of the campus HUD.
@@ -2367,7 +2408,7 @@ fn result(u: &overlay::Hud, g: &Game) {
     let l = u.layout;
     let (w, h) = (l.w, l.h);
     let r = &g.race;
-    let total: f32 = r.splits.iter().sum();
+    let total = leaderboard::race_time(r.lap_times_ms().into_iter().map(i64::from).sum());
     overlay::rounded(
         Rect::new(w * 0.5 - 260., h * 0.5 - 148., 520., 300.),
         18.,
@@ -2389,7 +2430,7 @@ fn result(u: &overlay::Hud, g: &Game) {
         420.,
     );
     u.center(
-        &format!("赛道  {}", track(r.track).name),
+        track(r.track).board.short_label(),
         w * 0.5,
         h * 0.5 - 82.,
         16.,
@@ -2397,7 +2438,7 @@ fn result(u: &overlay::Hud, g: &Game) {
         420.,
     );
     u.center(
-        &format!("总时长  {}", race_clock(total)),
+        &format!("三圈总用时  {total}"),
         w * 0.5,
         h * 0.5 - 56.,
         21.,
@@ -2406,7 +2447,11 @@ fn result(u: &overlay::Hud, g: &Game) {
     );
     for (i, split) in r.splits.iter().enumerate() {
         u.center(
-            &format!("第 {} 圈  {}", i + 1, race_clock(*split)),
+            &format!(
+                "第 {} 圈  {}",
+                i + 1,
+                leaderboard::race_time((*split * 1000.).round() as i64)
+            ),
             w * 0.5,
             h * 0.5 - 18. + i as f32 * 28.,
             17.,
@@ -2421,10 +2466,23 @@ fn result(u: &overlay::Hud, g: &Game) {
             r.penalty
         ),
         w * 0.5,
-        h * 0.5 + 76.,
+        h * 0.5 + 68.,
         17.,
         overlay::MINT,
         460.,
+    );
+    let receipt = g.lb.status_banner.as_ref();
+    u.center(
+        receipt.map_or("正在提交本赛道成绩…", |b| b.message.as_str()),
+        w * 0.5,
+        h * 0.5 + 96.,
+        16.,
+        if receipt.is_some_and(|b| !b.ok) {
+            overlay::SUN
+        } else {
+            overlay::MINT
+        },
+        464.,
     );
     u.center(
         if controls::touch_screen() {
@@ -2433,7 +2491,7 @@ fn result(u: &overlay::Hud, g: &Game) {
             "R 再跑一次    Backspace 结束比赛"
         },
         w * 0.5,
-        h * 0.5 + 112.,
+        h * 0.5 + 128.,
         15.,
         overlay::MUTED,
         460.,

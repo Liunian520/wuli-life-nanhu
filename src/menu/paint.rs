@@ -991,7 +991,7 @@ impl Menu {
     fn circuits(&self, l: &Layout, font: &Font) {
         l.fit(
             font,
-            "选择赛道    /    三圈计时    /    依次通过全部计时门",
+            "三圈总用时含罚时，越快越靠前。每条赛道单独排名。",
             pt(2., 178.),
             18.,
             590.,
@@ -1026,18 +1026,25 @@ impl Menu {
                 t.blurb,
                 pt(122., r.y + 67.),
                 17.,
-                409.,
+                337.,
                 if active { ink } else { c(PALE) },
             );
             l.text(
                 font,
                 &format!("{} 个计时门", t.gates.len()),
-                427.,
+                333.,
                 r.y + 34.,
                 17.,
                 accent,
             );
-            l.chevron(573., mid.y, 1., accent);
+            l.chevron(456., mid.y, 1., accent);
+            let rank = i + race::TRACKS.len();
+            let area = self.page.row(rank);
+            let focused = self.selected == rank;
+            l.option(area, focused);
+            let tint = if focused { c(NAVY) } else { c(SUN) };
+            l.icon(6, area.center().x, mid.y - 14., tint);
+            l.text(font, "排行榜", area.x + 24., mid.y + 25., 20., tint);
         }
         let tips = if controls::touch_screen() {
             [
@@ -1047,7 +1054,7 @@ impl Menu {
         } else {
             [
                 "W 加速    S 制动与倒车    A / D 转向    空格 手刹    Shift 氮气",
-                "1 / 2 / 3 选赛道    F 复位并罚时 3 秒    R 重开    Esc 暂停",
+                "1 / 2 / 3 选赛道    B 看榜    F 复位 +3 秒    R 重开    Esc 暂停",
             ]
         };
         for (i, tip) in tips.iter().enumerate() {
@@ -1989,7 +1996,9 @@ impl Menu {
         };
         self.button(l, font, 0, title, None);
         self.button(l, font, 1, "刷新", None);
-        let hint = if defense && !editing {
+        let hint = if lb.board.is_race() && !editing {
+            "三圈含罚时 · 用时越短越好".to_owned()
+        } else if defense && !editing {
             if self.guard_history {
                 "查看云榜   L".to_owned()
             } else if best > 0 {
@@ -2074,6 +2083,8 @@ impl Menu {
                 (
                     if defense {
                         "连续守馆通过首波，结算后可上榜。续守只记本机"
+                    } else if lb.board.is_race() {
+                        "依次通过全部计时门，三圈完赛后自动上榜"
                     } else {
                         "暂无上榜记录，快来拿下榜首！"
                     },
