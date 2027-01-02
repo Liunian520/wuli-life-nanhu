@@ -11,13 +11,18 @@ publish = false
 name = "nanhu"
 path = "src/main.rs"
 
+[profile.release]
+# Do not ship internal symbol names in the offline or streamed WebAssembly.
+strip = "symbols"
+
 [features]
 frame-benchmark = []
 
 [dependencies]
 macroquad = "=0.4.16"
-# Enable lossless WebP on Macroquad's existing image crate. No native codec.
-image = { version = "0.24.9", default-features = false, features = ["webp"] }
+# Share Macroquad's RGBA buffer type. Decode straight into it on native and WebGL.
+image = { version = "0.24.9", default-features = false }
+image-webp = "0.2.5"
 miniz_oxide = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

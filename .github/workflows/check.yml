@@ -79,3 +79,22 @@ jobs:
         run: cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
       - name: 编译网页版
         run: cargo build --locked --release --target wasm32-unknown-unknown
+      - name: Check release size and PR asset growth
+        shell: python -I {0}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          script = "tools/check_performance.py"
+          base = os.environ.get("BASE")
+          args = []
+          if base:
+              # Use the target branch's limits, even when a PR edits its own copy.
+              args = ["--base", base]
+              if subprocess.check_output(["git", "ls-tree", "--name-only", base, "--", script]).strip():
+                  data = subprocess.check_output(["git", "show", base + ":" + script])
+                  script = Path(os.environ["RUNNER_TEMP"]) / "base_performance.py"
+                  script.write_bytes(data)
+          subprocess.run([sys.executable, "-I", script, *args], check=True)
+          subprocess.run([sys.executable, "-I", "tools/test_performance.py"], check=True)

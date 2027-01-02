@@ -34,6 +34,7 @@ mod menu;
 mod mj;
 mod music;
 mod overlay;
+mod packed;
 #[cfg(not(target_arch = "wasm32"))]
 mod performance;
 mod persistence;

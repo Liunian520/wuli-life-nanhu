@@ -21,14 +21,12 @@ pub(super) struct BindVertex {
 fn base_parts() -> &'static [Part] {
     static DATA: std::sync::OnceLock<Vec<Part>> = std::sync::OnceLock::new();
     DATA.get_or_init(|| {
-        let (tag, mut bytes) = raid_asset!("naiwa.mesh").split_at(4);
-        assert_eq!(tag, b"NHF1");
+        let mut bytes = crate::packed::mesh(raid_asset!("naiwa.mesh"), b"NHF1");
         let mut result = Vec::new();
         while !bytes.is_empty() {
-            let vc = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
-            let ic = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
-            let (data, rest) = bytes[4..].split_at(vc * 14);
-            let (ix, rest) = rest.split_at(ic * 2);
+            let batch = crate::packed::next(&mut bytes);
+            let decoded = batch.decode::<14, 2>();
+            let (data, ix) = decoded.split_at(batch.vertices * 14);
             let vertices: Vec<_> = data
                 .as_chunks::<14>()
                 .0
@@ -57,7 +55,6 @@ fn base_parts() -> &'static [Part] {
                 vertices,
                 indices,
             });
-            bytes = rest;
         }
         result
     })

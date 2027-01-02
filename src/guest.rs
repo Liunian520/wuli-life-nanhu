@@ -18,17 +18,16 @@ fn levels() -> &'static [MeshLevel; 3] {
     LEVELS.get_or_init(|| {
         // Only skin faces use the baked tint, so the detail never bleeds
         // onto a shared collar edge.
-        let mut data = include_bytes!("../assets/visitors/guest.mesh")
-            .strip_prefix(b"MJG2")
-            .expect("guest mesh header");
+        let mut data =
+            crate::packed::mesh(include_bytes!("../assets/visitors/guest.mesh"), b"MJG2");
         let word = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]);
         // Each pair of adjacent, similarly painted triangles shares a diagonal.
         // An unpaired triangle repeats its last index, preserving quad batching.
         let meshes = std::array::from_fn(|_| {
-            let nv = word(data) as usize;
-            let nq = word(&data[2..]) as usize;
-            data = &data[4..];
-            let vertices = data[..nv * 12]
+            let batch = crate::packed::next(&mut data);
+            let decoded = batch.decode::<12, 9>();
+            let (verts, indices) = decoded.split_at(batch.vertices * 12);
+            let vertices = verts
                 .as_chunks::<12>()
                 .0
                 .iter()
@@ -42,14 +41,12 @@ fn levels() -> &'static [MeshLevel; 3] {
                     )
                 })
                 .collect();
-            data = &data[nv * 12..];
-            let quads = data[..nq * 9]
+            let quads = indices
                 .as_chunks::<9>()
                 .0
                 .iter()
                 .map(|b| (std::array::from_fn(|i| word(&b[i * 2..])), b[8]))
                 .collect();
-            data = &data[nq * 9..];
             MeshLevel { vertices, quads }
         });
         assert!(data.is_empty());

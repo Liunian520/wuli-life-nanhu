@@ -1369,14 +1369,14 @@ pub(crate) struct SceneryAssets {
 impl SceneryAssets {
     pub(crate) fn new(noise: &Texture2D) -> Self {
         let load = |bytes: &[u8]| {
-            let tex = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
+            let tex = crate::packed::texture(bytes);
             tex.set_filter(FilterMode::Linear);
             tex
         };
-        let sky = load(include_bytes!("../assets/sky_panorama.png"));
-        let flora_garden = load(include_bytes!("../assets/flora_garden.png"));
-        let flora_lake = load(include_bytes!("../assets/flora_lake.png"));
-        let wildlife = load(include_bytes!("../assets/wildlife_atlas.png"));
+        let sky = load(include_bytes!("../assets/sky_panorama.webp"));
+        let flora_garden = load(include_bytes!("../assets/flora_garden.webp"));
+        let flora_lake = load(include_bytes!("../assets/flora_lake.webp"));
+        let wildlife = load(include_bytes!("../assets/wildlife_atlas.webp"));
 
         let white = Texture2D::from_rgba8(2, 2, &[255; 16]);
         white.set_filter(FilterMode::Linear);

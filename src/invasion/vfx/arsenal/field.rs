@@ -44,22 +44,22 @@ struct Model {
 static MODELS: [Model; 4] = [
     Model {
         geometry: || raid_asset!("field/23.mesh.z"),
-        atlas: || raid_asset!("field/23.webp"),
+        atlas: || raid_asset!("field/23.atlas"),
         parts: OnceLock::new(),
     },
     Model {
         geometry: || raid_asset!("field/24.mesh.z"),
-        atlas: || raid_asset!("field/24.webp"),
+        atlas: || raid_asset!("field/24.atlas"),
         parts: OnceLock::new(),
     },
     Model {
         geometry: || raid_asset!("field/12.mesh.z"),
-        atlas: || raid_asset!("field/12.webp"),
+        atlas: || raid_asset!("field/12.atlas"),
         parts: OnceLock::new(),
     },
     Model {
         geometry: || raid_asset!("field/31.mesh.z"),
-        atlas: || raid_asset!("field/31.webp"),
+        atlas: || raid_asset!("field/31.atlas"),
         parts: OnceLock::new(),
     },
 ];
@@ -82,10 +82,25 @@ fn parts(i: usize) -> &'static [Part] {
 }
 
 fn pixels(i: usize) -> image::RgbaImage {
-    // Take ownership of an existing RGBA plane instead of copying the atlas.
-    image::load_from_memory_with_format((MODELS[i].atlas)(), ImageFormat::WebP)
-        .expect("verified field atlas")
-        .into_rgba8()
+    // Decode one 512-row lossless WebP strip at a time directly into its final
+    // RGBA slice. The GPU still receives one full, unmodified texture.
+    let bytes = (MODELS[i].atlas)();
+    assert_eq!(&bytes[..4], b"NW01");
+    let width = u16::from_le_bytes([bytes[4], bytes[5]]) as u32;
+    let height = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+    assert!(matches!((width, height), (1536, 3072) | (2048, 2048)));
+    let mut pixels = image::RgbaImage::new(width, height);
+    let mut data = &bytes[8..];
+    for strip in pixels.as_mut().chunks_exact_mut(width as usize * 512 * 4) {
+        let size = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let (webp, tail) = data[4..].split_at(size);
+        let mut decoder = crate::packed::decoder(webp);
+        assert_eq!(decoder.dimensions(), (width, 512));
+        decoder.read_image(strip).expect("field texture pixels");
+        data = tail;
+    }
+    assert!(data.is_empty());
+    pixels
 }
 
 fn upload(img: image::RgbaImage) -> Texture2D {

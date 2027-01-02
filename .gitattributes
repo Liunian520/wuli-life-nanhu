@@ -1,5 +1,8 @@
 * text=auto eol=lf
 *.png binary
+*.webp binary
+*.atlas binary
+*.mesh binary
 *.jpg binary
 *.ttf binary
 *.mp3 binary

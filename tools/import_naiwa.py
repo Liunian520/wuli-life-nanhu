@@ -10,6 +10,9 @@ from pathlib import Path
 import struct
 import sys
 
+from pack_mesh import pack
+from pack_atlas import rgba_webp
+
 import numpy as np
 from PIL import Image
 
@@ -44,9 +47,9 @@ def read_blend(path):
     assert set(np.diff(offsets)) == {3, 4}
     triangles = np.concatenate([offsets[:-1, None] + [0, 1, 2],
                                 offsets[:-1][np.diff(offsets) == 4, None] + [0, 2, 3]])
-    # Macroquad in this project decodes PNG. Transcode without resizing or retouching.
+    # Keep every decoded channel, including RGB under transparent pixels.
     with Image.open(io.BytesIO(blocks[1068])) as texture:
-        texture.save(ASSETS / "naiwa.png")
+        (ASSETS / "naiwa.webp").write_bytes(rgba_webp(texture.convert("RGBA")))
     return points, corners[triangles], uv[triangles]
 
 
@@ -119,7 +122,7 @@ def bake(path):
     cut = np.interp(y, [7.75, 8, 10.2, 11.5, 13.6, 15, 17, 18, 19.5],
                     [10, 4.98, 5.56, 5.68, 5.76, 5.52, 5.02, 4.85, 5.22])
     hands = (abs(x) > cut - .09 * z) & (y < 19.5)
-    with (ASSETS / "naiwa.mesh").open("wb") as out:
+    with io.BytesIO() as out:
         out.write(b"NHF1")
         for arm in (False, True):
             m = hands == arm
@@ -140,6 +143,7 @@ def bake(path):
                 for j, u, v, flag in lookup:
                     out.write(struct.pack("<3h2H3bB", *pos[j], u, v, *ns[j], flag))
                 out.write(np.array(indices, dtype="<u2").tobytes())
+        (ASSETS / "naiwa.mesh").write_bytes(pack(out.getvalue()))
 
 
 if __name__ == "__main__":

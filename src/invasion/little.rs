@@ -21,8 +21,7 @@ pub(super) struct BindVertex {
 pub(super) fn parts(lod: usize) -> &'static [Part] {
     static CACHE: [std::sync::OnceLock<Vec<Part>>; 4] = [const { std::sync::OnceLock::new() }; 4];
     CACHE[lod].get_or_init(|| {
-        let (tag, mut data) = raid_asset!("little.mesh").split_at(4);
-        assert_eq!(tag, b"NLF1");
+        let mut data = crate::packed::mesh(raid_asset!("little.mesh"), b"NLF1");
         let read = |d: &[u8]| u16::from_le_bytes([d[0], d[1]]) as usize;
         let mut parts = Vec::new();
         for level in 0..=lod {
@@ -30,14 +29,13 @@ pub(super) fn parts(lod: usize) -> &'static [Part] {
             data = &data[2..];
             for _ in 0..batches {
                 let material = data[0];
-                let vc = read(&data[1..]);
-                let ic = read(&data[3..]);
-                let (vs, rest) = data[5..].split_at(vc * 12);
-                let (ix, rest) = rest.split_at(ic * 2);
-                data = rest;
+                data = &data[1..];
+                let batch = crate::packed::next(&mut data);
                 if level != lod {
                     continue;
                 }
+                let decoded = batch.decode::<12, 2>();
+                let (vs, ix) = decoded.split_at(batch.vertices * 12);
                 let vertices = vs
                     .as_chunks::<12>()
                     .0

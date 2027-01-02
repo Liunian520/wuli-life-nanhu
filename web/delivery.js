@@ -188,6 +188,9 @@
       if (!r.ok) throw Error('missing resource');
       const full = path === name;
       const total = full ? file.size : file.compressed;
+      // Keep immutable compressed packs as browser-managed blobs. Constructing
+      // a Blob from an ArrayBuffer would clone every byte of all three parts.
+      if (!startup && !full && r.blob) return r.blob();
       if (!startup || !total || !r.body?.getReader) return new Uint8Array(await r.arrayBuffer());
       const reader = r.body.getReader(), chunks = [];
       for (;;) {
@@ -217,8 +220,26 @@
           for (const path of file.parts) parts.push(await load(path));
         } else parts.push(...await Promise.all(file.parts.map(load)));
         if (startup) show('正在解压游戏资源', 57, '资源下载完成');
-        const stream = new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip'));
-        const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        const compressed = new Blob(parts);
+        if (file.compressed && compressed.size !== file.compressed) throw Error('short pack');
+        // The manifest specifies the exact output length. Bound decompression
+        // while writing directly into the final buffer, including on mobile.
+        const reader = compressed.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+        const bytes = new Uint8Array(file.size);
+        let offset = 0;
+        try {
+          for (;;) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            if (signal.aborted || value.length > bytes.length - offset) throw Error('invalid pack');
+            bytes.set(value, offset);
+            offset += value.length;
+          }
+        } catch (error) {
+          reader.cancel().catch(()=>{});
+          throw error;
+        }
+        if (offset !== bytes.length) throw Error('truncated pack');
         if (startup) show('正在校验游戏资源', 60, '解压完成');
         if (bytes.length === file.size && await verify(bytes, file.hash)) return bytes;
       } catch (e) { if (signal.aborted) throw e; }

@@ -11,6 +11,8 @@ import struct
 import sys
 import zipfile
 
+from pack_mesh import pack
+
 import numpy as np
 
 HASH = "df32646042342bf50e1e9f851acb813a35f9ce709ef014425b80214cc2d39a38"
@@ -104,7 +106,7 @@ def bake(path):
         out.write(struct.pack("<H", len(level)))
         for block, _ in level:
             out.write(block)
-    OUTPUT.write_bytes(out.getvalue())
+    OUTPUT.write_bytes(pack(out.getvalue()))
 
 
 if __name__ == "__main__":

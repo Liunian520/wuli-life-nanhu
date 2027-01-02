@@ -334,15 +334,13 @@ struct Level {
 fn levels() -> &'static [Level; 3] {
     static MESH: OnceLock<[Level; 3]> = OnceLock::new();
     MESH.get_or_init(|| {
-        let mut data = include_bytes!("../assets/visitors/mj.mesh")
-            .strip_prefix(b"MJR1")
-            .expect("MJ mesh header");
+        let mut data = crate::packed::mesh(include_bytes!("../assets/visitors/mj.mesh"), b"MJR1");
         let word = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]);
         let out = std::array::from_fn(|_| {
-            let nv = word(data) as usize;
-            let nf = word(&data[2..]) as usize;
-            data = &data[4..];
-            let vertices = data[..12 * nv]
+            let batch = crate::packed::next(&mut data);
+            let decoded = batch.decode::<12, 9>();
+            let (verts, indices) = decoded.split_at(batch.vertices * 12);
+            let vertices = verts
                 .as_chunks::<12>()
                 .0
                 .iter()
@@ -358,14 +356,12 @@ fn levels() -> &'static [Level; 3] {
                     }
                 })
                 .collect();
-            data = &data[nv * 12..];
-            let faces = data[..9 * nf]
+            let faces = indices
                 .as_chunks::<9>()
                 .0
                 .iter()
                 .map(|b| (std::array::from_fn(|k| word(&b[k * 2..])), b[8]))
                 .collect();
-            data = &data[nf * 9..];
             Level { vertices, faces }
         });
         assert!(data.is_empty());

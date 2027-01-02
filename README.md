@@ -206,7 +206,7 @@ Windows 版中，阅读讲解时切换窗口会保留当前页。按 **Esc** 关
 
 小奶蛙采用 [Naiwa Hub](https://naiwahub.com/zh/assets/3d-models) 的 `little.glb`（`dot-naiwa-1164`），保留原始顶点色和独立的眼睛、嘴部网格，按屏幕上的大小切换四级细节。对应的 `assets/little.mesh` 不适用本项目的 MIT 许可，经项目维护者确认，已获随本项目公开分发的授权。
 
-大奶蛙的网格与贴图来自 [Naiwa Hub](https://naiwahub.com/zh/assets/3d-models) 的 `frog.blend`（`dot-naiwa-0243`）。游戏使用分件后的网格、原始 UV 和贴图，运行时驱动动作与命中判定。`assets/naiwa.mesh` 与 `assets/naiwa.png` 不适用本项目的 MIT 许可，经项目维护者确认，已获随本项目公开分发的授权。其他用途须另行核实授权。
+大奶蛙的网格与贴图来自 [Naiwa Hub](https://naiwahub.com/zh/assets/3d-models) 的 `frog.blend`（`dot-naiwa-0243`）。游戏使用分件后的网格、原始 UV 和贴图，运行时驱动动作与命中判定。`assets/naiwa.mesh` 与 `assets/naiwa.webp` 不适用本项目的 MIT 许可，经项目维护者确认，已获随本项目公开分发的授权。其他用途须另行核实授权。
 
 入侵模式中按 **F3** 切换难度，**U** 切换辅助瞄准，**V** 切换鼠标锁定或拖动。锁定时按住左键连射，拖动模式下单击开火，拖动只转动镜头。右键开关瞄准，**T** 或中键切换热成像，滚轮调节热成像倍率。
 

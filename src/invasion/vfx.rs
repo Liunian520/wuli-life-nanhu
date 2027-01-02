@@ -2350,22 +2350,22 @@ pub(crate) struct VfxAssets {
 impl VfxAssets {
     pub(crate) fn new() -> Self {
         let load = |bytes: &[u8]| {
-            let tex = Texture2D::from_file_with_format(bytes, Some(ImageFormat::Png));
+            let tex = crate::packed::texture(bytes);
             tex.set_filter(FilterMode::Linear);
             tex
         };
-        let rune = load(raid_asset!("fx_rune_circle.png"));
-        let proj = load(raid_asset!("fx_projectile_orb.png"));
-        let beam = load(raid_asset!("fx_beam_ribbon.png"));
-        let smoke = load(raid_asset!("fx_smoke_explosion.png"));
-        let frog_skin = load(raid_asset!("frog_skin.png"));
-        let firearms_tex = load(raid_asset!("firearms_atlas.png"));
-        let rubble_tex = load(raid_asset!("rubble_atlas.png"));
-        let icons = load(raid_asset!("invasion_icons_atlas.png"));
-        let ir_overlay = load(raid_asset!("ir_scope_overlay.png"));
-        let emblems = load(raid_asset!("boss_emblem_atlas.png"));
-        let sonic_wave = load(raid_asset!("fx_sonic_wave.png"));
-        let terrain_icons = load(raid_asset!("terrain_traits_atlas.png"));
+        let rune = load(raid_asset!("fx_rune_circle.webp"));
+        let proj = load(raid_asset!("fx_projectile_orb.webp"));
+        let beam = load(raid_asset!("fx_beam_ribbon.webp"));
+        let smoke = load(raid_asset!("fx_smoke_explosion.webp"));
+        let frog_skin = load(raid_asset!("frog_skin.webp"));
+        let firearms_tex = load(raid_asset!("firearms_atlas.webp"));
+        let rubble_tex = load(raid_asset!("rubble_atlas.webp"));
+        let icons = load(raid_asset!("invasion_icons_atlas.webp"));
+        let ir_overlay = load(raid_asset!("ir_scope_overlay.webp"));
+        let emblems = load(raid_asset!("boss_emblem_atlas.webp"));
+        let sonic_wave = load(raid_asset!("fx_sonic_wave.webp"));
+        let terrain_icons = load(raid_asset!("terrain_traits_atlas.webp"));
 
         let additive_mat = load_material(
             ShaderSource::Glsl {
@@ -2476,7 +2476,7 @@ impl VfxAssets {
             proj,
             beam,
             smoke,
-            boss_skin: load(raid_asset!("naiwa.png")),
+            boss_skin: load(raid_asset!("naiwa.webp")),
             frog_skin,
             firearms_tex,
             rubble_tex,

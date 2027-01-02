@@ -50,6 +50,8 @@ git merge-base upstream/main HEAD
 
 ### 提交前检查
 
+遵循[体积与运行性能验收](docs/PERFORMANCE.md)。两端构建后执行 `python -I tools/check_performance.py --base upstream/main`，直接在主仓库开发时改用 `origin/main`。附上相同场景下的前后数据。
+
 先列出本次新增行为以及改动可能影响的旧行为。下面是公开标准版的基础检查。涉及工坊时另运行 `python tools/workshop.py check --base upstream/main`。涉及文档时逐个检查相对链接、操作步骤和命令对应的文件。不要把文案修订当成游戏发版。
 
 使用当前稳定版 Rust。网页输入测试需要 Node.js，离线字体检查需要 Python 和 fontTools。

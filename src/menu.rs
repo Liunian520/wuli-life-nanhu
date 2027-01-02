@@ -281,10 +281,7 @@ impl Menu {
             cursor: mouse_position().into(),
             slider: None,
             glow: 1.,
-            art: Texture2D::from_file_with_format(
-                include_bytes!("../assets/nanhu.png"),
-                Some(ImageFormat::Png),
-            ),
+            art: crate::packed::texture(include_bytes!("../assets/nanhu.webp")),
             title,
             #[cfg(local_marks)]
             signature: Texture2D::from_file_with_format(
