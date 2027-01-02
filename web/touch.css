@@ -207,6 +207,8 @@ html.touch, .touch body {overscroll-behavior:none; user-select:none; -webkit-use
 }
 #pad #skip-loot.active {background:#72edc9; color:#092438}
 #pad.solo #play .top {top:29%; max-width:calc(40% - 8px); flex-wrap:wrap}
+/* Keep the row below the radar and wave footer, above the movement stick. */
+#pad.raid.solo.defense #play .top {top:calc(39% + var(--bottom)*.39); max-width:none; flex-wrap:nowrap}
 #pad.solo #play .top button {padding:0 7px; min-width:var(--unit)}
 #pad.solo #spells {grid-template-columns:repeat(4,1fr)}
 #pad.solo #play:has(:is(#spells,#extras):not([hidden])) .top {visibility:hidden}

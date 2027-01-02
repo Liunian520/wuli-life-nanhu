@@ -96,7 +96,22 @@ async function run(browser,origin,width,height) {
     await tap('#extras [data-code=Comma]');
     assert(await page.locator('#extras').isHidden(),'a retargeted click reopened the palette');
     assert.equal(await page.locator('#pad.defense').count(),portrait?0:1);
-    const selectors=['#skills','#more','#fire','#scope','#jump','#crouch','#swap','#reload','#stick','#play .top [data-code=KeyH]','#play .top [data-code=KeyM]'];
+    if(!portrait){
+      // The HUD keeps the radar and wave footer above 39% of the logical
+      // canvas. In portrait the game stage rotates clockwise.
+      for(const [x,y] of [[width,height],[390,844],[844,390],[width,height]]){
+        await page.setViewportSize({width:x,height:y});
+        await wait();
+        const row=await page.locator('#play .top').boundingBox();
+        const stick=await page.locator('#stick').boundingBox();
+        const top=x<y?x-row.x-row.width:row.y;
+        const gap=x<y?row.x-stick.x-stick.width:stick.y-row.y-row.height;
+        assert(top>=Math.min(x,y)*0.39-1 && gap>=0,
+          'defense controls overlap radar or stick '+JSON.stringify({x,y,top,gap}));
+        await shot('radar-'+x+'-'+y);
+      }
+    }
+    const selectors=['#play .top [data-code=Escape]','#skills','#more','#fire','#scope','#jump','#crouch','#swap','#reload','#stick','#play .top [data-code=KeyH]','#play .top [data-code=KeyM]'];
     const rects=[];
     for(const sel of selectors){
       const rect=await page.locator(sel).boundingBox();

@@ -200,6 +200,10 @@ impl Raid {
             used[count] = impact_badge(l);
             count += 1;
         }
+        if run.defense.is_some() {
+            used[count] = Rect::new(16., 16., 180., 270.);
+            count += 1;
+        }
         let mut mark = |t: Target, world: Vec3, primary: bool| {
             if count == used.len() || (!primary && target.is_some_and(|main| main.pos == t.pos)) {
                 return;
@@ -555,7 +559,10 @@ impl Raid {
         }
         let cart = self.cart_hint();
         if let Some(d) = &run.defense {
-            defense::hud(self, &ui, run, d, driving || cart.is_some());
+            let forward = cam
+                .and_then(|c| (c.target - c.position).xz().try_normalize())
+                .unwrap_or_else(|| dir(self.player_yaw));
+            defense::hud(self, &ui, run, d, driving || cart.is_some(), forward);
         } else {
             self.sortie_header(&ui, run);
         }
@@ -573,7 +580,10 @@ impl Raid {
             );
             ui.meter(mid - 79., 60., 158., 7., run.hold / HOLD, MINT);
         } else if let Some(t) = target
-            && !run.defense.as_ref().is_some_and(|d| d.break_time > 0.)
+            && !run
+                .defense
+                .as_ref()
+                .is_some_and(|d| d.break_time > 0. || (d.wave > 1 && d.loot_time <= 0.))
         {
             let delta = t.pos - self.player;
             let forward = cam
