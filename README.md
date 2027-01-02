@@ -11,7 +11,7 @@
 
 按 M 查看标有橙色短线的停车点。步行靠近灰白橙色的共享电动车或旁边的脚踏车，按 G 骑行，按 F 下车。
 
-**标准版 v1.9.1**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.9.1/nanhu-v1.9.1-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.9.1/nanhu-v1.9.1-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.9.1/nanhu-v1.9.1-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.9.1) · [更新记录](CHANGELOG.md)
+**标准版 v1.9.2**　[Windows x64](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.9.2/nanhu-v1.9.2-Windows-x64.zip) · [本地网页版](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.9.2/nanhu-v1.9.2-Web.zip) · [可缩放地图](https://github.com/Liunian520/wuli-life-nanhu/releases/download/v1.9.2/nanhu-v1.9.2-map.html) · [校验文件与完整发布](https://github.com/Liunian520/wuli-life-nanhu/releases/tag/v1.9.2) · [更新记录](CHANGELOG.md)
 
 主菜单的「关于项目」可打开项目主页、查看参与人员与联系方式。网页版右上角的 FPS 数字在实测值与上限相差不超过 2 帧时显示所选档位，曲线保留实测变化。
 
@@ -70,7 +70,7 @@
 
 **奶蛙入侵触屏操作**　按住「攻击」连续攻击，按住滑动可同时转向。点「开镜」或「关镜」切换视野。下方的「切换武器」会循环选择当前可用武器。弹量按“弹匣 / 备用”显示，点「换弹」从备用弹药装填，空匣后自动换弹。当前枪弹药耗尽时自动回到本专业的无限普攻，按住攻击即可继续。点「技能」可直接切刀、检视武器，或使用专业技、合击与支援技能，点「更多」可打开地图、切换视角或骑车。
 
-在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.9.1-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
+在 Windows 上可用 `Get-FileHash -Algorithm SHA256 .\nanhu-v1.9.2-Windows-x64.zip` 对照同一 Release 中的 `SHA256SUMS.txt`。网页进度按站点保存，请固定使用同一地址和端口，线上和本机的记录各自独立。
 
 公开网页版进入主菜单后，在后台预加载奶蛙模型与贴图，网络中断时可点「重新加载」。主程序和资源包由浏览器在本地解压、校验、缓存。内容没变且缓存还在时，重新进入无需再下载这两个大文件。游戏在玩家设备上运行，网页进入后台时暂停绘制，持续隐藏 20 秒后尝试释放在线名额。服务器繁忙时会自动重试。手机默认保留精细画质。持续掉帧时，游戏会降低额外的渲染分辨率，帧时间恢复后逐步调回。菜单和触控按钮不随之缩小。
 - **第一次游玩**　按 M 查看地图，点选地标后沿路线前进。按 T 开始七处地标计时挑战。日常和观赏模式都能攀爬、游泳、与角色互动。日常模式还包含虚构冲突、追捕和受伤效果。
@@ -197,6 +197,8 @@ Windows 版中，阅读讲解时切换窗口会保留当前页。按 **Esc** 关
 开发复测可运行 `cargo test --release --locked invasion::extraction`。运行 `cargo run --release --locked -- --survey target/sortie --extraction` 可导出开镜、撤离、结算、地图和实弹回放等画面。追加 `--arrival` 可检查三个落点，追加 `--arrival --film` 或 `--shot-demo` 可分别导出北沿索降和狙击的 30 FPS 序列帧。固定画面由程序设置场景，三个落点的完整回合另由模拟输入测试覆盖。
 
 ## 奶蛙入侵
+
+**奶蛙放屁**　入场满 8 秒后，靠近到大奶蛙 80 米内，它就能在攻击间隙起唱。听到歌声、看到黄绿色提示时，横向躲开气团或绕到建筑物后面。两次起唱至少相隔 52 秒。
 
 选择 **开始漫游 → 奶蛙入侵 → 挑选专业 → 角色打扮 → 进入游戏**。战场直接位于**博学主楼前广场**，巨型奶蛙会从地面掀出巨石轰砸博学主楼的六处真实建筑区段（西/东楼梯间、西/东翼、西/东连廊）。击败奶蛙即可通关，体力耗尽或六处区段全部坍塌则失败。所有损坏和粒子特效仅在本局生效，不会带回漫游地图。
 

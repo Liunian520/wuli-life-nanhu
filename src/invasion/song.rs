@@ -12,7 +12,12 @@ const PHRASES: [f32; 5] = [0., 4.365, 8.72, 13.065, DURATION];
 const SHOT_DT: f32 = 1. / 22.;
 const LIFE: f32 = 1.36;
 pub(super) const MAX_CLOUDS: usize = 32;
-const RANGE: f32 = 86.;
+// Let the first song fit before the opening sonic laugh. The cooldown runs
+// from the start of a performance, not the end of its four phrases.
+const FIRST_CAST: f32 = INTRO + 5.;
+const CAST_INTERVAL: f32 = 52.;
+const CAST_RANGE: f32 = 80.;
+const RANGE: f32 = CAST_RANGE + 22.;
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Pose {
@@ -206,7 +211,7 @@ impl Raid {
         }
         let d = self.frog_pos.distance(self.player);
         let t = self.song.elapsed?;
-        let level = ease((RANGE - d) / 65.)
+        let level = ease((RANGE - d) / (RANGE - 21.))
             * ease(t / 0.09)
             * ease((DURATION - t) / 0.18)
             * if self.in_cover { 0.42 } else { 1. };
@@ -263,7 +268,7 @@ impl Raid {
 
     fn start_song(&mut self) {
         self.song.elapsed = Some(0.);
-        self.song.next_cast = self.time + 64.;
+        self.song.next_cast = self.time + CAST_INTERVAL;
         self.song.shot = 0;
         self.song.hit_cd = 0.;
         self.song.clouds.clear();
@@ -286,10 +291,11 @@ impl Raid {
         if self.song.elapsed.is_none()
             && can_move
             && !self.interrupted
-            && self.time >= self.song.next_cast.max(INTRO + 14.)
-            && self.cycle < 0.48
+            && self.time >= self.song.next_cast.max(FIRST_CAST)
+            // Smash and beam telegraphs start at 0.65. Never replace a warned attack.
+            && self.cycle < 0.65
             && self.laugh_timer <= 0.
-            && self.frog_pos.distance_squared(self.player) < 70. * 70.
+            && self.frog_pos.distance_squared(self.player) <= CAST_RANGE * CAST_RANGE
         {
             self.start_song();
         }
@@ -397,7 +403,8 @@ mod tests {
                 break;
             }
         }
-        assert!(r.singing() && r.time >= INTRO + 14.);
+        assert!(r.singing() && (FIRST_CAST..17.).contains(&r.time));
+        let started = r.time;
         let cycle = r.cycle;
         r.hitstop = 0.05;
         let before = r.song.elapsed.unwrap();
@@ -407,8 +414,56 @@ mod tests {
         r.start_sonic_laugh();
         assert!(!r.singing() && r.nearby_song().is_none());
         r.sonic_laugh_timer = 0.;
+        r.time = started + 51.99;
         r.step_song(0.1, &[], true);
         assert!(!r.singing());
+        r.time = started + 52.;
+        r.step_song(0.1, &[], true);
+        assert!(r.singing());
+    }
+
+    #[test]
+    fn opening_song_reaches_players_before_the_first_sonic_laugh() {
+        for fps in [15, 30, 60, 144] {
+            let mut r = Raid {
+                briefing_open: false,
+                ..Default::default()
+            };
+            for _ in 0..(fps * 12) {
+                r.player = r.frog_pos + pt(0., 36.);
+                r.step(1. / fps as f32, Input::default());
+                if r.singing() {
+                    break;
+                }
+            }
+            println!("first song at {fps} fps: {:.3}s", r.time);
+            assert!(r.singing() && (8.0..12.0).contains(&r.time), "{fps}");
+        }
+    }
+
+    #[test]
+    fn song_waits_for_a_safe_opening_and_is_audible_at_the_new_boundary() {
+        let mut r = Raid {
+            time: 7.99,
+            player: CENTER + pt(0., 80.),
+            cycle: 0.6,
+            ..Default::default()
+        };
+        r.step_song(0.01, &[], true);
+        assert!(!r.singing());
+        r.time = 8.;
+        r.player.y += 0.1;
+        r.step_song(0.1, &[], true);
+        assert!(!r.singing());
+        r.player = CENTER + pt(0., 80.);
+        r.cycle = 0.65;
+        r.step_song(0.1, &[], true);
+        assert!(!r.singing());
+        r.cycle = 0.6;
+        r.step_song(0.1, &[], false);
+        assert!(!r.singing());
+        r.step_song(0.1, &[], true);
+        assert!(r.singing() && r.nearby_song().unwrap().1 > 0.15);
     }
 
     #[test]
